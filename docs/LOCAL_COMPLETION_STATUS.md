@@ -287,3 +287,48 @@ Live runtime acceptance on the restarted canonical service (PID 41940, replacing
 
 No tag was created, because A09 is a demonstrated failure and the baseline is not
 accepted yet.
+
+### A09 correction: sequence error, not an indexing defect, 2026-12-15T13:14:38+04:00
+
+The 12:55 entry recorded A09 as an open defect. That conclusion was wrong and is
+superseded here. The root cause was the test sequence, and the live API had
+already stated the requirement in the same response the test read.
+
+- `control_center_api.update_registry` returns `restart_required: true` on a
+  successful `add_root` or `remove_root`. The acceptance probe read only `ok` and
+  `error`, so it discarded the field that answered the question.
+- `http_mcp_server.lifespan` calls `bird.reconcile_registered_indexes()` and
+  `bird.start_watcher(ctx)` at startup, and starts the watcher only when an
+  enabled, index-enabled root exists. With an empty registry the watcher stays
+  idle, and `eyes_rebuild` rebuilds the existing projection rather than
+  discovering new files.
+
+Corrected live evidence, same disposable fixture, `LETTERBLACK`:
+
+- Register `a09-fixture` at `C:/Users/.../birdeye-a09-xq7uu5p7` with class
+  workspace and write_allowed: `ok: true`, `changed: true`,
+  `restart_required: true`, which the API reports before any restart.
+- Before restart: `indexed_files: 0`, root status `PARTIAL`, search returned no
+  results. This is the documented behavior, not a fault.
+- Controlled reload `41940 -> 40876` through `tools/reload_birdeye_http.py`.
+- After restart: `indexed_files: 1`, `hashed_files: 1`, `unresolved_files: 0`,
+  status `CURRENT`, `last_run_status: completed`, and search returned
+  `a09-fixture/a09_marker.txt` both normally and with `verify_freshness: true`.
+- Removal returned `restart_required: true` again; the fixture directory was
+  deleted. A final reload `40876 -> 39456` leaves the service on the owner-chosen
+  empty registry with one loopback listener, 51 tools and `/health` ok.
+
+A09 passes when run as registration, restart, indexing, retrieval. No indexing
+code change is justified by the earlier result.
+
+Open contract question, recorded but not acted on: a root record is
+`{id, path, class, enabled, index, hash, git, permission}` and carries no machine
+or system owner, so a path is bound to whichever service owns the registry rather
+than to an explicit system identity. The owner's model is system first, then
+path: the system owns its paths, so adding a path inside an active system should
+update that system's index through the existing runtime instead of requiring a
+process restart. Under that model the `restart_required: true` on `add_root` is a
+design mismatch, and the scoped repair is to reconcile the changed root and start
+the watcher in-process after a successful registry mutation, reserving
+`restart_required` for changes that genuinely need a new process. That repair is
+not implemented.
