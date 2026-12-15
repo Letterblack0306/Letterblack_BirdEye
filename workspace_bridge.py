@@ -273,22 +273,27 @@ def _workspace_process(argv, *, cwd, timeout):
 def execute(request: DiagnosticRequest, config_path: Path) -> dict[str, Any]:
     workspace = resolve_workspace(config_path, request.workspace)
     command = build_command(request)
-    gate = _authority_gate(config_path, workspace, tuple(command))
     request_id = request.request_id or f"bd-{uuid.uuid4()}"
     started_at = utc_now()
     started = time.monotonic()
 
-    try:
-        completed = _workspace_process(command, cwd=workspace.path, timeout=request.timeout_seconds)
-        exit_code: int | None = completed.returncode
-        stdout = completed.stdout
-        stderr = completed.stderr
-        timed_out = False
-    except subprocess.TimeoutExpired as exc:
-        exit_code = None
-        stdout = _coerce_output(exc.stdout)
-        stderr = _coerce_output(exc.stderr)
-        timed_out = True
+    def runner(_gate: dict[str, Any]) -> dict[str, Any]:
+        try:
+            completed = _workspace_process(command, cwd=workspace.path, timeout=request.timeout_seconds)
+            return {"exit_code": completed.returncode, "stdout": completed.stdout,
+                    "stderr": completed.stderr, "timed_out": False}
+        except subprocess.TimeoutExpired as exc:
+            return {"exit_code": None, "stdout": _coerce_output(exc.stdout),
+                    "stderr": _coerce_output(exc.stderr), "timed_out": True}
+
+    gate, payload = _governed_execute(
+        config_path,
+        workspace,
+        tuple(command),
+        runner=runner,
+        timeout_seconds=request.timeout_seconds,
+        operation_id=request_id,
+    )
 
     return {
         "request_id": request_id,
@@ -301,10 +306,10 @@ def execute(request: DiagnosticRequest, config_path: Path) -> dict[str, Any]:
         "authority": gate,
         "argv": command,
         "timeout_seconds": request.timeout_seconds,
-        "timed_out": timed_out,
-        "exit_code": exit_code,
-        "stdout": _truncate(stdout),
-        "stderr": _truncate(stderr),
+        "timed_out": payload.get("timed_out", False),
+        "exit_code": payload.get("exit_code"),
+        "stdout": _truncate(payload.get("stdout", "")),
+        "stderr": _truncate(payload.get("stderr", "")),
         "read_only_intent": not gate["mutation"],
     }
 
@@ -569,7 +574,7 @@ def _command_allowed(argv: tuple[str, ...], workspace_path: Path) -> tuple[bool,
 
     This is intentionally not an application allowlist. BirdEye accepts a direct
     argv vector for any executable and keeps shell=False. Capability/authority
-    checks happen separately in _authority_gate().
+    checks happen separately in _governed_execute().
     """
     if not argv:
         return False, "empty command"
@@ -622,6 +627,7 @@ def _append_journal(
     classification: str,
     timed_out: bool = False,
     error: str | None = None,
+    receipt_id: str | None = None,
 ) -> None:
     path = _journal_path(config_path)
     try:
@@ -638,6 +644,7 @@ def _append_journal(
             "head_after": head_after,
             "classification": classification,
             "error": error,
+            "receipt_id": receipt_id,
         }
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -707,22 +714,21 @@ def _save_circuits(config_path: Path, circuits: dict[str, dict[str, Any]]) -> No
         pass
 
 
-def _authority_gate(
+def _authority_inputs(
     config_path: Path,
     workspace: Workspace,
     argv: tuple[str, ...],
     *,
-    intent: str | None = None,
     capability: str | None = None,
-    context_evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Derive authority from the registered root. Caller metadata grants nothing."""
+    """Derive authority inputs from the registered root. Caller metadata grants nothing.
+
+    This only derives the facts the LBE clone needs. It never decides authority;
+    the decision belongs to the clone's orchestrator in ``_governed_execute``.
+    """
     from lbe_system.integration import _ensure_lbe_import_path
     _ensure_lbe_import_path()
     from lbe_guard_inspector.runtime.mode_controller import ModeRequest, resolve_mode
-    from lbe_guard_inspector.runtime.authorization_resolver import (
-        AuthorizationRequest, resolve_authorization,
-    )
 
     current = resolve_workspace(config_path, workspace.name)
     if current != workspace:
@@ -754,22 +760,160 @@ def _authority_gate(
                     external_path = True
             except (OSError, ValueError, RuntimeError):
                 external_path = True
-    decision = resolve_authorization(AuthorizationRequest(
-        mode_decision=mode, capability=required,
-        explicitly_forbidden=(dangerous or external_path or _is_shell_wrapper(normalized)
-                              or permission not in ("read_only", "audit_only", "write_allowed")),
-        intent_scope_conflict=not probe and capability in ("inspect", "search", "read_only"),
-    ))
-    gate = {"authority": "embedded-lbe", "decision": decision.verdict.value,
-            "workspace": current.name, "mode": mode.mode, "capability": required,
-            "mutation": not probe, "reason": decision.rationale}
-    _append_journal(config_path, workspace=workspace.name, task_id=None,
+    return {
+        "workspace": current,
+        "probe": probe,
+        "required": required,
+        "mode": mode,
+        "writable": writable,
+        "dangerous": dangerous,
+        "external_path": external_path,
+        "explicitly_forbidden": bool(
+            dangerous
+            or external_path
+            or _is_shell_wrapper(normalized)
+            or permission not in ("read_only", "audit_only", "write_allowed")
+        ),
+        "intent_scope_conflict": bool(
+            not probe and capability in ("inspect", "search", "read_only")
+        ),
+    }
+
+
+def _governed_execute(
+    config_path: Path,
+    workspace: Workspace,
+    argv: tuple[str, ...],
+    *,
+    runner: Any,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    task_id: str | None = None,
+    capability: str | None = None,
+    operation_id: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Authorize and execute one workspace command through the LBE clone.
+
+    ``workspace_run`` and every other workspace execution route must enter here.
+    The clone's ``GovernedToolOrchestrator`` resolves authorization, enforces the
+    registered-tool catalog and returns a receipt. The subprocess runner is only
+    reachable from inside an authorized handler, so a denied request cannot
+    execute. ``runner`` receives the derived gate so it can observe ``mutation``.
+    """
+    from lbe_system.integration import _ensure_lbe_import_path
+    _ensure_lbe_import_path()
+    from lbe_guard_inspector.runtime.tool_orchestration import (
+        GovernedToolOrchestrator,
+        ToolAccessClass,
+        ToolExecutionContext,
+        ToolExecutionResult,
+        ToolRegistry,
+        ToolRequest,
+        ToolRiskClass,
+        ToolReceiptStatus,
+        ToolSpec,
+    )
+
+    inputs = _authority_inputs(config_path, workspace, argv, capability=capability)
+    required = inputs["required"]
+    tool_id = f"workspace.{required}"
+    gate: dict[str, Any] = {
+        "authority": "embedded-lbe",
+        "decision": None,
+        "workspace": inputs["workspace"].name,
+        "mode": inputs["mode"].mode,
+        "capability": required,
+        "mutation": not inputs["probe"],
+        "reason": None,
+        "dispatch": "governed-tool-orchestrator",
+        "tool_id": tool_id,
+        "receipt_id": None,
+        "status": None,
+        "error_code": None,
+    }
+    payload: dict[str, Any] = {}
+
+    def handler(request: ToolRequest) -> ToolExecutionResult:
+        payload.update(runner(gate))
+        return ToolExecutionResult(
+            output={
+                "tool_id": request.tool_id,
+                "exit_code": payload.get("exit_code"),
+                "timed_out": payload.get("timed_out"),
+            },
+            evidence=(
+                {
+                    "ref": f"workspace:{request.operation_id}",
+                    "source_type": "runtime",
+                    "verified": True,
+                    "tool_id": request.tool_id,
+                    "argv": list(argv),
+                    "metadata": {
+                        "operation_id": request.operation_id,
+                        "workspace": gate["workspace"],
+                    },
+                },
+            ),
+        )
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpec(
+            tool_id=tool_id,
+            capability=required,
+            required_arguments=("argv", "timeout_seconds"),
+            access_class=ToolAccessClass.WRITE if required == "modify" else ToolAccessClass.READ,
+            risk_class=ToolRiskClass.MEDIUM if required == "modify" else ToolRiskClass.LOW,
+            timeout_seconds=float(min(max(timeout_seconds, 1), MAX_TIMEOUT_SECONDS)),
+            preconditions=("registered workspace root", "shell=false", "cwd is the workspace root"),
+            expected_evidence=("argv", "exit code"),
+            failure_modes=("process timeout", "process spawn failure"),
+        ),
+        handler,
+    )
+    orchestrator = GovernedToolOrchestrator(
+        registry=registry,
+        state_db=Path(__file__).resolve().parent / "state" / "lbe_mutation_ledger.sqlite3",
+    )
+    receipt = orchestrator.invoke(
+        ToolRequest(
+            operation_id=operation_id or f"ws-{uuid.uuid4().hex}",
+            tool_id=tool_id,
+            arguments={"argv": list(argv), "timeout_seconds": timeout_seconds},
+            context=ToolExecutionContext(
+                mode_decision=inputs["mode"],
+                workspace_id=inputs["workspace"].name,
+                workspace_root=inputs["workspace"].path,
+                configured_root_id=inputs["workspace"].name,
+                explicitly_forbidden=inputs["explicitly_forbidden"],
+                intent_scope_conflict=inputs["intent_scope_conflict"],
+                destructive=inputs["dangerous"],
+                task_id=task_id,
+            ),
+        )
+    )
+
+    verdict = (
+        receipt.authorization.verdict.value
+        if receipt.authorization is not None
+        else receipt.status.value
+    )
+    gate["decision"] = verdict
+    gate["reason"] = receipt.error_message or (
+        receipt.authorization.rationale if receipt.authorization is not None else None
+    )
+    gate["receipt_id"] = receipt.receipt_id
+    gate["status"] = receipt.status.value
+    gate["error_code"] = receipt.error_code
+    _append_journal(config_path, workspace=gate["workspace"], task_id=task_id,
                     argv=(required,), exit_code=None, duration=0,
                     head_before=None, head_after=None,
-                    classification="LBE_" + gate["decision"], error=decision.rationale)
-    if gate["decision"] != "ALLOW":
-        raise BridgeError(f"LBE {gate['decision']}: {decision.rationale}")
-    return gate
+                    classification="LBE_" + verdict, error=gate["reason"],
+                    receipt_id=receipt.receipt_id)
+    if receipt.status is not ToolReceiptStatus.EXECUTED:
+        raise BridgeError(
+            f"LBE {verdict}: {gate['reason']} (receipt {receipt.receipt_id})"
+        )
+    return gate, payload
 
 def _record_circuit_result(config_path: Path, gate: dict[str, Any], result: dict[str, Any]) -> None:
     failure_class = _failure_class(result)
@@ -946,25 +1090,29 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
             f"Reason: {reason}\nSafe alternative: use a diagnostic or project-defined command"
         )
 
-    gate = _authority_gate(
+    from execution_evidence import ExecutionHistory
+    history = ExecutionHistory(Path(__file__).resolve().parent / "state", workspace.name, request.argv)
+
+    def runner(gate: dict[str, Any]) -> dict[str, Any]:
+        return _execute_argv(
+            workspace=workspace,
+            argv=request.argv,
+            timeout_seconds=request.timeout_seconds,
+            config_path=config_path,
+            task_id=request.task_id,
+            capture_mutation=gate["mutation"],
+            history=history,
+        )
+
+    gate, result = _governed_execute(
         config_path,
         workspace,
         request.argv,
-        intent=request.intent,
-        capability=request.capability,
-        context_evidence=request.context_evidence,
-    )
-
-    from execution_evidence import ExecutionHistory
-    history = ExecutionHistory(Path(__file__).resolve().parent / "state", workspace.name, request.argv)
-    result = _execute_argv(
-        workspace=workspace,
-        argv=request.argv,
+        runner=runner,
         timeout_seconds=request.timeout_seconds,
-        config_path=config_path,
         task_id=request.task_id,
-        capture_mutation=gate["mutation"],
-        history=history,
+        capability=request.capability,
+        operation_id=request.request_id,
     )
     result["authority"] = gate
     result["reconciliation"] = {
@@ -997,27 +1145,30 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
                 f"Reason: {reason}\nSafe alternative: use a diagnostic or project-defined command"
             )
 
-        gate = _authority_gate(
-            config_path,
-            workspace,
-            step.argv,
-            intent=request.intent,
-            capability=request.capability,
-            context_evidence=request.context_evidence,
-        )
-
         if history is None:
             from execution_evidence import ExecutionHistory
             history = ExecutionHistory(Path(__file__).resolve().parent / "state", workspace.name, step.argv)
 
-        step_result = _execute_argv(
-            workspace=workspace,
-            argv=step.argv,
+        def runner(gate: dict[str, Any], step: RunSequenceStep = step) -> dict[str, Any]:
+            return _execute_argv(
+                workspace=workspace,
+                argv=step.argv,
+                timeout_seconds=step.timeout_seconds,
+                config_path=config_path,
+                task_id=request.task_id,
+                capture_mutation=gate["mutation"],
+                history=history,
+            )
+
+        gate, step_result = _governed_execute(
+            config_path,
+            workspace,
+            step.argv,
+            runner=runner,
             timeout_seconds=step.timeout_seconds,
-            config_path=config_path,
             task_id=request.task_id,
-            capture_mutation=gate["mutation"],
-            history=history,
+            capability=request.capability,
+            operation_id=f"{request.request_id or 'seq'}-{index}",
         )
         step_result["index"] = index
         step_result["step_id"] = step.step_id

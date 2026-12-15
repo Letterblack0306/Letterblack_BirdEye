@@ -167,3 +167,174 @@ The two findings that matter most for planning: machine-aware routing is absent,
 which is the capability the original design was built around, and the Oracle
 projection ownership was deleted rather than deferred, which turns a planned phase
 into a decision that has to be made.
+
+## Sequencing and current-state addendum — 2026-12-15T13:39:45+04:00
+
+Source: user-provided excerpts from the Implementation Assessment (records 42,
+164 and 167), the user's clarified implementation sequence, and three recovered
+planning documents in the checkout. The complete historical Implementation
+Assessment Markdown was not available for direct comparison. This addendum
+updates only conclusions affected by the supplied sequence, recovered plans and
+current checkout; the R1–R11 assessment above remains a historical snapshot
+against `bedfb68`.
+
+The recovered [01 governance plan](../01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION%281%29.md),
+[02 tool-architecture plan](../02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT%281%29.md)
+and [implementation plan](../BIRDEYE_IMPLEMENTATION%281%29.md) are untracked
+planning artifacts. They record Stage 0A and 0B as partial and Stage 0C as
+blocked for source execution/application testing. They add requirements and
+dependency evidence but do not establish deployed behavior or authorize
+execution. Their older Test-only source-edit boundary is superseded for this
+active task by the MAIN-checkout instruction to edit the repository root; do
+not use historical Test copies. Source implementation remains gated on Stage 0C.
+
+### Required execution order
+
+1. **Stage 0A — Architecture and governance:** establish ownership, authorization
+   boundaries and existing dependencies.
+2. **Stage 0B — Tool architecture:** recover and map existing implementations,
+   owners, dependencies, permissions, availability and failure behavior.
+3. **Stage 0C — Enforcement and isolation:** prove LBE/A1 authorization and
+   filesystem, process, network and credential isolation.
+4. **Local implementation:** complete BirdEye core, adapters, project/system
+   registration, EYES, Memory, Skills, GPT-Knowledge, connectivity and execution.
+5. **Automated acceptance:** verify functional behavior, integration, portability,
+   isolation, recovery and regression against the full original contract.
+6. **Oracle readiness:** consider deployment only after local acceptance.
+
+Local-first is the controlled completion environment, not a decision to remove
+Oracle's intended EYES responsibility. Oracle is not to be deployed before the
+local gates pass.
+
+### Ownership and independent responsibilities
+
+- BirdEye owns its capability-intelligence product and its system, project and
+  capability registration, EYES integration, retrieval, dependency resolution
+  and machine-aware routing.
+- LBE/A1 is the sole task-authorization authority. BirdEye, Browser Relay, the
+  Image Generation Engine and Brew remain independently owned components; their
+  independent ownership does not authorize bypassing LBE/A1.
+- System registration, project registration, capability registration, MCP
+  authentication and task authorization are distinct responsibilities. Evidence
+  of one must not be used as evidence for another.
+- Do not add a competing controller, registry, planner or persistence authority.
+  Extend the existing canonical owner only after Stage 0A/0B maps its contract.
+
+### Corrections against current checkout
+
+- **R5 is partial, not wholly absent.** `machine_ssh_target.py` routes selected
+  workspace tools over verified SSH through configured target aliases. The
+  missing relation is a canonical registered project-to-system ownership link;
+  transport alias routing alone does not provide project registration or
+  general capability ownership. `remote_transport.py` is a separate
+  lease-and-token TCP bridge to BirdEye stdio; it is not the SSH workspace
+  router.
+- **R6 remains partial.** `tests/test_workspace_run.py` exercises LBE decisions
+  for workspace command execution and checks a blocked command has no marker
+  effect. `workspace_bridge.py` explicitly notes that its path checks do not
+  sandbox trusted code. The current evidence does not establish a common LBE/A1
+  decision gate on every side-effecting tool, nor filesystem, network and
+  credential isolation across all execution surfaces.
+- **R10 remains partial.** `config.json` currently separates `roots` and
+  `ssh_targets`; capability registration is not yet a distinct, established
+  owner. MCP authentication is separately implemented by the HTTP transport.
+  The project-to-machine link and independent authorization proof remain open.
+- **R11 remains unresolved.** A recovered, untracked `oracle_index_sync.py` is
+  present in the current worktree but is dormant and unverified. It reads a
+  separate `sources.json` registry and writes EYES ledger rows directly, so it
+  must not be activated or accepted as-is: both behaviors need reconciliation
+  with canonical BirdEye registration and the EYES replay/projection contract.
+  The local runtime still owns an observation ledger and local query
+  projection; a dated addendum to `docs/EYES_REPLAY_PROJECTION_CONTRACT.md`
+  now records Oracle as the target owner of the cross-machine canonical
+  projection. Receiver, acknowledgement, deduplication and fold behavior
+  remain unverified. At 2026-12-15T13:42:30+04:00, the local `config.json` and
+  `eye_workspace.json` files had empty root lists, and the optional EYES Memory
+  and Skills roots were null. The live service was not checked.
+- The six-stage acceptance is **not complete**. Prior targeted test results in
+  `docs/LOCAL_COMPLETION_STATUS.md` are dated evidence, not proof of current
+  runtime health or complete Stage 0C isolation. The complete original assessment
+  source remains unavailable, so reconciliation is limited to the supplied
+  excerpts, recovered planning documents and existing repository evidence.
+
+The next work is to reconcile Stage 0A/0B against the recovered plans, then
+close Stage 0C only through its authorized isolation route. The recovered
+implementation plan says no source execution or application testing until
+clone parity, all-execution dispatch and isolation are accepted. Product
+implementation and Oracle activation remain gated; no external service or
+registry was changed for this addendum.
+
+### Initial Stage 0B source-routing map — 2026-12-15T13:40:34+04:00
+
+Static inspection only, against the current MAIN checkout. This is a bounded
+dispatch map, not the complete per-tool contract required by the recovered
+Stage 0B plan. Tool schemas and branches do not establish live availability,
+caller permissions or accepted behavior.
+
+| Surface/family | Current source and effect | Authorization evidence at dispatch | Remaining Stage 0B evidence |
+|---|---|---|---|
+| Project and connection registration | `control_center_api.py` updates the local `config.json` and atomically mirrors root records into the EYES domain JSON files; it audits changes to `state/config_changes.jsonl`. `add_connection` stores SSH connection fields and a default absolute workspace path. | Control Center checks loopback/token authorization, same-origin and configuration revision. These checks do not imply task authorization. | Separate the canonical project/system relationship from connection metadata. Current root records have no machine ID; `add_connection` does not attach a registered project to a system. Confirm the runtime and authorization behavior without mutating the owner-selected empty configuration. |
+| Embedded LBE clone | [`lbe_system/source/pyproject.toml`](../lbe_system/source/pyproject.toml) exposes an `lbe` entry point to `product_entry.py`; the package includes `runtime/tool_orchestration.py` and the governed product CLI. The BirdEye adapter in [`lbe_system/integration.py`](../lbe_system/integration.py) exposes five read-only LBE tools. | [`workspace_bridge.py`](../workspace_bridge.py) directly imports the LBE mode controller and authorization resolver for workspace commands. Source inspection does not show BirdEye MCP dispatch through the clone's `GovernedToolOrchestrator` or prove full original-CLI feature parity. | Reconcile the complete original LBE CLI feature/tool inventory with this embedded source and trace every BirdEye execution through the existing clone lifecycle, without adding another guard or receipt system. Runtime behavior remains gated on Stage 0C. |
+| Workspace command, sequence and identity | [`mcp_server.py`](../mcp_server.py), [`workspace_bridge.py`](../workspace_bridge.py), [`execution_evidence.py`](../execution_evidence.py); local commands, journal and receipts. | Local command execution calls the embedded LBE mode/authorization resolver. This does not prove complete LBE CLI clone parity. | Reconcile every caller, permissions, indirect routes, receipt lifecycle and permitted/denied effects. |
+| Machine-qualified workspace tools | [`machine_ssh_target.py`](../machine_ssh_target.py) sends selected calls over verified SSH; target `mcp_server.invoke` handles the request. Unmatched targets stay local; matched transport failures return errors rather than local fallback. | Remote host identity is checked before invoking remote BirdEye; the remote process must still enforce the complete LBE clone. | `add_connection` validates/stores an absolute default workspace path, while `workspace_bridge.resolve_workspace` resolves registered workspace IDs. The SSH adapter forwards the stored path as `workspace`; this is a static compatibility concern for remote `workspace_run`, not a runtime finding. No targeted `machine_ssh_target` test was found under `tests/`. Verify routing and failure behavior only after Stage 0C. `ssh_targets` does not bind canonical project registrations to systems. |
+| Browser and desktop | [`browser_mcp.py`](../browser_mcp.py) routes browser commands through `run_command` to the separate browser tool/relay. `desktop_action` similarly starts [`desktop_surface.py`](../desktop_surface.py) through `run_command`. Both supply the BirdEye source directory as the workspace. | Both use the workspace bridge's coarse `inspect`/`modify` gate if the request resolves. This is not evidence of action-, target-, or network-specific LBE authorization or OS isolation. | The bridge resolves configured workspace IDs, while these callers pass a path; with the current empty root configuration this is a static availability concern, not a reproduced failure. Verify exact browser/desktop target scope, all downstream effects, failure reconciliation and isolation only after Stage 0C. |
+| EYES maintenance | `eyes_rebuild` calls the query projector directly. `eyes_retirement` has a separate evidence checklist and can write a retirement marker when its checks pass. | No common task-level LBE decision is visible at MCP dispatch. | Establish ownership against the original Oracle projection requirement and current replay contract; verify the gate and lifecycle only after Stage 0C. |
+| Skills, ledger and shared-chat extraction | `skills` routes catalog, locking/relocking, promotion and task completion; ledger tools write the local task ledger; `chatgpt_share_extract` can fetch a public URL and optionally save content. | `requested_by`, idempotency keys and operation-specific checks are present but are not proof of an LBE/A1 authorization decision. | Map exact read/write operations, canonical storage owners, external network use, authorization and failure/partial-write behavior. |
+| Image generation and delivery | [`image_generation.py`](../image_generation.py) can call configured external image providers; [`image_delivery.py`](../image_delivery.py) writes a destination file. | Direct MCP dispatch is visible; no shared LBE gate is evident there. | Confirm separately owned Image Generation Engine boundary, credential handling, path scope, permissions and verification behavior. |
+| Linear and LLM integrations | [`linear_gateway.py`](../linear_gateway.py) reads through the configured Linear credential; writes require an owner policy and team match. LLM tools use the local managed-gateway adapter and may route prompts externally. | Provider-specific checks exist, but no common LBE/A1 decision is evident in the MCP dispatch. | Confirm endpoint/runtime availability, caller tiers, external side effects, secrets isolation and integration ownership; do not invoke. |
+| Loop routing | [`loop_mcp_server.py`](../loop_mcp_server.py) and [`loop_registry.py`](../loop_registry.py) maintain `state/loops.json`; loop tools are added by the HTTP surface. | Loop state writes are dispatched directly, outside the workspace command gate. | Reconcile the current exposed route with the recovered plan's explicit exclusion of `loop_*` from migration; do not alter loop state or data. |
+| Read-oriented discovery and retrieval | Search, inspect, status, knowledge, Memory and LBE evidence tools are routed to their existing modules. | Read-only behavior is described by schemas/contracts; no whole-surface runtime audit was performed. | Confirm source authority, data scope, freshness, privacy and actual per-client visibility without relying on schema alone. |
+
+The map confirms why workspace-command tests cannot establish universal LBE/A1
+enforcement. No runtime, browser, provider, service or boundary probe was run;
+the current tool listing and per-caller exposure remain unverified.
+
+The current source declares 46 base HTTP tools: 39 tool entries directly in
+`mcp_server.py`, six imported Linear schemas and one imported browser schema.
+The HTTP surface adds five `loop_*` tools, for 51 source-declared names; the
+loop stdio server also declares two workspace tools that are not added as
+separate HTTP names. This is a static count, not a current client listing.
+Capability schemas are embedded/imported declarations, not an explicit
+user-controlled capability-registration lifecycle. The recovered 02 plan's
+37-base count is tied to its pinned historical revision and must not be used
+as the current source count. `_MUTATION_TOOLS` selects idempotency/replay
+handling; `_contract_invoke` does not itself make an LBE/A1 authorization
+decision. A replay key or provider-specific policy is not task authorization.
+
+## Correction: Stage 0C was not blocked, and workspace dispatch is now implemented — 2026-12-15T14:01:55+04:00
+
+The entries above record Stage 0C as blocked and source implementation as gated on
+it. That framing was wrong and is superseded here.
+
+Stage 0C was never blocked by a technical restriction. It was labelled blocked
+without a prerequisite. The actual prerequisites are four, and they are now
+written down with the code that produces each one in
+[the execution route map](EXECUTION_ROUTE_MAP.md): B1 no process-lifetime
+orchestrator, B2 four execution surfaces outside any registry, B3 a real semantic
+conflict between the owner's arbitrary-argv policy and the clone's intentional
+registered-catalog model, B4 no machine owner on a root. Three of the four are
+work items, not gates. Only B3 needs an owner decision.
+
+Implementation performed, not just recorded:
+
+- `workspace_bridge._authority_gate` is deleted, so BirdEye no longer holds a
+  second authorization path. `_governed_execute` registers
+  `workspace.inspect`/`workspace.modify` in the clone `ToolRegistry`, invokes
+  `GovernedToolOrchestrator`, and runs the subprocess only inside an authorized
+  tool handler.
+- `workspace_run`, `workspace_run_sequence` (per step) and the diagnostic
+  `execute` route all use it. `state/workspace_journal.jsonl` now records
+  `receipt_id` for `LBE_ALLOW`, `LBE_ESCALATE` and `LBE_DENY`.
+
+Live evidence on `LETTERBLACK`: allowed `git status --short` returned
+`dispatch: governed-tool-orchestrator`, `tool_id: workspace.modify`,
+`status: EXECUTED`, exit 0, with a receipt id; a blocked `powershell -Command
+New-Item` returned `LBE DENY` with a receipt id and created no file; an
+intent/scope conflict returned `LBE ESCALATE` with a receipt id; a two-step
+sequence produced two distinct receipts. Full suite **200 passed**.
+
+Consequence for the table above: rows for `workspace_run`,
+`workspace_run_sequence` and the diagnostic bridge now have a common task-level
+LBE decision at dispatch. `desktop_action`, `image_generate`, `image_deliver`,
+Browser Relay, `loop_*`, Linear/LLM and ledger writes still dispatch directly, so
+"sole authorization authority" remains unproven for those rows specifically.

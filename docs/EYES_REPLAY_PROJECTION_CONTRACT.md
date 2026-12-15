@@ -117,3 +117,29 @@ Concretely, `journal_replayable == PASS` requires, at minimum:
   running the projector again.
 - The same success is provable on a deterministic rebuild (empty query DB,
   EYES-only).
+
+## 7. Cross-machine ownership addendum — 2026-12-15T13:41:13+04:00
+
+This frozen contract defines local EYES ledger and replay behavior. It does not
+supersede the broader architecture ownership decision: Oracle owns the
+canonical cross-machine EYES projection after local acceptance and authorized
+integration. Local source files remain the content authority on their
+registered owning systems; a local EYES data database is the durable ledger of
+observations made by that local runtime, not the global canonical projection.
+Local query databases are rebuildable projections of their local ledger.
+
+The current local-first implementation is the controlled stabilization
+environment, not a decision to make the local projection permanently
+authoritative or to remove Oracle's projection role. Do not send data to or
+activate Oracle until local acceptance passes and the existing receiver,
+acknowledgement, deduplication, checkpoint and EYES-fold contracts are
+reconciled. Until then, remote projection state is pending/unverified rather
+than silently represented as locally canonical.
+
+Any future integration must preserve the one-writer rule for each state
+transition and reuse the canonical BirdEye registration and existing EYES
+owners. A second source registry, outbox, projection database, or independent
+writer is not authorized by this addendum. The recovered `oracle_index_sync.py`
+is not an accepted implementation: its separate `sources.json` registry and
+direct ledger writes require reconciliation with this contract and the
+Stage 0B source inventory before any code change.
