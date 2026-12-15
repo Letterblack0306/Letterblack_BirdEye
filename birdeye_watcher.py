@@ -78,6 +78,22 @@ def _virtual(root, relative: Path) -> str:
     return root.name if posix == "." else f"{root.name}/{posix}"
 
 
+def _is_excluded_relative(relative: Path, exclusions: tuple[str, ...] | list[str] | set[str]) -> bool:
+    relative_text = relative.as_posix().strip("/")
+    if not relative_text:
+        return False
+    lowered = relative_text.lower()
+    for raw in exclusions:
+        pattern = str(raw).strip().replace("\\", "/").strip("/")
+        if not pattern:
+            continue
+        if pattern.lower() in lowered.split("/"):
+            return True
+        if lowered == pattern.lower() or lowered.startswith(pattern.lower() + "/"):
+            return True
+    return False
+
+
 def _is_birdeye_database_artifact(path: Path) -> bool:
     """Return whether *path* is BirdEye's generated database state."""
     resolved = Path(path).resolve()
@@ -97,6 +113,8 @@ def _is_birdeye_database_artifact(path: Path) -> bool:
 def _governed(ctx: Context, root, relative: Path, virtual: str) -> bool:
     forbidden = list(ctx.governance.get("forbidden_globs", []))
     allowed = list(ctx.governance.get("allowed_read_paths", ["."]))
+    if _is_excluded_relative(relative, getattr(root, "exclusions", ())):
+        return False
     relative_text = str(relative).replace("\\", "/")
     if matches_any(virtual, forbidden) or matches_any(relative_text, forbidden):
         return False
@@ -213,11 +231,22 @@ def start_watcher(ctx: Context, selected: set[str] | None = None):
     when the stdio server is launched, rather than requiring a separate
     permanently running process.
     """
-    if selected is None and os.environ.get("BIRDEYE_CLOUD_PROFILE") == "1":
-        selected = {"cloud-workspace"}
-    selected = selected or {root.name for root in ctx.roots}
-    roots = [root for root in ctx.roots if root.name in selected and root.path.is_dir()]
+    available = [
+        root for root in ctx.roots
+        if root.enabled and root.index_enabled
+    ]
+    selected_names = (
+        {root.name for root in available}
+        if selected is None
+        else set(selected)
+    )
+    roots = [
+        root for root in available
+        if root.name in selected_names and root.path.is_dir()
+    ]
     if not roots:
+        if selected is None and not available:
+            return None
         raise ValueError(f"no roots selected. Available: {', '.join(r.name for r in ctx.roots)}")
 
     state_root = Path(os.environ.get("BIRDEYE_STATE_ROOT", str(agent.STATE_DIR))).resolve()
@@ -256,8 +285,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.roots
         else {root.name for root in ctx.roots}
     )
-    roots = [root for root in ctx.roots if root.name in selected]
+    roots = [
+        root for root in ctx.roots
+        if root.name in selected and root.enabled and root.index_enabled
+    ]
     if not roots:
+        if not args.roots and not any(root.enabled and root.index_enabled for root in ctx.roots):
+            print("[watcher] no enabled source roots configured; watcher idle", file=sys.stderr, flush=True)
+            return 0
         print(f"[watcher] no roots selected. Available: {', '.join(r.name for r in ctx.roots)}", file=sys.stderr, flush=True)
         return 1
 

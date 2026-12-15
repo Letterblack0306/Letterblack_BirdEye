@@ -1,0 +1,66 @@
+{
+  "package": "LBE Guard Inspector local BirdEye integration",
+  "version": "1.0.0",
+  "source_root": "C:\\Agents-Memory-Tool-v6-integration",
+  "source_revision": "c8d9bc1c7811118888704faee457d0610125aa1e",
+  "source_worktree_changed_paths": 308,
+  "working_tree_snapshot": true,
+  "source_archive_sha256": "40edb56ad8c9faab6598f0b2632f23bd175a6b8cc4a7b4becc5ca91a5d475b9b",
+  "memory_snapshot": {
+    "path_from_repository_root": "state/lbe/source-workspace.db",
+    "sha256": "4c0e0316de4afe522d035f9a5237933163ca5a4fce7d8033615deb38ac664f84",
+    "bytes": 146788352,
+    "integrity_check": "ok",
+    "memory_records": {
+      "verified": 13,
+      "unverified": 3
+    },
+    "indexed_file_records": 83670,
+    "authority": "historical_only",
+    "read_only": true,
+    "model_weights": false
+  },
+  "pdf": {
+    "path": "source/LBE_AGENT_WALL.pdf",
+    "sha256": "430744442e268d08bc842818b31a4035469d9a45c0c98e84d6e388221a6f70f7",
+    "bytes": 4329656,
+    "pages": 17,
+    "text_layer": "image-based; visually checked as a 17-page design review"
+  },
+  "blueprint_artifacts": {
+    "architecture_documents": "source/docs/LEGACY_01_VISION.md through LEGACY_20_MIGRATION_FROM_OLD_BLUEPRINT.md",
+    "examples": [
+      "source/docs/EXAMPLE_evidence_package.example.json",
+      "source/docs/EXAMPLE_guard_request.example.json",
+      "source/docs/EXAMPLE_guard_result.example.json"
+    ],
+    "schemas": [
+      "source/schemas/evidence_package.schema.json",
+      "source/schemas/guard_request.schema.json",
+      "source/schemas/guard_result.schema.json",
+      "source/schemas/rule_proposal.schema.json",
+      "source/schemas/task_record.schema.json"
+    ]
+  },
+  "source_machine_gate_reference": "source-reference/mini-governance",
+  "local_adaptations": [
+    "BirdEye workspace profiles read approved signals through BirdEye inspect_file governance.",
+    "CEP profiling recognizes both CSXS/manifest.xml and src/CSXS/manifest.xml.",
+    "BirdEye HTTP MCP transport is loopback-only and has no Oracle fallback.",
+    "The standalone LBE evidence endpoint is loopback-only and uses port 8767."
+  ],
+  "source_snapshot_exclusions": [
+    ".git",
+    ".agent",
+    ".lbe",
+    "state",
+    "build",
+    "dist",
+    "lbe_guard_inspector.egg-info",
+    ".pytest_cache",
+    "__pycache__",
+    "unused-in-repo",
+    "lbe-tui-v0.4.0.zip",
+    "credential and environment files"
+  ]
+}

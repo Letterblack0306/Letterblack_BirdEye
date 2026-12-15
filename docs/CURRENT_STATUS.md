@@ -69,3 +69,23 @@ CLOSED
 ```
 
 This must use BirdEye's own system-execution surface. Success through an independent remote-control product does not prove BirdEye's executor.
+
+## 2026-12-14 local LBE integration reconciliation
+
+The repository root is the canonical local BirdEye implementation; `Test/` is
+recovery/verification material and is not a second runtime. LBE Guard Inspector
+is included locally under `lbe_system/`. Workspace selection requires an
+enabled BirdEye root; profile signal reads and guard corroboration use
+BirdEye's `inspect_file`, while indexed evidence search uses
+`search_workspace`. Five LBE MCP tools are registered, and Control Center
+Diagnostics reads LBE status through the existing modular API. The historical
+LBE memory archive is read-only and does not become current workspace
+authority. No Oracle fallback or separate LBE service is required.
+
+**Classification:** IMPLEMENTED. On the Main PC, `python -m pytest -q tests/test_lbe_integration.py` returned **5 passed in 0.69s** at `2026-12-14T17:31:45.713+04:00`. This is focused source/test evidence, not a live-service acceptance claim; the runtime was not started for this check.
+## 2026-12-15 MAIN reconciliation
+
+The recovery directory has been moved outside the working checkout.
+Follow the [architecture contract](../ARCHITECTURE_CONTRACT.md), [startup
+procedure](../README.md#start-here) and [current local evidence](LOCAL_COMPLETION_STATUS.md).
+Earlier remote deployment notes describe historical work.

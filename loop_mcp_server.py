@@ -127,8 +127,29 @@ _LOOP_TOOLS = [
 
 _LOOP_NAMES = {tool["name"] for tool in _LOOP_TOOLS}
 
+for _loop_definition in _LOOP_TOOLS:
+    _loop_definition["inputSchema"].setdefault("additionalProperties", False)
+    if _loop_definition["name"] in {"loop_register", "loop_update", "loop_remove", "workspace_run", "workspace_run_sequence"}:
+        _loop_definition["inputSchema"]["properties"].setdefault(
+            "idempotency_key",
+            {"type": "string", "minLength": 8},
+        )
+
 
 def invoke(tool: str, params: dict) -> dict:
+    loop_definition = next((item for item in _LOOP_TOOLS if item["name"] == tool), None)
+    if loop_definition is not None:
+        schema_errors = bird._validate_json_schema(
+            params,
+            loop_definition["inputSchema"],
+        )
+        if schema_errors:
+            return bird._add_contract_receipt({
+                "ok": False,
+                "error": "InvalidToolArguments",
+                "message": "; ".join(schema_errors),
+                "warnings": schema_errors,
+            })
     if tool == "loop_register":
         return _LOOP_REGISTRY.register(
             loop_id=params.get("loop_id"),
@@ -278,7 +299,9 @@ def serve_stdio() -> None:
                 try:
                     result = invoke(name, arguments)
                 except Exception as exc:
-                    result = {"ok": False, "error": type(exc).__name__, "message": str(exc)}
+                    result = bird._add_contract_receipt({"ok": False, "error": type(exc).__name__, "message": str(exc)})
+                else:
+                    result = bird._add_contract_receipt(result)
                 if request_id is not None:
                     _send({
                         "jsonrpc": "2.0",

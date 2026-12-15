@@ -157,13 +157,25 @@ def _source_for(path: Path) -> tuple[str, str, str | None, Path] | None:
     """Resolve a physical path to (domain, source_id, agent, source_root)."""
     config = load_config()
     domains = {
-        "workspace": config["roots"],
-        "memory": [root for root in config["roots"] if root.get("id") == "memory"],
-        "skills": [root for root in config["roots"] if root.get("id") == "skills"],
+        "workspace": [
+            root for root in config["roots"]
+            if root.get("enabled", True) and root.get("index", True)
+        ],
+        "memory": [
+            root for root in config["roots"]
+            if root.get("id") == "memory"
+            and root.get("enabled", True) and root.get("index", True)
+        ],
+        "skills": [
+            root for root in config["roots"]
+            if root.get("id") == "skills"
+            and root.get("enabled", True) and root.get("index", True)
+        ],
     }
     resolved = path.resolve()
     for root in domains["workspace"]:
-        if root.get("id") in {"memory", "skills"} or (root.get("class") == "memory" and not root.get("remote_machine")):
+        if (root.get("id") in {"memory", "skills"}
+                or (root.get("class") == "memory" and not root.get("remote_machine"))):
             continue
         root_path = Path(str(root.get("path", ""))).resolve()
         try:
@@ -410,8 +422,77 @@ def sync_all(max_bytes: int = 5_000_000, roots: set[str] | None = None) -> dict[
     """
     config = load_config()
     counts = {domain: 0 for domain in _DOMAINS}
+    pruned = {domain: 0 for domain in _DOMAINS}
+    configured_ids = {domain: set() for domain in _DOMAINS}
+    for root in config["roots"]:
+        if not root.get("enabled", True) or not root.get("index", True):
+            continue
+        root_id = str(root.get("id", ""))
+        domain = "memory" if root_id == "memory" else "skills" if root_id == "skills" else "workspace"
+        if domain == "memory":
+            configured_ids[domain].update(
+                str(source.get("id"))
+                for source in root.get("sources", [])
+                if isinstance(source, dict) and source.get("id")
+            )
+        else:
+            configured_ids[domain].add(root_id)
+
+    for domain in _DOMAINS:
+        for data_path in sorted(EYE_DATA_DIR.glob(f"eye_{domain}_data_*.db")):
+            try:
+                number = int(data_path.stem.rsplit("_", 1)[1])
+            except (ValueError, IndexError):
+                continue
+            conn = _connect(data_path)
+            try:
+                stale = conn.execute(
+                    "SELECT source_id,agent,relative_path,sha256 FROM files "
+                    "WHERE domain=?",
+                    (domain,),
+                ).fetchall()
+                stale = [
+                    row for row in stale
+                    if str(row["source_id"]) not in configured_ids[domain]
+                ]
+                if not stale:
+                    continue
+                conn.execute("BEGIN IMMEDIATE")
+                generation = int(
+                    conn.execute(
+                        "SELECT value FROM meta WHERE key='canonical_generation'"
+                    ).fetchone()[0]
+                )
+                now = _now()
+                for row in stale:
+                    generation += 1
+                    source_id = str(row["source_id"])
+                    relative = str(row["relative_path"])
+                    conn.execute(
+                        "DELETE FROM files WHERE domain=? AND source_id=? AND relative_path=?",
+                        (domain, source_id, relative),
+                    )
+                    conn.execute(
+                        "INSERT INTO changes(generation,domain,source_id,agent,relative_path,event,old_sha256,new_sha256,observed_at) "
+                        "VALUES(?,?,?,?,?,'deleted',?,NULL,?)",
+                        (generation, domain, source_id, row["agent"], relative, row["sha256"], now),
+                    )
+                conn.execute(
+                    "UPDATE meta SET value=? WHERE key='canonical_generation'",
+                    (str(generation),),
+                )
+                conn.commit()
+                pruned[domain] += len(stale)
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
     for root in config["roots"]:
         domain = "memory" if root.get("id") == "memory" else "skills" if root.get("id") == "skills" else "workspace"
+        if not root.get("enabled", True) or not root.get("index", True):
+            continue
         if roots is not None and (domain != "workspace" or str(root.get("id")) not in roots):
             continue
         candidates = []
@@ -452,7 +533,10 @@ def sync_all(max_bytes: int = 5_000_000, roots: set[str] | None = None) -> dict[
                     result = record_file_event(Path(row["physical_path"]), "deleted", max_bytes)
                     if result.get("ok") and result.get("action") == "deleted":
                         counts[domain] += 1
-    return {"ok": True, "indexed": counts, "database_dir": str(EYE_DATA_DIR)}
+    return {
+        "ok": True, "indexed": counts, "pruned": pruned,
+        "database_dir": str(EYE_DATA_DIR),
+    }
 
 
 def main() -> int:

@@ -72,7 +72,6 @@ async def live_route_cases():
 def test_routes_and_existing_launcher_regression():
     r = asyncio.run(live_route_cases())
     assert r["/"].status_code == 200
-    assert "LB Effects Editor" in r["/"].text
     assert "BirdEye Control Center" in r["/"].text
     assert r["/apps/birdeye-control/"].status_code == 200
     assert r["/control.css"].status_code == 200

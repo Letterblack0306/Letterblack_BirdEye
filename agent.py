@@ -29,6 +29,13 @@ DATABASE_PATH = STATE_DIR / "workspace.db"
 PROGRESS_PATH = STATE_DIR / "trace_progress.json"
 SUMMARY_PATH = STATE_DIR / "workspace_trace.json"
 LAST_SEARCH_PATH = STATE_DIR / "last_search.json"
+
+
+def configured_path(value: str) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    return path.resolve()
 LEGACY_RETIREMENT_PATH = STATE_DIR / "eyes_legacy_retired.json"
 
 STATE_FILE_SCHEMA_VERSION = 1
@@ -338,8 +345,8 @@ class Context:
         raw_roots = config.get("roots")
         if raw_roots is None:
             raw_roots = config.get("knowledge_roots")
-        if not isinstance(raw_roots, list) or not raw_roots:
-            raise GovernanceError("config.json requires a non-empty roots or knowledge_roots list")
+        if not isinstance(raw_roots, list):
+            raise GovernanceError("config.json roots or knowledge_roots must be a list")
 
         roots: list[KnowledgeRoot] = []
         names: set[str] = set()
@@ -356,14 +363,10 @@ class Context:
                     f"(allowed: {', '.join(sorted(_ALLOWED_ROOT_CLASSES))})"
                 )
 
-            if name == "lbe-reference":
-                raise GovernanceError(
-                    "Knowledge root name 'lbe-reference' is reserved for bundled references"
-                )
             raw_path = str(item.get("path", "")).strip()
             if not raw_path:
                 raise GovernanceError(f"Knowledge root '{name}' has no path")
-            path = Path(raw_path).expanduser().resolve()
+            path = configured_path(raw_path)
             if name in names:
                 raise GovernanceError(f"Duplicate knowledge root name: {name}")
             key = str(path).casefold()
@@ -391,7 +394,7 @@ class Context:
                 source_path_text = str(source.get("path", "")).strip()
                 if not source_path_text:
                     raise GovernanceError(f"Memory source '{source_name}' has no path")
-                source_path = Path(source_path_text).expanduser().resolve()
+                source_path = configured_path(source_path_text)
                 source_class_value = str(source.get("source_class", "agent-runtime") or "agent-runtime").strip().lower()
                 source_agent = source.get("agent")
                 if source_agent is not None:
@@ -400,20 +403,6 @@ class Context:
             roots.append(KnowledgeRoot(name, path, root_class, enabled, index_enabled, hash_policy, git_enabled, exclusions, source_class, agent, authority, tuple(sources)))
             names.add(name)
             paths.add(key)
-
-        reference_path = (ROOT / "examples" / "reference").resolve()
-        if reference_path.is_dir():
-            reference_name = "lbe-reference"
-            reference_key = str(reference_path).casefold()
-            if reference_name in names:
-                raise GovernanceError(
-                    "Knowledge root name 'lbe-reference' is reserved for bundled references"
-                )
-            if reference_key in paths:
-                raise GovernanceError(f"Duplicate knowledge root path: {reference_path}")
-            roots.append(KnowledgeRoot(reference_name, reference_path, "reference"))
-            names.add(reference_name)
-            paths.add(reference_key)
 
         for index, left in enumerate(roots):
             for right in roots[index + 1:]:
@@ -600,6 +589,42 @@ def open_database() -> sqlite3.Connection:
 
 def sync_root_registry(connection: sqlite3.Connection, ctx: Context) -> None:
     """Persist the explicit root policies without making the DB authoritative."""
+    raw_roots = ctx.config.get("roots")
+    if raw_roots is None and "knowledge_roots" in ctx.config:
+        raw_roots = ctx.config["knowledge_roots"]
+    if isinstance(raw_roots, list):
+        configured_names = {
+            safe_root_name(str(item.get("id", item.get("name", ""))))
+            for item in raw_roots
+            if isinstance(item, dict) and (item.get("id") or item.get("name"))
+        }
+        if configured_names:
+            placeholders = ",".join("?" for _ in configured_names)
+            names = tuple(sorted(configured_names))
+            connection.execute(
+                f"DELETE FROM files WHERE root NOT IN ({placeholders})", names
+            )
+            connection.execute(
+                f"DELETE FROM roots WHERE root NOT IN ({placeholders})", names
+            )
+            connection.execute(
+                f"DELETE FROM root_runs WHERE root NOT IN ({placeholders})", names
+            )
+            connection.execute(
+                f"UPDATE runs SET current_root=NULL,current_file=NULL,error=NULL "
+                f"WHERE current_file IS NOT NULL AND "
+                f"(current_root IS NULL OR current_root NOT IN ({placeholders}))",
+                names,
+            )
+        else:
+            connection.execute("DELETE FROM files")
+            connection.execute("DELETE FROM roots")
+            connection.execute("DELETE FROM root_runs")
+            connection.execute(
+                "UPDATE runs SET current_root=NULL,current_file=NULL,error=NULL "
+                "WHERE current_root IS NOT NULL OR current_file IS NOT NULL"
+            )
+
     now = utc_now()
     for root in ctx.roots:
         policy = {
@@ -878,9 +903,6 @@ def reconcile_roots(
     checkpoint_every: int | None = None,
 ) -> dict[str, Any]:
     requested = {safe_root_name(name) for name in roots}
-    if not requested:
-        raise GovernanceError("At least one root is required for scoped reconciliation")
-
     known = {root.name: root for root in ctx.roots}
     unknown = requested - set(known)
     if unknown:
@@ -1090,11 +1112,12 @@ def _trace_workspace_unlocked(
             connection.commit()
 
         root_names = [root.name for root in ctx.roots]
-        placeholders = ",".join("?" for _ in root_names)
-        connection.execute(
-            f"DELETE FROM files WHERE root IN ({placeholders}) AND last_seen_run<>?",
-            (*root_names, run_id),
-        )
+        if root_names:
+            placeholders = ",".join("?" for _ in root_names)
+            connection.execute(
+                f"DELETE FROM files WHERE root IN ({placeholders}) AND last_seen_run<>?",
+                (*root_names, run_id),
+            )
         completed_at = utc_now()
         connection.commit()
 
@@ -1313,13 +1336,16 @@ def search_workspace(
         item.lower() if item.startswith(".") else "." + item.lower()
         for item in (extensions or default_extensions)
     }
-    selected_roots = {safe_root_name(item) for item in roots} if roots else None
+    known_roots = {root.name for root in ctx.roots}
+    root_by_name = {root.name: root for root in ctx.roots}
+    selected_roots = (
+        {safe_root_name(item) for item in roots}
+        if roots is not None else known_roots
+    )
     normalized_prefix = (path_prefix or "").replace("\\", "/").strip("/")
     if normalized_prefix in {".", "./"}:
         normalized_prefix = ""
-    known_roots = {root.name for root in ctx.roots}
-    root_by_name = {root.name: root for root in ctx.roots}
-    if selected_roots and selected_roots - known_roots:
+    if selected_roots - known_roots:
         raise GovernanceError(f"Unknown roots: {sorted(selected_roots - known_roots)}")
 
     stop_words = {
@@ -1335,34 +1361,26 @@ def search_workspace(
     started = time.monotonic()
     connection = None
     try:
-        if os.environ.get("BIRDEYE_CLOUD_PROFILE") == "1":
-            # EYES is the canonical, replayable search projection on Oracle.
+        if legacy_storage_retired():
+            query_path = STATE_DIR.parent / "eye_Databa" / "eye_workspace_query_01.db"
+            if not query_path.exists():
+                raise GovernanceError(
+                    "EYES query projection is unavailable and legacy storage is retired"
+                )
             from eye_query import connect_query, initialize_workspace_query
             connection = connect_query("workspace")
             initialize_workspace_query(connection)
         else:
-            # The live watcher maintains workspace.db incrementally.  The current
-            # EYES projection is an auxiliary, rotated-shard projection and may
-            # not yet contain every configured root, so it must not displace the
-            # live workspace index while that index is available.
-            if legacy_storage_retired():
-                query_path = STATE_DIR.parent / "eye_Databa" / "eye_workspace_query_01.db"
-                if not query_path.exists():
-                    raise GovernanceError(
-                        "EYES query projection is unavailable and legacy storage is retired"
-                    )
-                from eye_query import connect_query, initialize_workspace_query
-                connection = connect_query("workspace")
-                initialize_workspace_query(connection)
-            else:
-                connection = open_database()
+            connection = open_database()
         scanned = skipped = serial = 0
         candidates: list[tuple[int, int, dict[str, Any]]] = []
 
         sql = "SELECT root,path,physical_path,size,modified_ns,sha256,content,hash_status,last_seen_at FROM files"
         parameters: list[Any] = []
         conditions: list[str] = []
-        if selected_roots:
+        if not selected_roots:
+            conditions.append("1 = 0")
+        else:
             marks = ",".join("?" for _ in selected_roots)
             conditions.append(f"root IN ({marks})")
             parameters.extend(sorted(selected_roots))
@@ -1374,14 +1392,18 @@ def search_workspace(
 
         count_sql = "SELECT COUNT(*) FROM files"
         count_params: list[Any] = []
-        if selected_roots:
+        count_conditions: list[str] = []
+        if not selected_roots:
+            count_conditions.append("1 = 0")
+        else:
             marks = ",".join("?" for _ in selected_roots)
-            count_sql += f" WHERE root IN ({marks})"
+            count_conditions.append(f"root IN ({marks})")
             count_params.extend(sorted(selected_roots))
         if normalized_prefix:
-            count_sql += " AND " if selected_roots else " WHERE "
-            count_sql += "path LIKE ?"
+            count_conditions.append("path LIKE ?")
             count_params.append(f"%/{normalized_prefix}/%")
+        if count_conditions:
+            count_sql += " WHERE " + " AND ".join(count_conditions)
         files_considered = connection.execute(count_sql, count_params).fetchone()[0]
 
         for row in connection.execute(sql, parameters):
@@ -1622,9 +1644,7 @@ def database_status() -> dict[str, Any]:
         # schema once so a fresh, excluded-only installation can report status.
         connection = open_database()
     else:
-        connection = sqlite3.connect(
-            DATABASE_PATH.as_uri() + "?mode=ro", uri=True, timeout=2.0
-        )
+        connection = sqlite3.connect(str(DATABASE_PATH), timeout=2.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA query_only=ON")
     try:
@@ -1745,7 +1765,7 @@ def database_status() -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SQLite-backed read-only CEP/LBE knowledge tool")
+    parser = argparse.ArgumentParser(description="BirdEye workspace index and search tools")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("roots")

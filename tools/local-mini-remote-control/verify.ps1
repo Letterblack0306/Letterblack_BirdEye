@@ -1,5 +1,5 @@
 param(
-  [string]$TargetRoot = 'C:\MCP Local\Local_Mini_MCP',
+  [Parameter(Mandatory=$true)][string]$TargetRoot,
   [switch]$SkipLive
 )
 

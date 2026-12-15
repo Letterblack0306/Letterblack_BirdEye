@@ -1,8 +1,6 @@
-"""Real Streamable HTTP acceptance for BirdEye's Agent Skills/BOM implementation.
+"""Real Streamable HTTP acceptance for BirdEye's Agent Skills implementation.
 
-Starts an isolated BirdEye server on an OS-selected loopback port, speaks MCP,
-checks skills catalog and live project mapping, then shuts down the test server.
-Does not touch the canonical 8766 listener.
+Discover the current loopback server or use the supplied disposable endpoint.
 """
 from __future__ import annotations
 import asyncio
@@ -11,11 +9,7 @@ import hashlib
 import tempfile
 import json
 import os
-import socket
-import subprocess
 import sys
-import time
-import urllib.request
 from pathlib import Path
 
 from mcp import ClientSession
@@ -30,10 +24,23 @@ async def exercise(url: str) -> dict:
             skills = next((x for x in listed.tools if x.name == "skills"), None)
             assert skills is not None, "skills tool missing"
             assert "catalog" in skills.input_schema["properties"]["operation"]["enum"]
-            mapped = await client.call_tool("local_projects", {"project": "brew"})
-            assert not mapped.is_error, "BOM mapping returned an MCP error"
-            project = json.loads(mapped.content[0].text)["projects"]["brew"]
-            assert project["exists"] is True and project["resolution_source"] == "registered_live_workspace"
+            mapped = await client.call_tool("local_projects", {})
+            mapping = json.loads(mapped.content[0].text)
+            assert mapping["ok"], "project mapping lookup returned an MCP error"
+            project_count = len(mapping.get("projects", {}))
+            mapping_status = mapping.get("status", "UNVERIFIED")
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            import mcp_server
+            root = mcp_server.SKILLS_ROOT
+            if root is None or not root.is_dir():
+                return {
+                    "status": "UNCONFIGURED",
+                    "transport": "streamable-http",
+                    "tools": len(listed.tools),
+                    "skills": "UNCONFIGURED",
+                    "project_mapping": mapping_status,
+                    "registered_projects": project_count,
+                }
             catalog_result = await client.call_tool("skills", {
                 "operation": "catalog", "query": "code", "max_results": 3,
             })
@@ -46,9 +53,6 @@ async def exercise(url: str) -> dict:
                 assert "content" not in item and "discovery_excerpt" not in item
             # Use an actual curated package and its existing reference file.
             # All task lock writes occur in a disposable workspace.
-            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            import mcp_server
-            root = mcp_server.SKILLS_ROOT
             selected = None
             for skill in sorted(root.rglob("SKILL.md")):
                 rel_skill = skill.relative_to(root).as_posix()
@@ -105,8 +109,8 @@ async def exercise(url: str) -> dict:
                 "status": "PASS", "transport": "streamable-http",
                 "tools": len(listed.tools), "catalog_total_filtered": catalog["total"],
                 "selected_sample": [item["name"] for item in catalog["results"]],
-                "mapped_brew_root": project["local_path"],
-                "mapping_drift": project["mapping_drift"],
+                "project_mapping": mapping_status,
+                "registered_projects": project_count,
                 "resolved_skill": skill_path,
                 "locked_skill_sha256": pinned,
                 "reference_resource": resource_rel,
@@ -119,45 +123,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--endpoint", default="")
     args = parser.parse_args()
-    if args.endpoint:
-        result = asyncio.run(exercise(args.endpoint))
-        print(json.dumps(result, indent=2))
-        return
-    root = Path(__file__).resolve().parents[1]
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    env = dict(os.environ, BIRDEYE_HTTP_HOST="127.0.0.1", BIRDEYE_HTTP_PORT=str(port))
-    proc = subprocess.Popen(
-        [sys.executable, "http_mcp_server.py"], cwd=str(root), env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-    )
-    try:
-        url = f"http://127.0.0.1:{port}"
-        health = None
-        deadline = time.monotonic() + 18
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(f"isolated BirdEye exited during startup: {proc.returncode}")
-            try:
-                with urllib.request.urlopen(url + "/health", timeout=2) as response:
-                    health = json.load(response)
-                break
-            except (OSError, ValueError):
-                time.sleep(0.3)
-        assert health and health["ok"] and health["server"] == "letterblack-birdeye"
-        result = asyncio.run(exercise(url + "/mcp"))
-        result["isolated_http_port"] = port
-        print(json.dumps(result, indent=2))
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=6)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+    from smoke_birdeye_http import local_endpoint
+    result = asyncio.run(exercise(args.endpoint or local_endpoint()))
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

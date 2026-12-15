@@ -255,18 +255,18 @@ def test_agent_specific_skill_parameters_are_rejected(tmp_path, monkeypatch):
     assert "agent-specific" in result["message"]
 
 
-def test_memory_mcp_has_no_skill_tools():
+def test_memory_mcp_has_no_skill_tools(tmp_path, monkeypatch):
     import asyncio
     import sys
 
     memory_root = Path(r"C:\MCP Local\Memory")
-    sys.path.insert(0, str(memory_root))
-    sys.path.insert(0, str(memory_root / "src"))
+    monkeypatch.syspath_prepend(str(memory_root))
+    monkeypatch.syspath_prepend(str(memory_root / "src"))
     from memory.mcp_server import _make_mcp_server
 
     app = _make_mcp_server(
         canonical_db=":memory:",
-        semantic_db=str(Path("skills-test-semantic.db")),
+        semantic_db=str(tmp_path / "skills-test-semantic.db"),
         derived_db=":memory:",
     )
     names = {tool.name for tool in asyncio.run(app.list_tools())}
@@ -293,12 +293,13 @@ def test_local_projects_parses_bom_without_editing_mapping(tmp_path, monkeypatch
     file.parent.mkdir()
     payload = '{"projects":{"brew":{"local_path":"C:/Workspace/Brew"}}}'
     file.write_bytes(b"\xef\xbb\xbf" + payload.encode("utf-8"))
-    monkeypatch.setattr(mcp_server, "_load_ctx", lambda: object())
-    monkeypatch.setattr(mcp_server, "_gpt_knowledge_root", lambda ctx: source)
-    monkeypatch.setattr(mcp_server, "_LOCAL_PROJECTS_RELPATH", "projects.json")
+    from agent import Context, KnowledgeRoot
+    knowledge = KnowledgeRoot("guide", source, "knowledge")
+    monkeypatch.setattr(mcp_server, "_load_ctx", lambda: Context({}, {}, (knowledge,)))
+    monkeypatch.setattr(mcp_server, "_PROJECT_MAPPING_RELPATH", "projects.json")
     result = mcp_server.local_projects("brew")
     assert result["ok"] is True
-    assert result["projects"]["brew"]["local_path"] == "C:/Workspace/Brew"
+    assert result["projects"]["brew"] == {"status": "UNREGISTERED", "exists": False}
     assert file.read_bytes().startswith(b"\xef\xbb\xbf")
 
 
@@ -403,15 +404,21 @@ def test_local_projects_prefers_live_registered_root_and_flags_stale_mapping(tmp
     registered = SimpleNamespace(
         name="brew", path=str(live), root_class="workspace", enabled=True,
     )
-    monkeypatch.setattr(mcp_server, "_load_ctx", lambda: SimpleNamespace(roots=[registered]))
-    monkeypatch.setattr(mcp_server, "_gpt_knowledge_root", lambda ctx: source)
-    monkeypatch.setattr(mcp_server, "_LOCAL_PROJECTS_RELPATH", "projects.json")
+    from agent import KnowledgeRoot
+    knowledge = KnowledgeRoot("guide", source, "knowledge")
+    monkeypatch.setattr(mcp_server, "_load_ctx", lambda: SimpleNamespace(roots=[registered, knowledge]))
+    monkeypatch.setattr(mcp_server, "_PROJECT_MAPPING_RELPATH", "projects.json")
     result = mcp_server.local_projects("brew")
     assert result["ok"] is True
     current = result["projects"]["brew"]
     assert current["local_path"] == str(live.resolve())
     assert current["exists"] is True
-    assert current["mapped_local_path"] == str(mapped)
+    assert "mapped_local_path" not in current
     assert current["mapping_drift"] is True
-    assert current["resolution_source"] == "registered_live_workspace"
+    assert current["resolution_source"] == "registered_workspace"
     assert json.loads(mapping.read_text(encoding="utf-8-sig"))["projects"]["brew"]["local_path"] == str(mapped)
+
+
+@pytest.fixture(autouse=True)
+def isolated_skill_index(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_server, "BIRDEYE_DIR", tmp_path)

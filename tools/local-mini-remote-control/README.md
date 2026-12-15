@@ -1,16 +1,13 @@
 # Local Mini Remote Control Package
 
-This package deploys and verifies the Local Mini MCP bridge without modifying the active BirdEye checkout.
+This optional package deploys and verifies the Local Mini MCP bridge without modifying the active BirdEye checkout. It is not required by BirdEye.
 
 ## Security boundary
 
-The default filesystem scope is only the deployment target:
-
-    C:\MCP Local\Local_Mini_MCP
-
-To authorize additional roots:
-
-    powershell -ExecutionPolicy Bypass -File .\tools\local-mini-remote-control\install.ps1 -Roots 'C:\MCP Local\Local_Mini_MCP;D:\2026\SAM_GINIE'
+Pass an explicit existing deployment directory with `-TargetRoot`. No
+deployment path or filesystem root is preconfigured. The bridge's source
+scope also starts empty; pass `-Roots` only for paths you deliberately
+authorize.
 
 All mounted drives require an explicit opt-in:
 
@@ -47,7 +44,7 @@ bridge_config.json is the sole authority for write/exec enablement. Stale LOCAL_
 
 ## Install
 
-    powershell -ExecutionPolicy Bypass -File .\tools\local-mini-remote-control\install.ps1
+    powershell -ExecutionPolicy Bypass -File .\tools\local-mini-remote-control\install.ps1 -TargetRoot $TargetRoot
 
 The installer:
 

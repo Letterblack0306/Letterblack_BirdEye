@@ -1,0 +1,1000 @@
+"""Modular Control Center backend APIs for BirdEye administration.
+
+All endpoints read and write existing authoritative BirdEye configuration and
+state files (config.json + synchronized eye_*.json, governance.json,
+linear-policy.json, state/access_tunnel.json, state/executions,
+state/workspace_journal.jsonl, state/config_changes.jsonl). No duplicate
+configuration store or simulated control is introduced.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from starlette.responses import FileResponse
+
+import control_center_api as api
+import mcp_server as bird
+from project_ledger import ProjectLedger
+
+STARTED_MONOTONIC = time.monotonic()
+STARTED_AT = api.utc_now()
+_PROJECT_LEDGER = ProjectLedger(api.STATE)
+
+MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,48}$")
+MODULE_SCRIPT_RE = re.compile(r"^[a-zA-Z0-9_.-]+\.js$")
+BACKUP_NAME_RE = re.compile(r"^.*\.json$")
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+_ALLOWED_GOVERNANCE_FIELDS = {
+    "allowed_read_paths",
+    "forbidden_globs",
+    "allowed_commands",
+    "blocked_commands",
+    "require_clean_base_hash",
+    "store_only_verified_repairs",
+}
+
+
+def _modules_dir() -> Path:
+    return api.ROOT / "control_modules"
+
+
+def _audit(event: dict[str, Any]) -> bool:
+    try:
+        api.STATE.mkdir(parents=True, exist_ok=True)
+        with (api.STATE / "config_changes.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(event, sort_keys=True) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        return True
+    except OSError:
+        return False
+
+
+def _client_mcp_config_path() -> Path:
+    raw = os.environ.get("BIRDEYE_CLIENT_MCP_CONFIG", "").strip()
+    if raw:
+        return Path(os.path.expandvars(raw)).expanduser().resolve()
+    return (Path.home() / ".gemini" / "config" / "mcp_config.json").resolve()
+
+
+def _builtin_modules() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "workspaces", "name": "Workspaces", "eyebrow": "SOURCE & CONTEXT",
+            "subtitle": "Inspect workspaces, live files, git state, and root indexing.",
+            "desc": "Roots, paths & indexing", "glyph": "workspaces", "group": "core", "order": 10, "builtin": True,
+        },
+        {
+            "id": "tools", "name": "MCP", "eyebrow": "DISCOVER CAPABILITIES",
+            "subtitle": "Live MCP tools, loopback endpoint, and client exposure.",
+            "desc": "Capabilities & endpoints", "glyph": "tools", "group": "core", "order": 20, "builtin": True,
+        },
+        {
+            "id": "tunnels", "name": "GPT Tunnels", "eyebrow": "TUNNELS & ACCESS",
+            "subtitle": "Registered tunnel/SSH targets, destination identity, access lease, and client routing.",
+            "desc": "Tunnels, identity & lease", "glyph": "connections", "group": "operations",
+            "order": 40, "script": "tunnels.js", "builtin": False,
+        },
+        {
+            "id": "integrations", "name": "Integrations", "eyebrow": "CONNECTED SERVICES",
+            "subtitle": "Linear policy & live issues, FreeLLMAPI, Browser Relay, and GitHub.",
+            "desc": "Linear & local services", "glyph": "skills", "group": "operations",
+            "order": 50, "script": "integrations.js", "builtin": False,
+        },
+        {
+            "id": "runtime", "name": "Runtime", "eyebrow": "SERVICE LIFECYCLE",
+            "subtitle": "Live service health, root re-indexing, EYES rebuild, self-test, and config recovery.",
+            "desc": "Lifecycle, health & backups", "glyph": "activity", "group": "operations",
+            "order": 60, "script": "runtime.js", "builtin": False,
+        },
+        {
+            "id": "governance", "name": "Governance", "eyebrow": "POLICIES & AUTHORITY",
+            "subtitle": "BirdEye execution policies, authorization status, and audit trail.",
+            "desc": "Policies & authorization", "glyph": "shield", "group": "operations",
+            "order": 70, "script": "governance.js", "builtin": False,
+        },
+        {
+            "id": "diagnostics", "name": "Diagnostics", "eyebrow": "VERIFICATION EVIDENCE",
+            "subtitle": "Execution history, LBE status, journal errors, receipts, and live self-verification.",
+            "desc": "LBE, history & receipts", "glyph": "activity", "group": "operations",
+            "order": 80, "script": "diagnostics.js", "builtin": False,
+        },
+        {
+            "id": "skills", "name": "Skills & Knowledge", "eyebrow": "KNOWLEDGE LAYER",
+            "subtitle": "Search curated skills and verify index integrity.",
+            "desc": "Shared skill catalog", "glyph": "skills", "group": "core", "order": 90, "builtin": True,
+        },
+        {
+            "id": "git", "name": "Git History", "eyebrow": "VISUAL COMMIT GRAPH",
+            "subtitle": "Trace local branches, commits, and changed files.",
+            "desc": "Branches & commits", "glyph": "git", "group": "core", "order": 100, "builtin": True,
+        },
+        {
+            "id": "execution", "name": "Execution Ledger", "eyebrow": "EVIDENCE & RECEIPTS",
+            "subtitle": "Machine-qualified command history with verifiable receipts.",
+            "desc": "Command receipts", "glyph": "activity", "group": "core", "order": 110, "builtin": True,
+        },
+        {
+            "id": "data", "name": "Memory & Data", "eyebrow": "DATA LINEAGE",
+            "subtitle": "Inspect storage provenance, memory sources, and EYES projections.",
+            "desc": "Storage provenance", "glyph": "database", "group": "core", "order": 120, "builtin": True,
+        },
+        {
+            "id": "connections", "name": "Connections", "eyebrow": "RUNTIME SURFACES",
+            "subtitle": "Manage SSH machine targets and inspect local runtime surfaces.",
+            "desc": "SSH & runtime endpoints", "glyph": "connections", "group": "core", "order": 130, "builtin": True,
+        },
+        {
+            "id": "settings", "name": "Configuration", "eyebrow": "WORKSPACE SETTINGS",
+            "subtitle": "Register roots, edit paths/exclusions, and validate changes.",
+            "desc": "Roots & exclusions", "glyph": "settings", "group": "core", "order": 140, "builtin": True,
+        },
+        {
+            "id": "planning", "name": "Task Planning", "eyebrow": "PLAN & VERIFY",
+            "subtitle": "Prepare workspace-specific task plans and verification criteria.",
+            "desc": "Agent-owned workflow", "glyph": "activity", "group": "core", "order": 150, "builtin": True,
+        },
+    ]
+
+
+def discover_modules() -> list[dict[str, Any]]:
+    """Return built-in plus dynamically discovered control_modules/*.json modules."""
+    entries: dict[str, dict[str, Any]] = {}
+    mod_dir = _modules_dir()
+    for item in _builtin_modules():
+        entry = dict(item)
+        script = entry.get("script")
+        if script:
+            if not (mod_dir / script).is_file():
+                continue
+            entry["scriptUrl"] = "/control/modules/" + script
+        entries[entry["id"]] = entry
+
+    if mod_dir.is_dir():
+        for manifest in sorted(mod_dir.glob("*.json")):
+            try:
+                raw = json.loads(manifest.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            mid = raw.get("id")
+            script = raw.get("script")
+            if (
+                not isinstance(mid, str)
+                or not MODULE_ID_RE.fullmatch(mid)
+                or not isinstance(script, str)
+                or not MODULE_SCRIPT_RE.fullmatch(script)
+                or not (mod_dir / script).is_file()
+            ):
+                continue
+            entries[mid] = {
+                "id": mid,
+                "name": str(raw.get("name") or mid)[:64],
+                "eyebrow": str(raw.get("eyebrow") or "EXTENSION MODULE")[:64],
+                "subtitle": str(raw.get("subtitle") or "Dynamically loaded Control Center module.")[:200],
+                "desc": str(raw.get("desc") or "Custom module")[:80],
+                "glyph": str(raw.get("glyph") or "settings")[:32],
+                "group": str(raw.get("group") or "extensions")[:32],
+                "order": int(raw.get("order", 200)) if isinstance(raw.get("order", 200), int) else 200,
+                "script": script,
+                "scriptUrl": "/control/modules/" + script,
+                "builtin": False,
+                "external": True,
+                "manifest": manifest.name,
+            }
+    return sorted(entries.values(), key=lambda m: (m.get("order", 200), m["id"]))
+
+
+async def list_modules(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    modules = await asyncio.to_thread(discover_modules)
+    return api.response({
+        "ok": True,
+        "modules": modules,
+        "modules_dir": str(_modules_dir()),
+        "observed_at": api.utc_now(),
+    })
+
+
+async def serve_module_script(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    name = str(request.path_params.get("name") or "")
+    if not MODULE_SCRIPT_RE.fullmatch(name):
+        return api.failure("invalid module script name", 400)
+    mod_dir = _modules_dir().resolve()
+    target = (mod_dir / name).resolve()
+    try:
+        target.relative_to(mod_dir)
+    except ValueError:
+        return api.failure("invalid module path", 400)
+    if not target.is_file():
+        return api.failure("module script not found", 404)
+    return FileResponse(target, media_type="text/javascript", headers=api.NO_CACHE)
+
+
+# ---------------------------------------------------------------------------
+# GPT Tunnels, Access Lease & Client MCP Routing
+# ---------------------------------------------------------------------------
+
+def _read_access_lease() -> dict[str, Any]:
+    lease_path = api.STATE / "access_tunnel.json"
+    if not lease_path.is_file():
+        return {"open": False, "status": "CLOSED", "path": str(lease_path), "expires_at": None, "opened_at": None}
+    try:
+        data = json.loads(lease_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {"open": False, "status": "INVALID", "path": str(lease_path), "error": "Unreadable lease file"}
+    expires_raw = data.get("expires_at")
+    is_open = bool(data.get("open") is True)
+    expired = False
+    if is_open and isinstance(expires_raw, str):
+        try:
+            exp = datetime.fromisoformat(expires_raw.replace("Z", "+00:00"))
+            if datetime.now(timezone.utc) >= exp:
+                is_open = False
+                expired = True
+        except ValueError:
+            is_open = False
+    return {
+        "open": is_open,
+        "status": "OPEN" if is_open else ("EXPIRED" if expired else "CLOSED"),
+        "path": str(lease_path),
+        "opened_at": data.get("opened_at"),
+        "expires_at": expires_raw,
+        "idle_minutes": data.get("idle_minutes"),
+    }
+
+
+def _read_client_mcp_binding() -> dict[str, Any]:
+    cfg = _client_mcp_config_path()
+    if not cfg.is_file():
+        return {"exists": False, "path": str(cfg), "birdeye_url": None, "disabled": None}
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8-sig"))
+        entry = (data.get("mcpServers") or {}).get("birdeye") or {}
+        return {
+            "exists": True,
+            "path": str(cfg),
+            "birdeye_url": entry.get("serverUrl"),
+            "disabled": bool(entry.get("disabled", False)),
+            "has_oauth": bool(entry.get("oauth")),
+        }
+    except (OSError, ValueError, AttributeError):
+        return {"exists": True, "path": str(cfg), "birdeye_url": None, "error": "Unreadable MCP client config"}
+
+
+def _read_tunnels_state() -> dict[str, Any]:
+    cfg_raw = (api.ROOT / "config.json").read_bytes()
+    cfg = json.loads(cfg_raw)
+    targets = []
+    for t in cfg.get("ssh_targets", []):
+        if not isinstance(t, dict):
+            continue
+        identity_path = str(t.get("identity_file") or "")
+        targets.append({
+            "id": t.get("id"),
+            "host": t.get("host"),
+            "port": t.get("port", 22),
+            "user": t.get("user"),
+            "expected_hostname": t.get("expected_hostname"),
+            "workspace": t.get("default_workspace"),
+            "transport": t.get("transport", "lan-ssh"),
+            "identity_configured": bool(identity_path),
+            "identity_exists": Path(identity_path).is_file() if identity_path else False,
+        })
+    return {
+        "ok": True,
+        "revision": api.root_revision(cfg_raw),
+        "access_lease": _read_access_lease(),
+        "ssh_targets": targets,
+        "client_binding": _read_client_mcp_binding(),
+        "local_mini_bridge": api.service_probe("http://127.0.0.1:8765/health"),
+        "remote_transport_script": str(api.ROOT / "remote_transport.py"),
+        "observed_at": api.utc_now(),
+    }
+
+
+def _mutate_tunnels(payload: dict[str, Any]) -> dict[str, Any]:
+    action = str(payload.get("action") or "").strip()
+    if action == "open_access":
+        try:
+            idle = int(payload.get("idle_minutes", 30))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "idle_minutes must be an integer"}
+        if not 5 <= idle <= 120:
+            return {"ok": False, "error": "idle_minutes must be between 5 and 120"}
+        now = datetime.now(timezone.utc)
+        lease_data = {
+            "open": True,
+            "opened_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=idle)).isoformat(),
+            "idle_minutes": idle,
+            "opened_by": "control-center",
+            "host": socket.gethostname(),
+        }
+        lease_path = api.STATE / "access_tunnel.json"
+        api._atomic_write_bytes(lease_path, (json.dumps(lease_data, indent=2) + "\n").encode("utf-8"))
+        _audit({"timestamp": api.utc_now(), "source": "control-center-tunnels", "action": "open_access", "idle_minutes": idle})
+        return {"ok": True, "access_lease": _read_access_lease()}
+
+    if action == "close_access":
+        lease_path = api.STATE / "access_tunnel.json"
+        lease_data = {
+            "open": False,
+            "closed_at": api.utc_now(),
+            "closed_by": "control-center",
+            "host": socket.gethostname(),
+        }
+        api._atomic_write_bytes(lease_path, (json.dumps(lease_data, indent=2) + "\n").encode("utf-8"))
+        _audit({"timestamp": api.utc_now(), "source": "control-center-tunnels", "action": "close_access"})
+        return {"ok": True, "access_lease": _read_access_lease()}
+
+    if action == "probe_target":
+        tid = str(payload.get("id") or "").strip()
+        cfg = json.loads((api.ROOT / "config.json").read_text(encoding="utf-8-sig"))
+        target = next((t for t in cfg.get("ssh_targets", []) if t.get("id") == tid), None)
+        if not target:
+            return {"ok": False, "error": "Unknown SSH/tunnel target"}
+        host = str(target.get("host") or "")
+        port = int(target.get("port", 22))
+        started = time.monotonic()
+        try:
+            with socket.create_connection((host, port), timeout=3.0):
+                ms = round((time.monotonic() - started) * 1000, 1)
+                return {"ok": True, "id": tid, "reachable": True, "latency_ms": ms, "target": f"{host}:{port}"}
+        except OSError as exc:
+            return {"ok": True, "id": tid, "reachable": False, "error": type(exc).__name__, "target": f"{host}:{port}"}
+
+    if action == "set_client_endpoint":
+        url = str(payload.get("server_url") or "").strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return {"ok": False, "error": "server_url must be a valid http(s) URL"}
+        if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+            return {"ok": False, "error": "Plain HTTP is only allowed for loopback endpoints; use HTTPS for remote tunnels"}
+        cfg_path = _client_mcp_config_path()
+        if not cfg_path.is_file():
+            data: dict[str, Any] = {"mcpServers": {}}
+            before_url = None
+        else:
+            api._backup_file(cfg_path, "mcp_config.json")
+            data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            before_url = ((data.get("mcpServers") or {}).get("birdeye") or {}).get("serverUrl")
+        servers = data.setdefault("mcpServers", {})
+        entry = servers.setdefault("birdeye", {"disabled": False})
+        entry["disabled"] = False
+        entry["serverUrl"] = url
+        if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+            entry.pop("oauth", None)
+        api._atomic_write_bytes(cfg_path, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        verified = _read_client_mcp_binding().get("birdeye_url") == url
+        _audit({
+            "timestamp": api.utc_now(), "source": "control-center-tunnels",
+            "action": "set_client_endpoint", "before": before_url, "after": url, "effect_verified": verified,
+        })
+        return {"ok": verified, "client_binding": _read_client_mcp_binding()}
+
+    return {"ok": False, "error": "Unsupported tunnel action"}
+
+
+async def tunnels_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if request.method == "GET":
+        return api.response(await asyncio.to_thread(_read_tunnels_state))
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    result = await asyncio.to_thread(_mutate_tunnels, payload)
+    return api.response(result, 200 if result.get("ok") else 400)
+
+
+# ---------------------------------------------------------------------------
+# Integrations (Linear, FreeLLMAPI, Browser Relay, GitHub)
+# ---------------------------------------------------------------------------
+
+def _read_integrations_state() -> dict[str, Any]:
+    import linear_gateway as lg
+
+    linear_status = lg.invoke("linear_status", {})
+    policy_path = lg.POLICY
+    policy_data: dict[str, Any] = {"allow_write": False, "team_id": ""}
+    policy_rev = ""
+    if policy_path.is_file():
+        raw = policy_path.read_bytes()
+        policy_rev = api.root_revision(raw)
+        try:
+            parsed = json.loads(lg._decode_text_bytes(raw))
+            if isinstance(parsed, dict):
+                policy_data = {
+                    "allow_write": bool(parsed.get("allow_write", False)),
+                    "team_id": str(parsed.get("team_id") or ""),
+                }
+        except (OSError, ValueError):
+            pass
+
+    ports_path = api.ROOT / "managed_child_ports.json"
+    child_ports = {}
+    if ports_path.is_file():
+        try:
+            child_ports = json.loads(ports_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            pass
+
+    gh_available = False
+    try:
+        proc = subprocess.run(
+            ["gh", "--version"], shell=False, capture_output=True, text=True, timeout=3,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        gh_available = proc.returncode == 0
+    except OSError:
+        gh_available = False
+
+    return {
+        "ok": True,
+        "linear": {
+            "status": linear_status,
+            "policy_path": str(policy_path),
+            "policy_revision": policy_rev,
+            "policy": policy_data,
+        },
+        "freellmapi": {
+            "port": (child_ports.get("services") or {}).get("freellmapi", 8767),
+            "probe": api.service_probe("http://127.0.0.1:8767/api/ping"),
+        },
+        "browser_relay": {
+            "port": 7726,
+            "probe": api.service_probe("http://127.0.0.1:7726/health"),
+        },
+        "github": {
+            "cli_available": gh_available,
+            "birdeye_remote": api.github_repository_for_root("__birdeye__"),
+        },
+        "observed_at": api.utc_now(),
+    }
+
+
+def _mutate_integrations(payload: dict[str, Any]) -> dict[str, Any]:
+    import linear_gateway as lg
+
+    action = str(payload.get("action") or "").strip()
+    if action == "update_linear_policy":
+        allow_write = payload.get("allow_write")
+        team_id = str(payload.get("team_id") or "").strip()
+        if type(allow_write) is not bool:
+            return {"ok": False, "error": "allow_write must be boolean"}
+        if allow_write and not UUID_RE.fullmatch(team_id):
+            return {"ok": False, "error": "A valid 36-character Linear team UUID is required when writes are enabled"}
+        if team_id and not UUID_RE.fullmatch(team_id):
+            return {"ok": False, "error": "team_id must be empty or a valid 36-character UUID"}
+        policy_path = lg.POLICY
+        before = None
+        rev_before = ""
+        if policy_path.is_file():
+            raw = policy_path.read_bytes()
+            rev_before = api.root_revision(raw)
+            if payload.get("revision") and payload.get("revision") != rev_before:
+                return {"ok": False, "error": "Linear policy changed concurrently. Reload before saving.", "conflict": True}
+            before = json.loads(lg._decode_text_bytes(raw))
+        updated_obj = {"allow_write": allow_write, "team_id": team_id}
+        if payload.get("validate_only") is True:
+            return {"ok": True, "valid": True, "policy": updated_obj}
+        backup = api._backup_file(policy_path, "linear-policy.json")
+        encoded = (json.dumps(updated_obj, indent=2) + "\n").encode("utf-8")
+        api._atomic_write_bytes(policy_path, encoded)
+        fresh = policy_path.read_bytes()
+        verified = json.loads(fresh.decode("utf-8")) == updated_obj
+        _audit({
+            "timestamp": api.utc_now(), "source": "control-center-integrations",
+            "target": str(policy_path), "before": before, "after": updated_obj,
+            "backup": backup, "effect_verified": verified,
+        })
+        return {
+            "ok": verified, "changed": before != updated_obj,
+            "policy": updated_obj, "policy_revision": api.root_revision(fresh),
+            "status": lg.invoke("linear_status", {}), "backup": backup,
+        }
+
+    if action == "linear_projects":
+        return lg.invoke("linear_list_projects", {"limit": int(payload.get("limit", 15))})
+
+    if action == "linear_search":
+        q = str(payload.get("query") or "").strip()
+        if not q:
+            return {"ok": False, "error": "Enter a search query"}
+        return lg.invoke("linear_search_issues", {"query": q, "limit": min(25, max(1, int(payload.get("limit", 12))))})
+
+    return {"ok": False, "error": "Unsupported integration action"}
+
+
+async def integrations_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if request.method == "GET":
+        return api.response(await asyncio.to_thread(_read_integrations_state))
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    result = await asyncio.to_thread(_mutate_integrations, payload)
+    return api.response(result, 200 if result.get("ok") else 409 if result.get("conflict") else 400)
+
+
+# ---------------------------------------------------------------------------
+# Runtime Status & Lifecycle Controls
+# ---------------------------------------------------------------------------
+
+def _read_lock_pid(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return "locked-active"
+
+
+def _read_runtime_state() -> dict[str, Any]:
+    eyes = bird.invoke("birdeye_status", {})
+    roots = bird.invoke("birdeye_roots", {})
+    return {
+        "ok": True,
+        "service": {
+            "server": "letterblack-birdeye",
+            "pid": os.getpid(),
+            "host": socket.gethostname(),
+            "python": sys.executable,
+            "http_host": os.environ.get("BIRDEYE_HTTP_HOST", "127.0.0.1"),
+            "http_port": int(os.environ.get("BIRDEYE_HTTP_PORT", "8766")),
+            "auth": "bearer" if os.environ.get("BIRDEYE_HTTP_TOKEN") else "loopback-only",
+            "started_at": STARTED_AT,
+            "uptime_seconds": round(time.monotonic() - STARTED_MONOTONIC, 1),
+            "mcp_lock": _read_lock_pid(api.STATE / "birdeye-mcp.lock"),
+            "watcher_lock": _read_lock_pid(api.STATE / "watcher.lock"),
+        },
+        "eyes": eyes,
+        "roots_summary": [
+            {
+                "id": r.get("id"), "status": r.get("status"),
+                "indexed_files": r.get("indexed_files"), "hashed_files": r.get("hashed_files"),
+                "last_completed_at": r.get("last_completed_at"),
+            }
+            for r in (roots.get("knowledge_roots") or [])
+        ],
+        "backups_count": len(list((api.STATE / "config_backups").glob("*.json"))) if (api.STATE / "config_backups").is_dir() else 0,
+        "observed_at": api.utc_now(),
+    }
+
+
+def _execute_runtime_action(payload: dict[str, Any]) -> dict[str, Any]:
+    action = str(payload.get("action") or "").strip()
+    if action == "reindex_roots":
+        import agent
+        ctx = agent.Context.load()
+        summary = agent.trace_workspace(ctx)
+        _audit({"timestamp": api.utc_now(), "source": "control-center-runtime", "action": "reindex_roots"})
+        return {"ok": True, "action": "reindex_roots", "summary": summary, "observed_at": api.utc_now()}
+
+    if action == "rebuild_eyes":
+        domain = str(payload.get("domain") or "workspace").strip()
+        if domain not in ("workspace", "memory", "skills"):
+            return {"ok": False, "error": "domain must be workspace, memory, or skills"}
+        result = bird.invoke("eyes_rebuild", {"domain": domain})
+        _audit({"timestamp": api.utc_now(), "source": "control-center-runtime", "action": "rebuild_eyes", "domain": domain})
+        return {"ok": bool(result.get("ok", True)), "action": "rebuild_eyes", "result": result, "observed_at": api.utc_now()}
+
+    if action == "refresh_skills":
+        result = bird.invoke("skills", {"operation": "status"})
+        return {"ok": bool(result.get("ok")), "action": "refresh_skills", "result": result, "observed_at": api.utc_now()}
+
+    if action == "self_test":
+        checks = []
+        st = bird.invoke("birdeye_status", {})
+        checks.append({"name": "EYES health", "ok": bool(st.get("ok") and (st.get("eyes") or {}).get("ok")),
+                       "detail": f"generation_lag_zero={(st.get('eyes') or {}).get('generation_lag_zero')}"})
+        roots = bird.invoke("birdeye_roots", {})
+        root_list = roots.get("knowledge_roots") or []
+        unavail = [r["id"] for r in root_list if r.get("status") == "UNAVAILABLE"]
+        checks.append({"name": "Configured roots reachable", "ok": bool(roots.get("ok")) and len(unavail) == 0,
+                       "detail": f"{len(root_list)} roots, {len(unavail)} unavailable"})
+        ident = bird.invoke("workspace_identity", {"workspace": str(api.ROOT)})
+        checks.append({"name": "Gateway workspace_identity", "ok": bool(ident.get("ok")),
+                       "detail": f"branch={(ident.get('git') or {}).get('branch')}"})
+        # External integrations are optional. The local check must work offline.
+        skills = bird.invoke("skills", {"operation": "status"})
+        checks.append({"name": "Local Skills service", "ok": bool(skills.get("ok")),
+                       "detail": str(skills.get("status", "unknown"))})
+        return {
+            "ok": True,
+            "action": "self_test",
+            "all_passed": all(c["ok"] for c in checks),
+            "checks": checks,
+            "observed_at": api.utc_now(),
+        }
+
+    if action == "reload_service":
+        apply_flag = bool(payload.get("apply", False))
+        script = api.ROOT / "tools" / "reload_birdeye_http.py"
+        if not script.is_file():
+            return {"ok": False, "error": "reload_birdeye_http.py not found"}
+        argv = [sys.executable, str(script)] + (["--apply"] if apply_flag else [])
+        completed = subprocess.run(
+            argv, cwd=str(api.ROOT), shell=False, capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if completed.returncode != 0:
+            return {"ok": False, "error": (completed.stderr or completed.stdout or "reload check failed").strip()[:300]}
+        try:
+            detail = json.loads(completed.stdout)
+        except ValueError:
+            detail = {"output": completed.stdout.strip()[:300]}
+        _audit({"timestamp": api.utc_now(), "source": "control-center-runtime", "action": "reload_service", "apply": apply_flag})
+        return {"ok": True, "action": "reload_service", "detail": detail}
+
+    return {"ok": False, "error": "Unsupported runtime action"}
+
+
+async def runtime_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if request.method == "GET":
+        return api.response(await asyncio.to_thread(_read_runtime_state))
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    result = await asyncio.to_thread(_execute_runtime_action, payload)
+    return api.response(result, 200 if result.get("ok") else 400)
+
+
+# ---------------------------------------------------------------------------
+# BirdEye Governance
+# ---------------------------------------------------------------------------
+
+def _read_jsonl_tail(path: Path, limit: int = 30) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for line in reversed(lines[-200:]):
+        if len(out) >= limit:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except ValueError:
+            continue
+    return out
+
+
+def _read_governance_state() -> dict[str, Any]:
+    gov_path = api.ROOT / "governance.json"
+    raw = gov_path.read_bytes()
+    gov = json.loads(raw)
+    cfg = api.read_config()
+    return {
+        "ok": True,
+        "revision": api.root_revision(raw),
+        "governance_path": str(gov_path),
+        "governance": gov,
+        "authority": {
+            "mode": "bird-eye-local",
+            "registered_workspaces": [
+                {"id": r.get("id"), "class": r.get("class"), "enabled": r.get("enabled", True), "path": r.get("path")}
+                for r in cfg.get("roots", [])
+            ],
+        },
+        "recent_audit": _read_jsonl_tail(api.STATE / "config_changes.jsonl", 20),
+        "observed_at": api.utc_now(),
+    }
+
+
+def _validate_and_save_governance(payload: dict[str, Any]) -> dict[str, Any]:
+    with api._CONFIG_WRITE_LOCK:
+        gov_path = api.ROOT / "governance.json"
+        original = gov_path.read_bytes()
+        rev = api.root_revision(original)
+        if payload.get("revision") != rev:
+            return {"ok": False, "error": "Governance policy changed concurrently. Reload before saving.", "conflict": True}
+        patch = payload.get("patch")
+        if not isinstance(patch, dict) or not patch or set(patch) - _ALLOWED_GOVERNANCE_FIELDS:
+            return {"ok": False, "error": "Unsupported governance policy fields"}
+
+        normalized: dict[str, Any] = {}
+        for key, value in patch.items():
+            if key in ("require_clean_base_hash", "store_only_verified_repairs"):
+                if type(value) is not bool:
+                    return {"ok": False, "error": f"{key} must be boolean"}
+                normalized[key] = value
+            elif key in ("allowed_read_paths", "forbidden_globs", "blocked_commands"):
+                if not isinstance(value, list) or len(value) > 200 or any(not isinstance(x, str) or not x.strip() or len(x) > 200 for x in value):
+                    return {"ok": False, "error": f"{key} must be a list of up to 200 non-empty strings"}
+                normalized[key] = [x.strip() for x in value]
+            elif key == "allowed_commands":
+                if not isinstance(value, list) or len(value) > 100:
+                    return {"ok": False, "error": "allowed_commands must be a list of up to 100 argv lists"}
+                cleaned = []
+                for cmd in value:
+                    if not isinstance(cmd, list) or not cmd or any(not isinstance(tok, str) or not tok.strip() for tok in cmd):
+                        return {"ok": False, "error": "Each allowed command must be a non-empty list of strings"}
+                    cleaned.append([tok.strip() for tok in cmd])
+                normalized[key] = cleaned
+
+        if payload.get("validate_only") is True:
+            return {"ok": True, "valid": True, "revision": rev, "patch": normalized}
+
+        data = json.loads(original)
+        before = {k: data.get(k) for k in normalized}
+        if before == normalized:
+            return {"ok": True, "changed": False, "revision": rev, "governance": data}
+        data.update(normalized)
+        updated = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        if gov_path.read_bytes() != original:
+            return {"ok": False, "error": "Governance policy changed concurrently. Reload before saving.", "conflict": True}
+        backup = api._backup_file(gov_path, "governance.json")
+        api._atomic_write_bytes(gov_path, updated)
+        fresh = gov_path.read_bytes()
+        saved = json.loads(fresh)
+        verified = all(saved.get(k) == v for k, v in normalized.items())
+        event = {
+            "timestamp": api.utc_now(), "source": "control-center-governance",
+            "target": "governance.json", "fields": sorted(normalized.keys()),
+            "backup": backup, "sha256_before": rev, "sha256_after": api.root_revision(fresh),
+            "effect_verified": verified,
+        }
+        audited = _audit(event)
+        return {
+            "ok": verified, "changed": True, "revision": api.root_revision(fresh),
+            "governance": saved, "backup": backup, "audit_saved": audited, "evidence": event,
+        }
+
+
+async def governance_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if request.method == "GET":
+        return api.response(await asyncio.to_thread(_read_governance_state))
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    result = await asyncio.to_thread(_validate_and_save_governance, payload)
+    return api.response(result, 200 if result.get("ok") else 409 if result.get("conflict") else 400)
+
+
+# ---------------------------------------------------------------------------
+# Diagnostics & Config Backup/Recovery
+# ---------------------------------------------------------------------------
+
+def _read_diagnostics_state() -> dict[str, Any]:
+    journal = _read_jsonl_tail(api.STATE / "workspace_journal.jsonl", 40)
+    errors = [row for row in journal if row.get("exit_code") not in (0, None) or row.get("timed_out") or row.get("error")]
+    audit = _read_jsonl_tail(api.STATE / "config_changes.jsonl", 30)
+    receipts = api.recent_receipts("", 25)
+    eyes = bird.invoke("birdeye_status", {})
+    roots = bird.invoke("birdeye_roots", {})
+    lbe = bird.invoke("lbe_status", {})
+    return {
+        "ok": True,
+        "receipts": receipts,
+        "journal": journal,
+        "errors": errors,
+        "audit": audit,
+        "eyes": eyes,
+        "lbe": lbe,
+        "root_issues": [
+            {
+                "id": r.get("id"), "status": r.get("status"),
+                "unresolved_files": r.get("unresolved_files"),
+                "size_limited_files": r.get("size_limited_files"),
+                "unreadable_files": r.get("unreadable_files"),
+                "last_error": r.get("last_error"),
+                "examples": (r.get("unresolved_examples") or [])[:5],
+            }
+            for r in (roots.get("knowledge_roots") or [])
+            if r.get("status") != "CURRENT"
+        ],
+        "observed_at": api.utc_now(),
+    }
+
+
+async def diagnostics_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    return api.response(await asyncio.to_thread(_read_diagnostics_state))
+
+
+async def ledger_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if request.method == "GET":
+        task_id = request.query_params.get("task_id")
+        return api.response(await asyncio.to_thread(_PROJECT_LEDGER.status, task_id=task_id))
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    action = str(payload.get("action") or "")
+    if action == "record":
+        result = await asyncio.to_thread(
+            _PROJECT_LEDGER.record_task,
+            task_id=payload.get("task_id"),
+            title=str(payload.get("title") or "").strip(),
+            workspace=payload.get("workspace"),
+            owner=payload.get("owner"),
+            intent=payload.get("intent"),
+            requirements=payload.get("requirements"),
+            evidence=payload.get("evidence"),
+        )
+    elif action == "owe":
+        result = await asyncio.to_thread(
+            _PROJECT_LEDGER.owe,
+            task_id=str(payload.get("task_id") or ""),
+            area=str(payload.get("area") or ""),
+            description=str(payload.get("description") or ""),
+            evidence=payload.get("evidence"),
+        )
+    elif action == "resolve":
+        result = await asyncio.to_thread(
+            _PROJECT_LEDGER.resolve_owed,
+            owed_id=str(payload.get("owed_id") or ""),
+            evidence=payload.get("evidence"),
+        )
+    elif action == "gate":
+        result = await asyncio.to_thread(
+            _PROJECT_LEDGER.publication_gate,
+            target=str(payload.get("target") or ""),
+            evidence=payload.get("evidence"),
+        )
+    else:
+        result = {"ok": False, "error": "unsupported ledger action"}
+    return api.response(result, 200 if result.get("ok") else 400)
+
+
+def _list_backups() -> dict[str, Any]:
+    backup_dir = api.STATE / "config_backups"
+    items = []
+    if backup_dir.is_dir():
+        for path in sorted(backup_dir.glob("*.json"), key=lambda p: p.name, reverse=True)[:30]:
+            try:
+                stat = path.stat()
+                items.append({
+                    "name": path.name,
+                    "bytes": stat.st_size,
+                    "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+                    "target": path.name.split("_", 1)[1] if "_" in path.name else path.name,
+                })
+            except OSError:
+                continue
+    return {"ok": True, "backups": items, "observed_at": api.utc_now()}
+
+
+def _restore_backup(name: str) -> dict[str, Any]:
+    import linear_gateway as lg
+
+    if not isinstance(name, str) or not BACKUP_NAME_RE.fullmatch(name):
+        return {"ok": False, "error": "Invalid backup filename"}
+    backup_dir = (api.STATE / "config_backups").resolve()
+    source = (backup_dir / name).resolve()
+    try:
+        source.relative_to(backup_dir)
+    except ValueError:
+        return {"ok": False, "error": "Invalid backup path"}
+    if not source.is_file():
+        return {"ok": False, "error": "Backup file not found"}
+    raw = source.read_bytes()
+    try:
+        parsed = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError):
+        return {"ok": False, "error": "Backup file is not valid JSON"}
+    if not isinstance(parsed, dict):
+        return {"ok": False, "error": "Backup JSON must be an object"}
+
+    target_label = name.split("_", 1)[1] if "_" in name else ""
+    target_map = {
+        "config.json.json": api.ROOT / "config.json",
+        "config.json": api.ROOT / "config.json",
+        "governance.json.json": api.ROOT / "governance.json",
+        "governance.json": api.ROOT / "governance.json",
+        "linear-policy.json.json": lg.POLICY,
+        "linear-policy.json": lg.POLICY,
+        "mcp_config.json.json": _client_mcp_config_path(),
+        "mcp_config.json": _client_mcp_config_path(),
+    }
+    target = target_map.get(target_label)
+    if target is None:
+        return {"ok": False, "error": f"Unsupported backup target: {target_label}"}
+
+    with api._CONFIG_WRITE_LOCK:
+        safety_backup = api._backup_file(target, f"pre_restore_{target.name}")
+        api._atomic_write_bytes(target, raw)
+        synced = api._sync_eyes_from_config(parsed) if target.name == "config.json" else []
+        verified = target.read_bytes() == raw
+        event = {
+            "timestamp": api.utc_now(), "source": "control-center-recovery",
+            "action": "restore_backup", "backup": name, "target": str(target),
+            "safety_backup": safety_backup, "eyes_synced": synced, "effect_verified": verified,
+        }
+        _audit(event)
+        return {
+            "ok": verified, "restored": name, "target": str(target),
+            "safety_backup": safety_backup, "eyes_synced": synced, "evidence": event,
+        }
+
+
+async def backups_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    return api.response(await asyncio.to_thread(_list_backups))
+
+
+async def restore_backup_endpoint(request):
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict) or not payload.get("name"):
+        return api.failure("expected backup name")
+    result = await asyncio.to_thread(_restore_backup, str(payload["name"]))
+    return api.response(result, 200 if result.get("ok") else 400)
+
+
+def register_module_routes(app: Any) -> None:
+    app.router.add_route("/control/api/modules", list_modules, methods=["GET"])
+    app.router.add_route("/control/modules/{name}", serve_module_script, methods=["GET"])
+    app.router.add_route("/control/api/tunnels", tunnels_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/integrations", integrations_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/runtime", runtime_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/governance", governance_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/diagnostics", diagnostics_endpoint, methods=["GET"])
+    app.router.add_route("/control/api/ledger", ledger_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/backups", backups_endpoint, methods=["GET"])
+    app.router.add_route("/control/api/backups/restore", restore_backup_endpoint, methods=["POST"])

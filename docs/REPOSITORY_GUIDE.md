@@ -40,7 +40,8 @@ Do not stop at "method exists", "tool is registered", "test passed", or "data is
 | Area | Primary files | Responsibility |
 | --- | --- | --- |
 | MCP surface | `mcp_server.py` | Tool schemas, registration, dispatch, MCP lifecycle |
-| Indexed evidence | `eye_database.py`, `eye_inventory.py` | File/index state, hashes, indexed observations |
+| LBE integration | `lbe_system/integration.py`, `lbe_system/source/`, `control_center_modules.py` | LBE guard/evidence tools adapted to BirdEye roots, governance, search, and diagnostics |
+| Indexed evidence | `eye_database.py` | File/index state, hashes, indexed observations |
 | Workspace observation | `birdeye_watcher.py`, `BIRDEYE_WATCH.md` | Incremental root watching and current-state receipts |
 | Agent-facing logic | `agent.py` | BirdEye agent-side capability integration |
 | Workspace execution | `workspace_bridge.py`, `execution_evidence.py` | Governed workspace execution and evidence |
@@ -77,11 +78,11 @@ The access-state CLI and the system executor are separate acceptance surfaces. A
 
 ## MCP lifecycle
 
-The MCP server is client-facing and normally uses stdio. Watcher startup must not block the initialization handshake. A client-owned stdio process normally ends on EOF/shutdown; preserving a process across client disconnects requires an explicit ownership/lifecycle mechanism rather than merely increasing an idle timeout.
+MAIN runs the loopback HTTP service described in the [startup procedure](../README.md#start-here). Standard I/O is a client-owned transport that ends on EOF. Keep one watcher owner and follow the [architecture contract](../ARCHITECTURE_CONTRACT.md).
 
 ## Finding governance and resolving prerequisites
 
-Use [Governance and Rule Discovery](GOVERNANCE_RULE_ROUTING.md) before interpreting cross-repository rules or proposing repairs. It points to GPT-Knowledge, LB Guards Rules, LBE Core and BirdEye's current authority surfaces. Separate the active machine policy from documentation, historical plans and stale indexes; recoverable prerequisites should be resolved through authorized routes before continuing, never bypassed.
+Use [Governance and Rule Discovery](GOVERNANCE_RULE_ROUTING.md) to identify BirdEye's current local authority surfaces. External project rules apply only to explicitly requested cross-project work; they are not BirdEye runtime dependencies. Separate active machine policy from documentation, historical plans and stale indexes.
 
 ## Change discipline
 

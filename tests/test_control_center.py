@@ -24,13 +24,11 @@ async def fetch_public_and_private_routes():
         return {url: await client.get(url) for url in urls}
 
 
-def test_control_center_routes_restore_original_letterblack_launcher():
+def test_control_center_routes_serve_public_and_private_endpoints():
     result = asyncio.run(fetch_public_and_private_routes())
     assert all(reply.status_code == 200 for reply in result.values())
     home = result["/"].text
-    assert 'LB Effects Editor' in home
     assert 'BirdEye Control Center' in home
-    assert home.index('LB Effects Editor') < home.index('BirdEye Control Center')
     app = result["/apps/birdeye-control/"].text
     assert 'Control Center' in app
     assert '/control.js' in app and '/control.css' in app

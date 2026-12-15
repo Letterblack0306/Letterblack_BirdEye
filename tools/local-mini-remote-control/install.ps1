@@ -1,5 +1,5 @@
 param(
-  [string]$TargetRoot = 'C:\MCP Local\Local_Mini_MCP',
+  [Parameter(Mandatory=$true)][string]$TargetRoot,
   [string]$Roots = '',
   [string]$PythonExe = '',
   [switch]$AllowAllRoots,
@@ -59,9 +59,6 @@ function Resolve-PythonRuntime {
   throw 'No Python runtime with mcp, uvicorn, and starlette is available. Pass -PythonExe explicitly.'
 }
 
-if ([string]::IsNullOrWhiteSpace($Roots)) {
-  $Roots = $TargetRoot
-}
 if ($Roots -eq '*' -and -not $AllowAllRoots) {
   throw "Roots='*' requires explicit -AllowAllRoots. Default scope is the target runtime only."
 }

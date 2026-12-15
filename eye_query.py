@@ -143,60 +143,166 @@ def _memory_generation(number: int = 1) -> int:
     return _read_canonical_generation("memory", number)
 
 
-def _memory_canonical_db() -> Path:
-    return Path(__import__("os").environ.get("MEMORY_CANONICAL_DB", str(Path(r"C:\MCP Local\Memory\memory.db")))).resolve()
+def _memory_root():
+    from eye import load_config
+    return next((r for r in load_config()["roots"] if r.get("id") == "memory"
+                 and r.get("enabled", True) and r.get("index", True)), None)
+
+
+def _memory_canonical_db() -> Path | None:
+    root = _memory_root()
+    return Path(root["path"]) / "memory.db" if root else None
+
+
+def _memory_inputs():
+    root = _memory_root()
+    if not root:
+        return []
+    base = Path(root["path"]).resolve(strict=True)
+    paths = {}
+    db = base / "memory.db"
+    if db.is_file() and db.resolve().is_relative_to(base):
+        paths[db.resolve()] = "memory"
+    for source in root.get("sources", []):
+        if not source.get("enabled", True):
+            continue
+        path = Path(source["path"]).resolve(strict=True)
+        for file in sorted(path.rglob("*.jsonl")) if path.is_dir() else [path]:
+            resolved = file.resolve(strict=True)
+            if path.is_dir() and not resolved.is_relative_to(path):
+                raise ValueError("Memory source escapes its registered directory")
+            if resolved.suffix.lower() not in {".jsonl", ".db", ".sqlite", ".sqlite3"}:
+                raise ValueError("Expected a JSONL message export or SQLite Memory source")
+            paths[resolved] = source["id"]
+    return list(paths.items())
+
+
+def _memory_stamp(inputs):
+    records = []
+    for file, source_id in inputs:
+        for part in (file, Path(str(file) + "-wal")):
+            if part != file and not part.exists():
+                continue
+            stat = part.stat()
+            records.append((source_id, str(part), stat.st_size, stat.st_mtime_ns, stat.st_ino))
+    return hashlib.sha256(json.dumps(records).encode()).hexdigest()
+
+
+def _memory_records(file):
+    if file.suffix.lower() == ".jsonl":
+        with file.open(encoding="utf-8-sig") as stream:
+            for line in stream:
+                if line.strip():
+                    yield json.loads(line)
+        return
+    source = sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)
+    try:
+        source.row_factory = sqlite3.Row
+        source.execute("PRAGMA trusted_schema=OFF")
+        tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "messages" in tables:
+            for row in source.execute("SELECT * FROM messages"):
+                yield dict(row)
+        elif "workspace_memory" in tables:
+            for row in source.execute("SELECT * FROM workspace_memory"):
+                item = dict(row)
+                yield dict(conversation_id=item.get("project_workspace_id") or "workspace",
+                           node_id=item["memory_id"], title=item.get("subject"),
+                           content_text=" ".join(str(item.get(k) or "") for k in
+                                                 ("subject", "predicate", "value_json")),
+                           create_time_iso=item.get("updated_at"))
+        else:
+            raise ValueError("Memory database has no messages or workspace_memory table")
+    finally:
+        source.close()
+
+
+def _terms(text):
+    return set(re.findall(r"\w+", text.casefold()))
 
 
 def _rebuild_memory_namespace(query_conn: sqlite3.Connection) -> int:
-    """Rebuild Memory embeddings from the canonical Memory store in query_conn."""
-    import sys
-    memory_root = Path(r"C:\MCP Local\Memory")
-    source_path = str(memory_root / "src")
-    if source_path not in sys.path:
-        sys.path.insert(0, source_path)
-    from memory.storage import CanonicalStore
-    from memory.vector import DIM, SemanticIndex, _to_vector, features
-
-    store = CanonicalStore(_memory_canonical_db())
-    try:
-        store.ensure_ready()
-        rows = store._conn.execute(
-            "SELECT conversation_id,node_id,content_text,is_reasoning,source_shard FROM messages "
-            "ORDER BY conversation_id,node_id"
-        ).fetchall()
-        docs = []
-        vocabulary: set[str] = set()
-        for row in rows:
-            is_reasoning = int(row["is_reasoning"] or 0)
-            text = row["content_text"] or ""
-            feats = features(text)
-            if not feats:
+    """Refresh the existing EYES projection from data only, never executable source plugins."""
+    inputs = _memory_inputs()
+    stamp = _memory_stamp(inputs)
+    query_conn.execute("DELETE FROM embeddings WHERE namespace='memory'")
+    query_conn.execute("DELETE FROM idf")
+    query_conn.execute("DELETE FROM meta WHERE key IN ('dim','n_docs','include_reasoning')")
+    count = 0
+    for file, source_id in inputs:
+        for record in _memory_records(file):
+            if not isinstance(record, dict):
+                raise ValueError("Invalid Memory record")
+            if record.get("is_reasoning") or record.get("role") in ("reasoning", "system", "developer"):
                 continue
-            vocabulary.update(feats)
-            docs.append((row["conversation_id"], row["node_id"], text, feats, is_reasoning, row["source_shard"]))
-
-        query_conn.execute("DELETE FROM embeddings WHERE namespace='memory'")
-        query_conn.execute("DELETE FROM idf")
-        query_conn.execute("DELETE FROM meta WHERE key IN ('dim','n_docs','include_reasoning')")
-        query_conn.executemany(
-            "INSERT OR IGNORE INTO idf(feature,idf) VALUES(?,?)",
-            [(feature, 1.0) for feature in sorted(vocabulary)],
-        )
-        query_conn.executemany(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-            [("dim", str(DIM)), ("n_docs", str(len(docs))), ("include_reasoning", "True")],
-        )
-        for conversation_id, node_id, text, feats, is_reasoning, source_shard in docs:
-            content_hash = SemanticIndex._content_hash(conversation_id, node_id, text, is_reasoning)
-            vec = _to_vector(feats, {}, DIM)
+            cid, nid = record.get("conversation_id"), record.get("node_id")
+            text = record.get("content_text", record.get("content"))
+            if not cid or not nid or not isinstance(text, str):
+                raise ValueError("Memory records require conversation_id, node_id and text")
+            digest = hashlib.sha256(text.encode()).hexdigest()
             query_conn.execute(
-                "INSERT OR REPLACE INTO embeddings(namespace,conversation_id,node_id,content_text,"
-                "is_reasoning,source_shard,content_hash,vec) VALUES(?,?,?,?,?,?,?,?)",
-                ("memory", conversation_id, node_id, text, is_reasoning, source_shard, content_hash, vec.tobytes()),
-            )
-        return len(docs)
+                "INSERT INTO embeddings(namespace,conversation_id,node_id,content_text,title,role,"
+                "create_time_iso,source_shard,source_path,content_hash,vec) VALUES('memory',?,?,?,?,?,?,?,?,?,?)",
+                (str(cid), str(nid), text, record.get("title"), record.get("role"),
+                 record.get("create_time_iso"), source_id, str(file), digest,
+                 json.dumps(sorted(_terms(text))).encode()))
+            count += 1
+    if stamp != _memory_stamp(inputs):
+        raise ValueError("Memory source changed during projection; retry")
+    query_conn.executemany("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                           [("source_stamp", stamp), ("n_docs", str(count)), ("include_reasoning","False")])
+    return count
+
+
+def memory_query(method, **params):
+    if not _memory_root():
+        raise ValueError("Memory is not configured")
+    inputs = _memory_inputs()
+    if not inputs:
+        raise ValueError("No Memory database or message source is registered")
+    conn = connect_query("memory")
+    try:
+        initialize_vector_query(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        prior = conn.execute("SELECT value FROM meta WHERE key='source_stamp'").fetchone()
+        if not prior or prior[0] != _memory_stamp(inputs):
+            _rebuild_memory_namespace(conn)
+            conn.execute("INSERT OR REPLACE INTO meta VALUES('applied_generation',?)",
+                         (str(_memory_generation()),))
+        conn.row_factory = sqlite3.Row
+        records = [dict(row) for row in conn.execute(
+            "SELECT * FROM embeddings WHERE namespace='memory' ORDER BY create_time_iso,conversation_id,node_id")]
+        conn.commit()
     finally:
-        store.close()
+        conn.close()
+    cid, nid = params.get("conversation_id"), params.get("node_id") or params.get("memory_id")
+    hits = [r for r in records if (not cid or r["conversation_id"] == cid)
+            and (not nid or r["node_id"] == nid)]
+    if method in ("search","recall","related"):
+        q = params.get("query","").strip().casefold()
+        mode = params.get("mode","hybrid")
+        if method == "related":
+            q = " ".join(r["content_text"] for r in hits).casefold()
+            hits = [r for r in records if r not in hits]
+        elif not q:
+            raise ValueError("Memory query cannot be empty")
+        terms = _terms(q)
+        for r in hits:
+            body = r["content_text"].casefold()
+            title = (r["title"] or "").casefold()
+            words = set(json.loads(r["vec"]))
+            similarity = len(words & terms) / max(1, len(words)*len(terms))**0.5
+            exact = int(bool(q) and q in body)
+            r["score"] = {"identifier": int(q in (r["conversation_id"].casefold(),r["node_id"].casefold())),
+                          "title": int(bool(q) and q in title), "text": exact, "phrase": exact,
+                          "semantic": similarity, "hybrid": exact + similarity + int(bool(q) and q in title)}[mode]
+        hits = sorted((r for r in hits if r["score"]),key=lambda r:-r["score"])[:params.get("k",10)]
+    for r in hits:
+        r.pop("vec")
+        if method == "sources":
+            r.pop("content_text")
+    return {"ok": True, "authority": "historical", "count": len(hits), "results": hits,
+            "ranking": "lexical token overlap and exact match" if method in ("recall","search","related") else None}
 
 
 def read_applied_generation(conn: sqlite3.Connection) -> int:
@@ -344,12 +450,43 @@ def project_pending_changes(domain: str, number: int = 1) -> dict[str, Any]:
         raise ValueError(f"invalid EYES domain: {domain}")
     if domain == "memory":
         data_path = path(domain, "data", number)
+        query_path = path(domain, "query", number)
+        memory_db = _memory_canonical_db()
+        if memory_db is None and not query_path.exists():
+            canonical = _memory_generation(number)
+            return {
+                "ok": True, "status": "UNCONFIGURED", "domain": domain,
+                "canonical_generation": canonical,
+                "applied_generation": canonical, "lag": 0,
+                "replayed": 0, "documents": 0,
+            }
         query_conn = connect_query(domain, number)
         try:
             initialize_vector_query(query_conn)
             canonical = _memory_generation(number)
             applied = read_applied_generation(query_conn)
-            if canonical <= applied:
+            if memory_db is None:
+                query_conn.execute("BEGIN IMMEDIATE")
+                document_count = _rebuild_memory_namespace(query_conn)
+                query_conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('applied_generation',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(canonical),),
+                )
+                query_conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('projection_contract','UNCONFIGURED') "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                )
+                query_conn.commit()
+                return {
+                    "ok": True, "status": "UNCONFIGURED", "domain": domain,
+                    "canonical_generation": canonical,
+                    "applied_generation": canonical, "lag": 0,
+                    "replayed": int(canonical > applied),
+                    "documents": document_count,
+                }
+            stamp = query_conn.execute("SELECT value FROM meta WHERE key='source_stamp'").fetchone()
+            if canonical <= applied and stamp and stamp[0] == _memory_stamp(_memory_inputs()):
                 return {
                     "ok": True, "domain": domain,
                     "canonical_generation": canonical,
@@ -379,6 +516,74 @@ def project_pending_changes(domain: str, number: int = 1) -> dict[str, Any]:
             }
         finally:
             query_conn.close()
+    else:
+        from eye import load_config
+
+        configured = any(
+            root.get("enabled", True)
+            and root.get("index", True)
+            and (
+                root.get("id") == "skills"
+                if domain == "skills"
+                else root.get("id") not in {"memory", "skills"}
+            )
+            for root in load_config()["roots"]
+        )
+        query_path = path(domain, "query", number)
+        if not configured:
+            canonical = _read_canonical_generation(domain, number)
+            if not query_path.exists():
+                return {
+                    "ok": True, "status": "UNCONFIGURED", "domain": domain,
+                    "canonical_generation": canonical,
+                    "applied_generation": canonical, "lag": 0, "replayed": 0,
+                }
+            query_conn = connect_query(domain, number)
+            try:
+                if domain == "skills":
+                    initialize_vector_query(query_conn)
+                else:
+                    initialize_workspace_query(query_conn)
+                query_conn.execute("BEGIN IMMEDIATE")
+                tables = {
+                    row[0] for row in query_conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                removed = 0
+                if "files" in tables:
+                    removed += query_conn.execute("DELETE FROM files").rowcount
+                if "skill_files" in tables:
+                    removed += query_conn.execute(
+                        "DELETE FROM skill_files WHERE namespace='skills'"
+                    ).rowcount
+                if "embeddings" in tables:
+                    removed += query_conn.execute(
+                        "DELETE FROM embeddings WHERE namespace='skills'"
+                    ).rowcount
+                if "idf" in tables:
+                    query_conn.execute("DELETE FROM idf")
+                query_conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('applied_generation',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(canonical),),
+                )
+                query_conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('projection_contract','UNCONFIGURED') "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                )
+                query_conn.commit()
+                return {
+                    "ok": True, "status": "UNCONFIGURED", "domain": domain,
+                    "canonical_generation": canonical,
+                    "applied_generation": canonical, "lag": 0,
+                    "replayed": removed, "documents": 0,
+                }
+            except Exception:
+                query_conn.rollback()
+                raise
+            finally:
+                query_conn.close()
     data_path = path(domain, "data", number)
     if not data_path.exists():
         return {
@@ -544,7 +749,12 @@ def _read_applied_generation(domain: str, number: int = 1) -> int:
         return 0
     conn = sqlite3.connect(str(query_path), timeout=60)
     try:
-        row = conn.execute("SELECT value FROM meta WHERE key='applied_generation'").fetchone()
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key='applied_generation'"
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return 0
         return int(row[0]) if row else 0
     finally:
         conn.close()
@@ -574,6 +784,7 @@ def rebuild_query_projection(domain: str, number: int = 1) -> dict[str, Any]:
     """
     if domain == "memory":
         canonical = _memory_generation(number)
+        configured = _memory_canonical_db() is not None
         query_conn = connect_query(domain, number)
         try:
             initialize_vector_query(query_conn)
@@ -585,8 +796,9 @@ def rebuild_query_projection(domain: str, number: int = 1) -> dict[str, Any]:
                 (str(canonical),),
             )
             query_conn.execute(
-                "INSERT INTO meta(key,value) VALUES('projection_contract','PASS') "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                "INSERT INTO meta(key,value) VALUES('projection_contract',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("PASS" if configured else "UNCONFIGURED",),
             )
             query_conn.commit()
             return {
@@ -598,6 +810,7 @@ def rebuild_query_projection(domain: str, number: int = 1) -> dict[str, Any]:
                 "replayed": 1,
                 "documents": document_count,
                 "rebuild": True,
+                "status": "READY" if configured else "UNCONFIGURED",
                 "source": "EYES canonical Memory store only (no legacy dependency)",
             }
         except Exception:
@@ -689,28 +902,113 @@ def health() -> dict[str, Any]:
     """
     domains = ("workspace", "memory", "skills")
     report: dict[str, Any] = {}
+    active_domains: list[str] = []
+    delegated_domains: list[str] = []
+    try:
+        import eye
+        config = eye.load_config()
+    except (ImportError, OSError, ValueError, json.JSONDecodeError):
+        config = {"roots": []}
+
+    enabled_ids = {
+        str(root.get("id"))
+        for root in config.get("roots", [])
+        if isinstance(root, dict)
+        and root.get("enabled", True)
+        and root.get("index", True)
+    }
+    all_active = True
     for domain in domains:
+        if domain == "workspace":
+            local_projection_enabled = any(
+                root.get("id") not in {"memory", "skills"}
+                and root.get("enabled", True)
+                and root.get("index", True)
+                for root in config.get("roots", [])
+                if isinstance(root, dict)
+            )
+        elif domain == "memory":
+            local_projection_enabled = any(
+                root.get("id") == "memory"
+                and root.get("enabled", True)
+                and root.get("index", True)
+                and (bool(root.get("sources")) or (Path(root["path"]) / "memory.db").is_file())
+                for root in config.get("roots", [])
+                if isinstance(root, dict)
+            )
+        else:
+            local_projection_enabled = "skills" in enabled_ids
+        if not local_projection_enabled:
+            delegated_domains = []
+            report[domain] = {
+                "local_projection_enabled": False,
+                "authority": "local",
+                "lag": None,
+                "schema_valid": True,
+                "journal_replayable": False,
+                "rebuildable": False,
+                "status": "UNCONFIGURED",
+                "reason": "No active local root is configured",
+            }
+            continue
+
+        active_domains.append(domain)
         canonical = _read_canonical_generation(domain)
-        applied = _read_applied_generation(domain)
+        query_path = path(domain, "query")
+        schema_valid = True
+        schema_error: str | None = None
+        applied = 0
+        if query_path.exists():
+            conn = sqlite3.connect(str(query_path), timeout=60)
+            try:
+                try:
+                    row = conn.execute(
+                        "SELECT value FROM meta WHERE key='applied_generation'"
+                    ).fetchone()
+                    applied = int(row[0]) if row else 0
+                except sqlite3.OperationalError as exc:
+                    schema_valid = False
+                    schema_error = str(exc)
+            finally:
+                conn.close()
+        else:
+            schema_valid = False
+            schema_error = "query projection is missing"
+
         lag = canonical - applied
+        replayable = bool(
+            schema_valid
+            and lag == 0
+            and path(domain, "data").exists()
+        )
+        if not schema_valid:
+            all_active = False
         report[domain] = {
             "canonical_generation": canonical,
             "applied_generation": applied,
             "lag": max(lag, 0),
-            "journal_replayable": bool(
-                lag == 0
-                and path(domain, "data").exists()
-                and (
-                    domain != "memory"
-                    or _query_projection_contract(domain) == "PASS"
-                )
-            ),
+            "schema_valid": schema_valid,
+            "local_projection_enabled": True,
+            "authority": "local",
+            "journal_replayable": replayable,
             "rebuildable": True,
             "projection_owner": "Memory deterministic vector projector" if domain == "memory" else "EYES query projector",
-            "reason": None if lag == 0 else "projection is behind canonical generation",
+            "reason": schema_error if schema_error else (
+                None if lag == 0 else "projection is behind canonical generation"
+            ),
+            "status": "CURRENT" if schema_valid and lag == 0 else "DEGRADED",
         }
+
+    generation_lag_zero = all(
+        entry.get("lag") == 0
+        for domain, entry in report.items()
+        if entry.get("local_projection_enabled")
+    )
+    ok = all_active and generation_lag_zero
     return {
-        "ok": True,
+        "ok": ok,
         "domains": report,
-        "generation_lag_zero": all(entry.get("lag", 0) == 0 for entry in report.values()),
+        "active_domains": active_domains,
+        "delegated_domains": [],
+        "generation_lag_zero": generation_lag_zero,
     }

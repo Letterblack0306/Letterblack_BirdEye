@@ -34,6 +34,19 @@ def allowed(request) -> bool:
     )
 
 
+def same_origin(request) -> bool:
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    host = request.url.hostname
+    port = request.url.port
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    host = "[::1]" if host == "::1" else host
+    expected = f"http://{host}" + (f":{port}" if port not in (None, 80) else "")
+    return hmac.compare_digest(origin.rstrip("/"), expected.rstrip("/"))
+
+
 def failure(reason: str, code: int = 400):
     return JSONResponse({"ok": False, "error": reason}, status_code=code, headers=NO_CACHE)
 
@@ -121,7 +134,8 @@ def collect_snapshot() -> dict:
         "ok": True,
         "host": socket.gethostname(),
         "observed_at": utc_now(),
-        "transport": {"url": "http://127.0.0.1:8766/mcp", "scope": "loopback-only"},
+        "transport": {"url": f"http://127.0.0.1:{int(os.environ.get('BIRDEYE_HTTP_PORT', '8766'))}/mcp",
+                      "scope": "loopback-only"},
         "tools": definitions,
         "roots": root_info,
         "eyes": eyes,
@@ -142,7 +156,9 @@ async def snapshot(request):
     if not allowed(request):
         return failure("local authorization required", 403)
     try:
-        return response(await asyncio.to_thread(collect_snapshot))
+        data = await asyncio.to_thread(collect_snapshot)
+        data["transport"]["url"] = str(request.base_url).rstrip("/") + "/mcp"
+        return response(data)
     except (ValueError, RuntimeError, OSError) as exc:
         return failure("snapshot unavailable: " + str(exc), 503)
 
@@ -167,8 +183,15 @@ def resolve_root(root_id: str):
         return ROOT, {"id": "birdeye", "class": "workspace", "enabled": True, "path": str(ROOT)}
     for item in config.get("roots", []):
         if item.get("id") == root_id:
-            return Path(item["path"]).resolve(), item
+            return _configured_path(item["path"]), item
     return None, None
+
+
+def _configured_path(value: str) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    return path.resolve()
 
 
 def describe_workspace(root_id: str) -> dict:
@@ -304,7 +327,7 @@ async def storage(request):
     config = await asyncio.to_thread(read_config)
     root = next((r for r in config.get("roots", []) if r.get("class") == "memory"), {})
     sources = [{"id": r.get("id"), "path": r.get("path"), "source_class": r.get("source_class"),
-                "exists": Path(r.get("path", "")).exists()}
+                "exists": bool(r.get("path")) and _configured_path(r["path"]).exists()}
                for r in root.get("sources", [])]
     stores = [
         ("EYES workspace data", ROOT / "eye_Databa" / "eye_workspace_data_01.db", "Canonical indexed file metadata"),
@@ -312,8 +335,8 @@ async def storage(request):
         ("Skills search projection", ROOT / "eye_Databa" / "eye_skills_query_01.db", "Indexed skill metadata"),
         ("Legacy workspace DB", STATE / "workspace.db", "Compatibility query source; not retired"),
         ("Shared vector index", STATE / "vectors" / "semantic.db", "Semantic retrieval"),
-        ("Memory canonical store", Path(r"C:\MCP Local\Memory\memory.db"), "Historical canonical messages"),
-        ("Memory derived store", Path(r"C:\MCP Local\Memory\derived.db"), "Derived memory information"),
+        ("Memory canonical store", bird.MEMORY_ROOT / "memory.db" if bird.MEMORY_ROOT else None, "Historical canonical messages"),
+        ("Memory derived store", bird.MEMORY_ROOT / "derived.db" if bird.MEMORY_ROOT else None, "Derived memory information"),
         ("Execution journal", STATE / "workspace_journal.jsonl", "Summarized command history"),
         ("Execution receipts", STATE / "executions", "Per-execution events and receipts"),
         ("Browser command store", STATE / "browser-commands.sqlite3", "Durable browser commands"),
@@ -321,6 +344,10 @@ async def storage(request):
     ]
     data = []
     for name, path, role in stores:
+        if path is None:
+            data.append({"name": name, "path": "", "role": role, "exists": False,
+                         "status": "UNCONFIGURED", "bytes": None})
+            continue
         try:
             present = path.exists()
             data.append({"name": name, "path": str(path), "role": role,
@@ -341,10 +368,7 @@ async def config(request):
              "enabled": r.get("enabled", True), "index": r.get("index", True),
              "hash": r.get("hash"), "git": r.get("git", False), "exclusions": r.get("exclusions", [])}
             for r in data.get("roots", [])]})
-    if request.headers.get("origin") not in (
-        "http://127.0.0.1:8766", "http://localhost:8766",
-        "http://127.0.0.1:18768", "http://localhost:18768"
-    ):
+    if not same_origin(request):
         return failure("same-origin browser request required", 403)
     try:
         payload = await request.json()
@@ -409,6 +433,106 @@ def root_revision(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _backup_file(path: Path, label: str) -> str | None:
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        backups = STATE / "config_backups"
+        backups.mkdir(parents=True, exist_ok=True)
+        revision = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        target = backups / (
+            datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            + f"-{revision[:6]}_{label}.json"
+        )
+        target.write_bytes(path.read_bytes())
+        return str(target)
+    except OSError:
+        return None
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent,
+        prefix=f".{path.name}-",
+        suffix=".tmp",
+        delete=False,
+    ) as handle:
+        temp = Path(handle.name)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _eyes_config_updates(data: dict) -> dict[Path, bytes]:
+    roots = data.get("roots", [])
+    if not isinstance(roots, list):
+        raise ValueError("config.json roots must be an array")
+    by_id = {root.get("id"): root for root in roots if isinstance(root, dict)}
+    updates: dict[Path, bytes] = {}
+    workspace_path = ROOT / "eye_workspace.json"
+    if workspace_path.is_file():
+        workspace_data = json.loads(workspace_path.read_text(encoding="utf-8-sig"))
+        workspace_data["roots"] = [
+            root for root in roots
+            if isinstance(root, dict) and root.get("id") not in {"memory", "skills"}
+        ]
+        updates[workspace_path] = (
+            json.dumps(workspace_data, indent=2, ensure_ascii=False) + "\n"
+        ).encode("utf-8")
+    for root_id, filename in (("memory", "eye_memory.json"), ("skills", "eye_skills.json")):
+        path = ROOT / filename
+        if not path.is_file():
+            continue
+        root = by_id.get(root_id)
+        domain_data = json.loads(path.read_text(encoding="utf-8-sig"))
+        domain_data["root"] = root
+        updates[path] = (
+            json.dumps(domain_data, indent=2, ensure_ascii=False) + "\n"
+        ).encode("utf-8")
+    return updates
+
+
+def _persist_config_and_eyes(original: bytes, data: dict) -> tuple[bytes | None, str | None]:
+    config_path = ROOT / "config.json"
+    if config_path.read_bytes() != original:
+        return None, "Configuration changed. Reload before saving."
+    try:
+        updates = _eyes_config_updates(data)
+    except (OSError, ValueError, TypeError) as exc:
+        return None, "Could not prepare active EYES configuration: " + str(exc)
+    updated = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    targets = {
+        path: content for path, content in updates.items()
+        if path.read_bytes() != content
+    }
+    if config_path.read_bytes() != updated:
+        targets[config_path] = updated
+    if not targets:
+        return original, None
+    originals = {path: path.read_bytes() for path in targets}
+    written: list[Path] = []
+    try:
+        for path, content in targets.items():
+            _atomic_write_bytes(path, content)
+            written.append(path)
+    except OSError as exc:
+        rollback_errors = []
+        for path in reversed(written):
+            try:
+                _atomic_write_bytes(path, originals[path])
+            except OSError as rollback_error:
+                rollback_errors.append(f"{path}: {rollback_error}")
+        detail = "Could not save configuration and active EYES roots: " + str(exc)
+        if rollback_errors:
+            detail += "; rollback also failed for " + "; ".join(rollback_errors)
+        return None, detail
+    return config_path.read_bytes(), None
+
+
 def update_root(payload):
     with _CONFIG_WRITE_LOCK:
         path = ROOT / "config.json"
@@ -419,34 +543,32 @@ def update_root(payload):
         patch = payload.get("patch")
         if not isinstance(patch, dict) or not patch or set(patch) - EDITABLE_ROOT_FIELDS:
             return {"ok": False, "error": "Unsupported root settings"}
-        for key, value in patch.items():
-            if key in {"enabled", "index", "git"} and type(value) is not bool:
-                return {"ok": False, "error": key + " must be boolean"}
-            if key == "path" and (not isinstance(value, str) or not value.strip() or len(value) > 2048 or not Path(value).is_absolute() or not Path(value).is_dir()):
-                return {"ok": False, "error": "Choose an existing absolute directory on this host"}
-            if key == "exclusions" and (not isinstance(value, list) or len(value) > 100 or any(not isinstance(v, str) or not v.strip() or len(v) > 200 for v in value)):
-                return {"ok": False, "error": "Exclusions must be up to 100 nonempty patterns"}
         data = json.loads(original)
         matches = [r for r in data.get("roots", []) if r.get("id") == payload.get("id")]
         if len(matches) != 1:
             return {"ok": False, "error": "Unknown or ambiguous root"}
+        patch = dict(patch)
+        for key, value in patch.items():
+            if key in {"enabled", "index", "git"} and type(value) is not bool:
+                return {"ok": False, "error": key + " must be boolean"}
+            if key == "path" and value != matches[0].get("path"):
+                resolved = _valid_registry_path(value, "directory")
+                if not resolved:
+                    return {"ok": False, "error": "Choose an existing absolute directory on this host"}
+                patch[key] = resolved
+            if key == "exclusions" and (not isinstance(value, list) or len(value) > 100 or any(not isinstance(v, str) or not v.strip() or len(v) > 200 for v in value)):
+                return {"ok": False, "error": "Exclusions must be up to 100 nonempty patterns"}
         before = {key: matches[0].get(key) for key in patch}
         matches[0].update(patch)
         if before == patch:
             return {"ok": True, "changed": False, "revision": revision, "root": matches[0]}
-        updated = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-        if path.read_bytes() != original:
-            return {"ok": False, "error": "Configuration changed. Reload before saving.", "conflict": True}
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".birdeye-config-", suffix=".tmp", delete=False) as f:
-            tmp = Path(f.name)
-            f.write(updated)
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
-        saved = path.read_bytes()
+        _backup_file(path, "config.json")
+        saved, save_error = _persist_config_and_eyes(original, data)
+        if save_error:
+            conflict = save_error.startswith("Configuration changed.")
+            return {"ok": False, "error": save_error, "conflict": conflict}
+        if saved is None:
+            return {"ok": False, "error": "Configuration was not saved"}
         actual = next(r for r in json.loads(saved)["roots"] if r["id"] == payload["id"])
         verified = all(actual.get(k) == v for k, v in patch.items())
         event = {"timestamp": utc_now(), "host": socket.gethostname(), "source": "control-center-config",
@@ -747,20 +869,16 @@ def _valid_registry_path(value, mode="either"):
 
 def _save_registry_change(raw: bytes, data: dict, change: dict) -> dict:
     path = ROOT / "config.json"
-    if path.read_bytes() != raw:
-        return {"ok": False, "error": "Configuration changed. Reload before saving.", "conflict": True}
-    updated = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".birdeye-config-", suffix=".tmp", delete=False) as f:
-        temp = Path(f.name)
-        f.write(updated)
-        f.flush()
-        os.fsync(f.fileno())
-    try:
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
-    fresh = path.read_bytes()
-    verified = fresh == updated
+    fresh, save_error = _persist_config_and_eyes(raw, data)
+    if save_error:
+        return {
+            "ok": False,
+            "error": save_error,
+            "conflict": save_error.startswith("Configuration changed."),
+        }
+    if fresh is None:
+        return {"ok": False, "error": "Configuration was not saved"}
+    verified = path.read_bytes() == fresh
     event = {
         "timestamp": utc_now(), "source": "control-center-registry",
         "action": change["action"], "id": change["id"],
@@ -796,14 +914,26 @@ def update_registry(payload: dict) -> dict:
                 return {"ok": False, "error": "Root ID already registered"}
             path = _valid_registry_path(payload.get("path"), "directory")
             if not path:
-                return {"ok": False, "error": "Enter an existing absolute directory on this machine"}
-            if any(Path(r.get("path", "")).resolve() == Path(path) for r in roots):
+                return {"ok": False, "error": "Enter any existing absolute directory on this machine"}
+            if any(_configured_path(r.get("path", "")) == Path(path) for r in roots):
                 return {"ok": False, "error": "Directory is already registered"}
             cls = payload.get("class")
-            if cls not in ("workspace", "knowledge", "memory", "data"):
+            if cls not in ("workspace", "reference", "knowledge", "memory", "data"):
                 return {"ok": False, "error": "Unsupported root category"}
-            roots.append({"id": rid, "path": path, "class": cls, "enabled": True,
-                          "index": True, "hash": "sha256", "git": cls == "workspace"})
+            if (rid == "memory") != (cls == "memory"):
+                return {"ok": False, "error": "The memory root must use ID 'memory'"}
+            if rid == "skills" and cls != "knowledge":
+                return {"ok": False, "error": "The skills root must use category 'knowledge'"}
+            root = {"id": rid, "path": path, "class": cls, "enabled": True,
+                    "index": True, "hash": "sha256", "git": cls == "workspace"}
+            if cls == "workspace":
+                permission = payload.get("permission", "read_only")
+                if permission not in ("read_only", "write_allowed"):
+                    return {"ok": False, "error": "Invalid workspace permission"}
+                root["permission"] = permission
+            if cls == "memory":
+                root.update({"source_class": "historical-memory", "authority": "historical"})
+            roots.append(root)
         elif action == "remove_root":
             matches = [r for r in roots if r.get("id") == rid]
             if len(matches) != 1:
@@ -875,6 +1005,7 @@ async def registry(request):
         config_data = json.loads(raw)
         return response({"ok": True, "revision": root_revision(raw),
                          "roots": [{"id": r["id"], "class": r.get("class"),
+                                    "permission": r.get("permission", "read_only"),
                                     "sources": r.get("sources", [])} for r in config_data.get("roots", [])],
                          "connections": [{"id": t.get("id"), "host": t.get("host"),
                                           "port": t.get("port"), "user": t.get("user"),
@@ -882,10 +1013,7 @@ async def registry(request):
                                           "workspace": t.get("default_workspace"),
                                           "identity_configured": bool(t.get("identity_file"))}
                                          for t in config_data.get("ssh_targets", [])]})
-    if request.headers.get("origin") not in (
-        "http://127.0.0.1:8766", "http://localhost:8766",
-        "http://127.0.0.1:18768", "http://localhost:18768"
-    ):
+    if not same_origin(request):
         return failure("same-origin browser request required", 403)
     try:
         payload = await request.json()
@@ -950,10 +1078,7 @@ def save_uploaded_file(filename: str, blob: bytes, revision: str) -> dict:
 async def upload_file(request):
     if not allowed(request):
         return failure("local authorization required", 403)
-    if request.headers.get("origin") not in (
-        "http://127.0.0.1:8766", "http://localhost:8766",
-        "http://127.0.0.1:18768", "http://localhost:18768"
-    ):
+    if not same_origin(request):
         return failure("same-origin browser request required", 403)
     try:
         filename = request.query_params.get("name", "")

@@ -3,7 +3,7 @@ import base64, hashlib, os, tempfile, uuid
 from pathlib import Path
 
 MAX_BYTES = 32 * 1024 * 1024
-CREATIVE_IMAGE_ROOT = Path(r"C:\MCP Local\Creative_Workspace\Images")
+CREATIVE_IMAGE_ROOT = Path(__file__).resolve().parent / "state" / "images"
 
 def deliver(params):
     requested = params.get("destination")

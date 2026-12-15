@@ -7,8 +7,10 @@ The watcher is client-neutral: Cline, Codex, ChatGPT-connected runtimes,
 local agents, and future MCP clients all consume the same BirdEye capability
 surface. A per-state-root lease prevents concurrent BirdEye processes from
 creating competing watchers for the same `workspace.db`.
-The canonical inventory is the explicit root registry in `config.json`. The
-legacy workspace watcher derives a compact Git receipt from the current working
+The canonical inventory is the explicit root registry in `config.json`; it
+starts empty and users add or remove directories through Control Center >
+Configuration. No historical workspace, Memory, or Skills paths are seeded.
+The legacy workspace watcher derives a compact Git receipt from the current working
 directory; the unified index watcher uses the configured roots and the shared
 SQLite `files` table.
 
@@ -22,15 +24,9 @@ hash         content-hash policy, currently sha256
 authority    current or historical semantic boundary
 ```
 
-Historical agent/runtime roots use `root_class=memory` and
-`authority=historical`. They are indexed and hashed like other active roots,
-but their contents never establish current workspace truth.
-
-All historical inputs are represented by one `memory` root. Its declarative
-`sources` list contains the paths for agent runtime logs, agent session logs,
-and GPT/ChatGPT history. BirdEye exposes them under virtual paths such as
-`memory/sources/cline/...` and `memory/sources/chatgpt/...`; do not create a
-separate MCP server or source-specific Python file for each provider.
+If you choose to register historical data, use `root_class=memory` and
+`authority=historical`. Such content is never current workspace truth. No
+historical source is registered automatically.
 
 ## One-time receipt
 
@@ -55,16 +51,9 @@ interval is 300 seconds. Override it without changing source:
 
 ## State location
 
-The default state root is `state` relative to the current process. For a
-central BirdEye state directory, set either `-StateRoot` or the
-`BIRDEYE_STATE_ROOT` environment variable.
-
-Example:
-
-```powershell
-$env:BIRDEYE_STATE_ROOT = "C:\MCP Local\Letterblack_BirdEye\state"
-& "C:\path\to\Letterblack_BirdEye\birdeye-watch.ps1"
-```
+The default state root is `state` relative to the current process. Set
+`-StateRoot` or `BIRDEYE_STATE_ROOT` only when you intentionally choose a
+different local state directory.
 
 ## Receipt behavior
 

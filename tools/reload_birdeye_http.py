@@ -20,7 +20,9 @@ from pathlib import Path
 import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
-PORT = 8766
+from smoke_birdeye_http import local_endpoint
+from urllib.parse import urlsplit
+PORT = urlsplit(local_endpoint()).port
 REPORT = ROOT / "state" / "skill_migrations" / "live_reload.json"
 
 
@@ -38,7 +40,9 @@ def listener() -> psutil.Process:
         raise RuntimeError(f"canonical port has {len(found)} listeners; refusing restart")
     proc = psutil.Process(found[0])
     cmd = proc.cmdline()
-    if len(cmd) < 2 or Path(cmd[1]).name.lower() != "http_mcp_server.py":
+    canonical_file = len(cmd) >= 2 and Path(cmd[1]).name.lower() == "http_mcp_server.py"
+    canonical_module = len(cmd) >= 3 and cmd[1] == "-m" and cmd[2].lower() == "http_mcp_server"
+    if not canonical_file and not canonical_module:
         raise RuntimeError("canonical listener is not the expected BirdEye HTTP service")
     if Path(proc.cwd()).resolve() != ROOT:
         raise RuntimeError("canonical listener working directory differs from tested source")
@@ -88,7 +92,7 @@ def worker(pid: int, expected_bird: str, expected_http: str) -> None:
         log_path = ROOT / "state" / "skill_migrations" / "live_reload_server.log"
         with log_path.open("ab") as log:
             child = subprocess.Popen(
-                [binary, "http_mcp_server.py"], cwd=cwd, env=env,
+            [binary, "-m", "http_mcp_server"], cwd=cwd, env=env,
                 stdout=log, stderr=log,
                 creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
                               | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
@@ -124,6 +128,7 @@ def worker(pid: int, expected_bird: str, expected_http: str) -> None:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--apply", action="store_true")
+    p.add_argument("--verify", action="store_true", help="perform the same safe preflight dry run")
     p.add_argument("--worker", action="store_true")
     p.add_argument("--pid", type=int, default=0)
     p.add_argument("--bird-hash", default="")

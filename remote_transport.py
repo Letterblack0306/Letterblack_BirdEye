@@ -139,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--idle-timeout-seconds", type=int, default=1800)
     args = parser.parse_args(argv)
+    profile = os.environ.get("BIRDEYE_RUNTIME_PROFILE", "local").strip().lower()
+    if profile not in {"local", "staging"}:
+        raise RuntimeError("BIRDEYE_RUNTIME_PROFILE must be local or staging")
     serve(args.host, args.port, args.idle_timeout_seconds)
     return 0
 

@@ -1,0 +1,609 @@
+{
+  "schema_version": 1,
+  "active_plan": "docs/acceptance/INSTALLED_PTY_CONPTY_AND_FINAL_PRODUCT_ACCEPTANCE_GATE.md",
+  "active_phase": "INSTALLED_PTY_CONPTY_AND_FINAL_PRODUCT_ACCEPTANCE",
+  "active_slice": "LBE_OWNED_RUST_TUI_PRODUCT_SURFACE",
+  "status": "OPEN",
+  "implementation_allowed": true,
+  "architecture_changes_allowed": true,
+  "next_phase_locked": true,
+  "required_status_for_advance": "PASS",
+  "selected_reasoning_agent": {
+    "name": "Cline",
+    "source": "https://github.com/cline/cline",
+    "status": "USER_SELECTED",
+    "boundary": "Cline owns reasoning, planning, tool proposals, continuation, and response composition; LBE owns identity, authorization, governed execution, receipts, evidence, persistence, validation, and completion."
+  },
+  "blocking_statuses": [
+    "FAIL",
+    "UNVERIFIED",
+    "DOCUMENT_CONFLICT",
+    "MISSING_EVIDENCE",
+    "PYPI_VERSION_ALREADY_EXISTS",
+    "TRUSTED_PUBLISHING_EXECUTION_FAILURE",
+    "TRACKED_SOURCE_DIRTY",
+    "PACKAGE_VERSION_CONFLICT",
+    "BLOCKED"
+  ],
+  "rules": {
+    "one_active_slice": true,
+    "no_next_phase_without_pass": true,
+    "no_parallel_architecture": true,
+    "checkpoint_required_before_advance": true,
+    "fail_closed": true,
+    "existing_owner_audit_required": true,
+    "reuse_evaluation_required": true,
+    "architecture_change_requires_user_authorization": true,
+    "publication_requires_explicit_user_authorization": true,
+    "primary_main_worktree_only": true,
+    "implementation_head_must_equal_main": true,
+    "deny_branch_creation": true,
+    "deny_worktree_creation": true,
+    "deny_secondary_worktree_writes": true,
+    "python_product_ui_forbidden": false,
+    "ui_technology_requires_explicit_user_selection": true,
+    "gate_transition_requires_explicit_user_intent": true,
+    "agents_may_not_silently_change_gate": true
+  },
+  "intent_and_structure_governance": {
+    "required": true,
+    "root_index": "PROJECT_INDEX.md",
+    "intent_ledger": "docs/PROJECT_INTENT_LEDGER.md",
+    "intent_required_before_mutation": true,
+    "affected_structure_must_be_indexed": true,
+    "existing_owner_must_be_declared": true,
+    "intent_slice_match_required": true,
+    "staged_paths_must_match_intent_scope": true,
+    "structure_change_requires_index_update": true,
+    "completion_requires_intent_result_update": true,
+    "fail_closed": true
+  },
+  "active_intent": {
+    "intent_id": "LBE-INTENT-LBE-OWNED-RUST-TUI-PRODUCT-SURFACE-001",
+    "owner": "LBE-owned Rust/Ratatui presentation client over existing LBE runtime/session/provider-policy/authorization/ToolRegistry/GovernedToolOrchestrator/receipt/evidence/persistence/validation/completion owners, with headless Cline reasoning/provider/model/continuation mechanics",
+    "index_revision": "PENDING_REHASH_AFTER_2026_09_18_PRODUCT_OWNER_DECISION"
+  },
+  "closure": {
+    "status": "CLOSED",
+    "last_completed_slice": "PERSISTED_CHILD_RESULT_PARENT_CONTINUATION_AND_CORRELATION",
+    "last_completed_intent": "LBE-INTENT-PARENT-CONTINUATION-DEEP-CORRELATION-001",
+    "checkpoint": "docs/acceptance/PARENT_CONTINUATION_AND_DEEP_CORRELATION_ACCEPTANCE_CHECKPOINT.md",
+    "next_slice": "LBE_OWNED_RUST_TUI_PRODUCT_SURFACE",
+    "publication": "LOCKED"
+  },
+  "active_execution_plan": {
+    "status": "MODE_POLICY_CANONICALIZED_REVALIDATION_PENDING",
+    "ordered_slices": {
+      "FINAL_PRODUCT_SINGLE_COMMAND_LAUNCH": {
+        "status": "UNVERIFIED",
+        "evidence": "`lbe` is the installed entrypoint, but current product_entry.py does not dispatch no-argument launch to textual_tui.py; it delegates to cli.main."
+      },
+      "REAL_RUNTIME_ATTACHMENT": {
+        "status": "FAIL",
+        "evidence": "textual_tui.py initializes runtime as PREVIEW and does not attach the authoritative live session/runtime path."
+      },
+      "PROVIDER_MODEL_BINDING": {
+        "status": "UNVERIFIED",
+        "evidence": "The Textual surface does not demonstrate live Cline provider/auth/model binding to the authoritative LBE session."
+      },
+      "GOVERNED_CODING_FLOW": {
+        "status": "FAIL",
+        "evidence": "textual_tui.py currently synthesizes governed-turn text, ToolReceipt IDs, and Evidence labels instead of invoking the canonical governed coding runtime."
+      },
+      "RECEIPT_EVIDENCE_PROJECTION": {
+        "status": "FAIL",
+        "evidence": "The Textual surface fabricates receipt/evidence display strings rather than projecting persisted authoritative records."
+      },
+      "CLEAN_TERMINAL_EXIT": {
+        "status": "UNVERIFIED",
+        "evidence": "Ctrl+Q and /quit handlers exist in source; installed PTY/ConPTY clean-exit behavior still requires live terminal proof."
+      },
+      "INSTALLED_RESTART_RESUME": {
+        "status": "UNVERIFIED",
+        "evidence": "No claim-matched installed restart/resume proof is present in canonical source evidence."
+      },
+      "STRUCTURAL_LBE_UI": {
+        "status": "ACTIVE",
+        "evidence": "Explicit 2026-09-18 product-owner decision selects the existing LBE-owned Rust/Ratatui client as the canonical visible product implementation. Structural implementation and real-terminal acceptance remain open."
+      },
+      "FINAL_PRODUCT_ACCEPTANCE": {
+        "status": "BLOCKED",
+        "evidence": "Cannot close until the Rust/Ratatui client is the actual packaged/installed `lbe` surface, projects authoritative LBE state, uses headless Cline reasoning/provider mechanics without native Cline authority, and passes full PTY/ConPTY lifecycle acceptance."
+      },
+      "MODE_POLICY_PRODUCT_MAPPING": {
+        "status": "UNVERIFIED",
+        "evidence": "Local candidate bounded-runtime-validation-002 previously passed. The same semantics are now committed to canonical GitHub main: backend f7e09491c2142778ccead48611ed4c63d0da30d9 and TUI 7c41dfab251e2da6226d4682e9c5b1ea00afa3f6. Exact-head local revalidation is still required before PASS.",
+        "required_fix": "Fetch the exact canonical backend/TUI heads without destroying unrelated local work, then rerun focused backend tests, cargo check/test/fmt, and bounded-runtime-validation-002. Only exact-head PASS may close this slice."
+      }
+    },
+    "next_phase": null
+  },
+  "accepted_baseline": {
+    "R3": "PROVEN_COMPLETE",
+    "R4": "PROVEN_COMPLETE",
+    "R5": "PROVEN_COMPLETE",
+    "R6A": "PROVEN_COMPLETE",
+    "R6B": "PROVEN_COMPLETE",
+    "R6C": "PROVEN_COMPLETE",
+    "R6D": "PROVEN_COMPLETE",
+    "R6E": "PROVEN_COMPLETE",
+    "R6F": "PROVEN_COMPLETE",
+    "CLI": "PROVEN_COMPLETE",
+    "R7_INSTALLED_END_TO_END_ACCEPTANCE": "PASS",
+    "RELEASE_PACKAGE_CONTRACT_REPAIR": "PASS",
+    "RELEASE_PACKAGE_READINESS_ACCEPTANCE": "PASS",
+    "PUBLICATION_PRECHECK": "PASS",
+    "DOCTRINE_TO_PROVIDER_CONTEXT_BRIDGE": "PASS",
+    "WORKSPACE_HYGIENE_GOVERNED_DELETION": "PASS",
+    "MANDATORY_GOVERNED_AGENT_MUTATION_DISPATCH": "PASS",
+    "GOVERNED_EXTERNAL_CAPABILITY_REGISTRATION": "PASS",
+    "FIRST_RUN_LIVE_SESSION_ENTRY": "PASS",
+    "INSTALLED_CAPABILITY_REGISTRY_DISCOVERY": "PASS",
+    "LBE_INTERFACE_CONTROL_EVIDENCE_SURFACES": "PASS"
+  },
+  "release_package_readiness": {
+    "status": "PASS",
+    "decisive_hash": "B0A7F67A78B8DB9DC7BB7A78D0B40F529E1DFFC44143BFE51F6E461407E6CFCA",
+    "previous_canonical_version": "0.2.0",
+    "version_authority": "pyproject.toml",
+    "workflow_contract": "PASS",
+    "manual_only_publish_trigger": true,
+    "package_proof_still_applicable_before_version_change": true,
+    "packaging_tests": "PASS",
+    "publish_allowed": false
+  },
+  "publication_precheck": {
+    "status": "PASS",
+    "decisive_hash": "CB87655106DEB0D947FD03546929CB9B6B0432A2707539C5A3D2B16C8B962D4D",
+    "distribution": "lbe-guard-inspector",
+    "previous_canonical_version": "0.2.0",
+    "pypi_project_present": true,
+    "pypi_existing_versions": [
+      "2.0.1",
+      "2.0.2"
+    ],
+    "github_pypi_environment": "PASS",
+    "workflow_oidc_contract": "PASS",
+    "trusted_publisher_binding": "PROVEN_BY_USER_SUPPLIED_PYPI_CONFIGURATION",
+    "trusted_publisher_repository": "Letterblack0306/LBE_Presistent_Agent_wall",
+    "trusted_publisher_workflow": "publish-python-runtime.yml",
+    "trusted_publisher_environment": "pypi",
+    "publish_allowed": false
+  },
+  "version_preparation": {
+    "status": "PAUSED_BY_EXPLICIT_USER_PRODUCT_PRIORITY",
+    "distribution": "lbe-guard-inspector",
+    "from_version": "0.2.0",
+    "target_version": "2.0.3",
+    "authorization": "EXPLICIT_USER_AUTHORIZATION",
+    "allowed_paths": [
+      "pyproject.toml",
+      ".lbe/governance/implementation-gates.json",
+      "docs/acceptance/PUBLICATION_VERSION_2_0_3_PREPARATION_GATE.md",
+      "docs/acceptance/PUBLICATION_EXECUTION_AUTHORIZATION_GATE.md"
+    ],
+    "publish_allowed": false
+  },
+  "terminal_workspace_foundation": {
+    "status": "SUPERSEDED_BY_COMPLETE_RUNTIME_GATE",
+    "authorization": "EXPLICIT_USER_AUTHORIZATION_2026-08-22",
+    "allowed_paths": [
+      "lbe_guard_inspector/textual_tui.py",
+      "lbe_guard_inspector/terminal_projection.py",
+      "lbe_guard_inspector/cli.py",
+      "tests/test_textual_tui.py",
+      "tests/test_terminal_projection.py",
+      "tests/test_cli.py",
+      "docs/acceptance/TERMINAL_WORKSPACE_FOUNDATION_GATE.md",
+      "docs/reference/CLI_AGENT_REFERENCE_REVIEW_2026-08-21.md",
+      "docs/CURRENT_STATUS.md",
+      "docs/IMPLEMENTATION_PLAN.md",
+      ".lbe/governance/implementation-gates.json"
+    ],
+    "required_evidence": [
+      "focused_ui_handler_tests",
+      "real_local_tui_launch",
+      "persisted_event_projection"
+    ],
+    "publish_allowed": false
+  },
+  "publication_execution": {
+    "status": "AUTHORIZED_PENDING_VERSION_PREPARATION_AND_VALIDATION",
+    "repository": "Letterblack0306/LBE_Presistent_Agent_wall",
+    "ref": "main",
+    "distribution": "lbe-guard-inspector",
+    "version": "2.0.3",
+    "workflow": ".github/workflows/publish-python-runtime.yml",
+    "environment": "pypi",
+    "publish_allowed": false,
+    "authorization": "User explicitly authorized publication and specified version 2.0.3"
+  },
+  "release_progression": {
+    "user_authorized_release_path": true,
+    "publish_allowed_now": false,
+    "remaining_prerequisites": [
+      "set canonical pyproject.toml version to 2.0.3",
+      "validate exact 2.0.3 wheel and installed runtime",
+      "prove PyPI 2.0.3 is absent immediately before dispatch",
+      "successful live trusted-publishing workflow execution",
+      "post-publish PyPI verification"
+    ]
+  },
+  "complete_lbe_agent_runtime": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_RUNTIME_PLAN",
+    "active_slice": "COMPLETED",
+    "accepted_architecture_document": "docs/design/AGENT_AGENCY_LBE_AUTHORITY_SEPARATION.md",
+    "required_evidence": [
+      "focused_configuration_tests",
+      "credential_non_leakage_scan",
+      "provider_profile_lifecycle",
+      "persisted_owner_reuse"
+    ],
+    "publish_allowed": false
+  },
+  "workspace_hygiene_governed_deletion": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_AUTHORIZATION_2026-08-25",
+    "scope": [
+      "workspace_identity",
+      "path_containment",
+      "disposable_classification_enforcement",
+      "protected_path_denial",
+      "governed_deletion_adapter",
+      "receipt_evidence_emission",
+      "post_cleanup_validation"
+    ],
+    "required_evidence": [
+      "inside_workspace_disposable_delete_pass",
+      "outside_workspace_delete_denied",
+      "protected_path_delete_denied",
+      "path_escape_denied",
+      "authorization_before_execution",
+      "direct_adapter_bypass_unavailable",
+      "success_and_failure_receipts",
+      "protected_user_work_preserved"
+    ],
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/WORKSPACE_HYGIENE_GOVERNED_DELETION_CHECKPOINT.md"
+  },
+  "mandatory_governed_agent_mutation_dispatch": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_AUTHORIZATION_2026-08-25",
+    "scope": [
+      "provider_tool_exposure",
+      "workspace_text_mutation",
+      "registered_process_execution",
+      "git_main_only_mutation",
+      "direct_mutation_bypass_denial",
+      "authorization_before_execution",
+      "receipt_evidence_emission"
+    ],
+    "required_evidence": [
+      "provider_receives_only_lbe_generated_tool_definitions",
+      "workspace_write_is_contained_and_governed",
+      "stale_overwrite_is_denied",
+      "arbitrary_shell_tool_is_unavailable",
+      "registered_process_command_is_bounded",
+      "git_mutation_requires_primary_main_workspace",
+      "git_staging_is_limited_to_current_governed_mutation_paths",
+      "authorization_occurs_before_execution",
+      "success_and_failure_emit_correlated_tool_receipts",
+      "audit_and_investigation_paths_remain_read_only",
+      "no_parallel_executor_authorization_receipt_or_session_owner"
+    ],
+    "validation": {
+      "implementation_commit": "47885891848ec9a535a4e09694d3129b320da91a",
+      "looptool_command_hash": "D0DA7CA90B549E0C51FC2E65C7B68A30ECF7542710CE9CC1AF006D91FCA7F725",
+      "focused_tests": "80 passed",
+      "full_tests": "713 passed",
+      "head_alignment": "PASS",
+      "protected_reference": "lbe-tui/ remained untracked and untouched"
+    },
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/MANDATORY_GOVERNED_AGENT_MUTATION_DISPATCH_CHECKPOINT.md"
+  },
+  "governed_external_capability_registration": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "external_capability_registration",
+      "mcp_plugin_registration",
+      "subagent_registration_contract",
+      "network_service_registration_contract",
+      "hosted_service_registration_contract",
+      "provider_tool_projection",
+      "r6c_r6e_dispatch_reuse",
+      "direct_transport_bypass_denial"
+    ],
+    "required_evidence": [
+      "all_external_tools_are_pre_registered",
+      "provider_receives_only_lbe_generated_external_tool_definitions",
+      "raw_endpoint_and_shell_transport_arguments_denied",
+      "network_and_hosted_service_registration_requires_network_metadata",
+      "mcp_plugin_subagent_network_hosted_kinds_are_classified",
+      "authorization_precedes_adapter_execution",
+      "external_execution_returns_correlated_tool_receipt",
+      "unregistered_external_tool_fails_closed",
+      "no_second_executor_authorization_session_or_completion_owner"
+    ],
+    "validation": {
+      "implementation_commit": "02c761ab5ee969edd1c24fed65a6a2d343d20927",
+      "looptool_command_hash": "E474AAD3D03DEC376BF69944FFA3F56251052D534D46369B27547A7E9F563859",
+      "focused_tests": "58 passed",
+      "full_tests": "732 passed",
+      "head_alignment": "PASS",
+      "protected_reference": "lbe-tui/ remained untracked and untouched"
+    },
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/GOVERNED_EXTERNAL_CAPABILITY_REGISTRATION_CHECKPOINT.md"
+  },
+  "first_run_live_session_entry": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "product_start_command",
+      "new_session_creation",
+      "existing_session_restore",
+      "provider_model_consistency",
+      "provider_config_consistency",
+      "live_tui_entry",
+      "persisted_owner_reuse"
+    ],
+    "required_evidence": [
+      "new_start_creates_one_persisted_session",
+      "existing_start_restores_same_session_identity",
+      "provider_model_pair_is_validated",
+      "provider_config_mismatch_fails_closed",
+      "no_silent_provider_fallback",
+      "live_entry_reuses_existing_tui_and_turn_runtime",
+      "no_duplicate_session_or_provider_owner",
+      "focused_cli_tests",
+      "full_regression"
+    ],
+    "validation": {
+      "implementation_commit": "dbefbc0884cb78be5327100d3e9e648bea5a6e52",
+      "looptool_command_hash": "7C462B292C3978B957701FAB5F8AC719673EFA18207AAB8633C704411C78C736",
+      "focused_tests": "63 passed",
+      "full_tests": "740 passed",
+      "head_alignment": "PASS",
+      "protected_reference": "lbe-tui/ remained untracked and untouched"
+    },
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/FIRST_RUN_LIVE_SESSION_ENTRY_CHECKPOINT.md"
+  },
+  "installed_capability_registry_discovery": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "installed_integration_inventory",
+      "mcp_plugin_subagent_network_hosted_configuration",
+      "configuration_provenance",
+      "availability_projection",
+      "safe_external_registration_materialization",
+      "credential_non_persistence",
+      "cli_terminal_projection"
+    ],
+    "required_evidence": [
+      "persisted_installed_registry_schema",
+      "five_kind_configuration_classification",
+      "invalid_and_duplicate_configuration_denied",
+      "plaintext_credentials_not_persisted",
+      "unavailable_integrations_projected_without_execution",
+      "configured_entries_materialize_to_external_registration",
+      "provider_transport_arguments_hidden",
+      "r6c_r6e_execution_path_reused",
+      "focused_registry_tests",
+      "full_regression"
+    ],
+    "validation": {
+      "implementation_commit": "151136089b63fd9470d3a581a6ad6419cf567595",
+      "looptool_command_hash": "F76DA642DAA71A9CCE6385710D4122AD30699A9B7B4B711578B2461B21D62E90",
+      "focused_tests": "71 passed",
+      "full_tests": "760 passed",
+      "head_alignment": "PASS",
+      "protected_reference": "lbe-tui/ remained untracked and untouched"
+    },
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/INSTALLED_CAPABILITY_REGISTRY_DISCOVERY_CHECKPOINT.md"
+  },
+  "lbe_interface_control_evidence_surfaces": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "terminal_capability_projection",
+      "installed_integration_projection",
+      "mcp_projection",
+      "provider_settings_projection",
+      "session_navigation",
+      "evidence_receipt_detail_projection",
+      "diff_projection",
+      "interrupt_cancel_controls"
+    ],
+    "required_evidence": [
+      "existing_textual_client_reused",
+      "installed_registry_projects_without_execution",
+      "integrations_command_not_hardcoded_unavailable_when_registry_present",
+      "mcp_command_filters_mcp_entries_truthfully",
+      "settings_and_provider_views_remain_owner_backed",
+      "session_navigation_reuses_persisted_session_owner",
+      "detail_view_preserves_receipt_evidence_and_diff_identity",
+      "interrupt_cancel_use_persistent_turn_control",
+      "no_second_runtime_or_execution_owner",
+      "focused_tui_tests",
+      "full_regression"
+    ],
+    "validation": {
+      "implementation_commit": "9ca27a1498afa017ec0c5a449d80882ca0958a73",
+      "looptool_command_hash": "334C15A0913D56BE5D6EC6057BA5B66909B06C72F745FA92A5D3281837821C04",
+      "focused_tests": "53 passed",
+      "full_tests": "763 passed",
+      "head_alignment": "PASS",
+      "protected_reference": "lbe-tui/ remained untracked and untouched"
+    },
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/LBE_INTERFACE_CONTROL_EVIDENCE_SURFACES_CHECKPOINT.md"
+  },
+  "recovery_completion_promotion_integration": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "normal_coding_auto_finalization",
+      "provisional_completion_proof",
+      "verified_completion_promotion",
+      "safe_validation_recovery",
+      "persisted_recovery_state",
+      "duplicate_validation_execution_control",
+      "completion_evidence_reuse",
+      "task_lifecycle_truth"
+    ],
+    "required_evidence": [
+      "provider_completed_remains_provisional_before_gate",
+      "task_complete_memory_is_unverified_before_ready",
+      "normal_gateway_calls_existing_completion_gate_after_trusted_evidence",
+      "ready_decision_sets_task_completed",
+      "only_ready_promotes_task_complete_to_verified",
+      "failed_or_incomplete_never_promotes_verified_completion",
+      "recovery_wraps_only_idempotent_validation_evidence_operations",
+      "mutation_reasoning_is_not_auto_retried",
+      "persisted_recovery_state_survives_runtime_reconstruction",
+      "terminal_success_prevents_duplicate_validation_execution_under_same operation identity",
+      "no_second_recovery_completion_or_memory_owner",
+      "focused_integration_tests",
+      "full_regression"
+    ],
+    "publish_allowed": false,
+    "validation": {
+      "implementation_commit": "6d444de2004acfb8d22f2a7e1bc144ed4e1a5b3f",
+      "focused_tests": "59 passed",
+      "full_tests": "767 passed",
+      "git_diff_check": "PASS",
+      "head_alignment": "PASS",
+      "tracked_worktree": "CLEAN",
+      "protected_reference": "lbe-tui/ remained untracked and untouched"
+    },
+    "completion_checkpoint": "docs/acceptance/RECOVERY_COMPLETION_PROMOTION_CHECKPOINT.md"
+  },
+  "installed_package_end_to_end_acceptance": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "isolated_wheel_and_sdist_build",
+      "installed_entrypoint_and_import_isolation",
+      "persisted_session_provider_lifecycle",
+      "installed_capability_registry_projection",
+      "installed_governed_execution",
+      "installed_receipt_evidence_completion",
+      "installed_recovery_reconstruction",
+      "installed_textual_interface_smoke"
+    ],
+    "required_evidence": [
+      "installed_entrypoint",
+      "installed_import_isolation",
+      "persisted_session_create_and_restore",
+      "provider_model_identity",
+      "installed_registry_fail_closed",
+      "installed_governed_capability_receipt",
+      "installed_deterministic_completion_and_verified_promotion",
+      "installed_recovery_reconstruction",
+      "installed_interface_smoke",
+      "focused_installed_tests",
+      "full_regression"
+    ],
+    "publish_allowed": false,
+    "active_slice": "COMPLETED"
+  },
+  "session_application_contract_unification": {
+    "status": "PASS",
+    "authorization": "EXPLICIT_USER_CONTINUATION_2026-08-25",
+    "scope": [
+      "shared_session_lifecycle_service",
+      "cli_session_provider_lifecycle",
+      "textual_session_provider_lifecycle",
+      "persisted_owner_reuse",
+      "provider_registry_reuse",
+      "persistent_turn_control_reuse"
+    ],
+    "required_evidence": [
+      "preserved_patch_hash_match",
+      "shared_session_service_used_by_cli_and_textual",
+      "session_identity_persists_across_restart",
+      "provider_model_identity_persists",
+      "no_duplicate_session_provider_authority",
+      "focused_lifecycle_cli_textual_provider_tests",
+      "full_regression",
+      "fresh_installed_regression"
+    ],
+    "publish_allowed": false,
+    "completion_checkpoint": "docs/acceptance/SESSION_APPLICATION_CONTRACT_UNIFICATION_CHECKPOINT.md"
+  },
+  "lbe_interface_product_surface": {
+    "status": "AUTHORIZED_RUST_TUI_PRODUCT_SURFACE",
+    "authorization": "EXPLICIT_USER_AUTHORIZATION_2026_09_18",
+    "implementation_technology": "Rust/Ratatui",
+    "canonical_client_workspace": "C:/LBE-TUI-Lab/src",
+    "visual_contract": "Existing LBE HTML/React work and canonical GPT-K LBE_TERMINAL_TUI_UI_PLAN.md are reference/specification inputs; browser prototypes are not runtime truth.",
+    "reasoning_mechanics": "Cline remains selected headless reasoning/planning/provider/model/tool-proposal/continuation/response-composition source behind LBE.",
+    "scope": [
+      "lbe_owned_terminal_layout",
+      "conversation_work_timeline",
+      "provider_model_projection",
+      "plan_act_audit_controls",
+      "approval_presentation",
+      "runtime_activity_projection",
+      "context_usage_projection",
+      "keyboard_interaction"
+    ],
+    "required_evidence": [
+      "canonical_rust_client_build",
+      "real_lbe_runtime_attachment",
+      "headless_cline_provider_turn",
+      "authoritative_provider_model_projection",
+      "governed_tool_and_approval_flow",
+      "tool_receipt_and_evidence_projection",
+      "real_context_usage",
+      "plan_act_audit_policy_mapping",
+      "clean_pty_conpty_exit",
+      "restart_resume",
+      "installed_single_command_lbe_launch"
+    ],
+    "product_identity": "LBE",
+    "reference_inputs": [
+      "existing LBE HTML/React visual and interaction work",
+      "Cline interaction patterns where useful",
+      "upstream Cline CLI/OpenTUI as reference only"
+    ],
+    "authority_boundary": "Rust/Ratatui owns presentation/input only; Cline owns headless cognition/provider continuation mechanics; LBE owns session/workspace identity, provider policy truth, authorization, governed execution, receipts/evidence, persistence/recovery, validation, and completion.",
+    "non_goals": [
+      "copied or rebranded Cline product UI as a requirement",
+      "native Cline session or persistence authority",
+      "native Cline mutation/shell/MCP authority",
+      "browser/HTML prototype as runtime truth",
+      "Python/Textual final-product UI",
+      "independent provider transport",
+      "independent session identity",
+      "new runtime authority",
+      "publication without separate authorization",
+      "branch creation",
+      "worktree creation"
+    ],
+    "completion_checkpoint": "docs/acceptance/CURRENT_IMPLEMENTATION_GATE.md",
+    "publish_allowed": false
+  },
+  "forbidden": [
+    "publishing before the 2.0.3 artifact is validated",
+    "publishing any version other than 2.0.3",
+    "creating tags or GitHub releases without separate authorization",
+    "adding an npm publication path",
+    "API-token fallback without a separate authorized security decision",
+    "blind retry after publication failure",
+    "runtime or architecture changes outside the complete LBE agent runtime gate",
+    "direct agent exposure of arbitrary external endpoints, shell commands, executables, or service transports",
+    "creating a second session, provider, terminal, or completion authority for first-run flow",
+    "persisting plaintext external-service credentials in the installed capability registry",
+    "auto-executing discovered integrations before governed registration and authorization",
+    "giving the Textual projection execution, authorization, receipt, or completion authority",
+    "auto-retrying mutation-capable provider reasoning",
+    "promoting provider prose or provisional completion claims directly to verified task completion"
+  ]
+}

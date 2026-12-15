@@ -37,7 +37,23 @@ class ActivityEvidenceCollector:
         observed = text.replace("\\\\", "/").replace("\\", "/").casefold()
         while "//" in observed:
             observed = observed.replace("//", "/")
-        return target in observed
+        if target in observed:
+            return True
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return False
+        values: list[Any] = []
+        if isinstance(obj, dict):
+            values = list(obj.values())
+        elif isinstance(obj, list):
+            values = obj
+        for value in values:
+            if isinstance(value, str):
+                candidate = value.replace("\\\\", "/").replace("\\", "/").casefold()
+                if target in candidate:
+                    return True
+        return False
 
     @staticmethod
     def _mtime(path: Path) -> str:

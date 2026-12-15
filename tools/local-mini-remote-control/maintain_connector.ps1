@@ -1,5 +1,5 @@
 param(
-  [string]$TargetRoot = 'C:\MCP Local\Local_Mini_MCP',
+  [Parameter(Mandatory=$true)][string]$TargetRoot,
   [string]$Profile = 'local-mini',
   [string]$HealthListenAddr = '127.0.0.1:8767'
 )

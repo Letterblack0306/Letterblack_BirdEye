@@ -52,7 +52,7 @@ def test_unknown_root_is_nonmutating(store):
 def test_cross_origin_and_malformed_request_denied(store, monkeypatch):
     monkeypatch.setattr(api, "allowed", lambda request: True)
     app = Starlette(routes=[Route("/config", api.config, methods=["GET", "POST"])])
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8766")
     payload = {"id": "example", "patch": {"enabled": False}, "revision": revision(store)}
     assert client.post("/config", json=payload, headers={"Origin": "https://unrelated.example"}).status_code == 403
     assert client.post("/config", content="{", headers={"Origin": "http://127.0.0.1:8766"}).status_code == 400

@@ -7,6 +7,7 @@ import mcp_server
 
 
 def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+ monkeypatch.setattr(mcp_server, "BIRDEYE_DIR", tmp_path)
  skills_root = tmp_path / "skills"
  (skills_root / "testing").mkdir(parents=True)
  (skills_root / "testing" / "runtime.md").write_text(

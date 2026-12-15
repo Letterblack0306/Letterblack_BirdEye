@@ -2,42 +2,33 @@
 
 BirdEye is Letterblack's local evidence and workspace gateway for agents. It gives clients one bounded interface for discovering configured workspaces, inspecting current indexed state, retrieving historical context, resolving skills/knowledge, and performing governed workspace-scoped execution.
 
+BirdEye runs locally. Its source-root registry starts empty: add only the directories you choose in Control Center > Configuration. Configuration changes persist in BirdEye's local configuration; registering a path does not move or modify its source files.
+
 BirdEye is **not** the reasoning agent and its memory is **not** authoritative truth. The calling agent owns reasoning. BirdEye supplies evidence, capabilities, policy boundaries, execution surfaces, and receipts.
 
 ## Start here
 
-The normal runtime is the MCP server:
+Open `G:\Shared_server_Main\BirdEye` on MAIN. Z is the same checkout.
+Read the [architecture contract](ARCHITECTURE_CONTRACT.md) and [local status](docs/LOCAL_COMPLETION_STATUS.md).
+From the repository root, use VS Code **BirdEye on MAIN** or its equivalent
+PowerShell command below. Skip startup if the server is already running.
 
-```text
-python mcp_server.py --stdio
+```powershell
+.\.venv\Scripts\python.exe -m http_mcp_server
 ```
 
-Clients should use the configured Python interpreter for the installation rather than assuming a global `python` command exists.
+Open [Control Center](http://127.0.0.1:8766/apps/birdeye-control/) and choose
+local roots under Configuration. Connect clients to `http://127.0.0.1:8766/mcp`.
+Verify in a second terminal.
 
-For connector clients that require Streamable HTTP, BirdEye also has a canonical loopback transport:
-
-```text
-python http_mcp_server.py
-# http://127.0.0.1:8766/mcp
+```powershell
+.\.venv\Scripts\python.exe tools/smoke_birdeye_http.py
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The HTTP transport reuses `mcp_server.py`'s existing tool registry and `invoke()` authority path; it does not implement a second BirdEye capability layer. It refuses non-loopback binds. Remote reachability belongs to a separate authenticated tunnel/relay. Set `BIRDEYE_HTTP_TOKEN` only when the local connector/tunnel is configured to send a matching Bearer header; otherwise the loopback endpoint remains local-only without a second sign-in flow.
-
-After starting the server, verify the real MCP path rather than only checking the port:
-
-```text
-python tools/smoke_birdeye_http.py
-```
-
-Acceptance requires `BIRDEYE_HTTP_SMOKE=PASS`; that smoke performs MCP initialize, validates the required full-BirdEye tool set, and calls `birdeye_status` through the HTTP endpoint.
-
-For a new maintainer or agent, read these documents in order:
-
-1. [Repository guide](docs/REPOSITORY_GUIDE.md) — architecture, evidence hierarchy, important files, and operating rules.
-2. [Current status](docs/CURRENT_STATUS.md) — what is proven, implemented, historical, or still unverified.
-3. [BirdEye watch](BIRDEYE_WATCH.md) — root registry, watcher, indexing, hashes, and receipts.
-4. [Eyes replay/projection contract](docs/EYES_REPLAY_PROJECTION_CONTRACT.md) — replay/projection semantics.
-5. [Hybrid retrieval plan](docs/BIRDEYE_HYBRID_INDEX_VECTOR_RETRIEVAL_PLAN.md) — planned retrieval evolution.
+The smoke checks MCP initialization, required tools and status. Configured data,
+policy enforcement and restart recovery require separate checks.
+See [component documentation](docs/README.md) for maintenance.
 
 ## Core model
 
@@ -50,10 +41,31 @@ BirdEye MCP
         +--> configured workspace roots / current source evidence
         +--> workspace identity + indexed file metadata / hashes
         +--> memory and prior actions (historical context)
-        +--> GPT-K / skills (reference and procedure)
+        +--> configured knowledge / skills (reference and procedure)
+        +--> local LBE Guard Inspector capabilities under BirdEye authority
         +--> governed workspace execution
         +--> execution evidence / receipts
 ```
+
+## LBE integrated locally
+
+The repository root is the canonical local BirdEye implementation.
+Recovery snapshots are stored outside the checkout. LBE is included through the
+`lbe_system/integration.py` adapter and `lbe_system/source/` package; it is not
+a separate service that BirdEye depends on.
+
+BirdEye exposes five LBE MCP tools: `lbe_status`, `lbe_workspace_profile`,
+`lbe_evidence_search`, `lbe_guard_run`, and `lbe_memory_search`. Workspace
+selection requires an enabled BirdEye workspace root. Profile signal reads and
+guard corroboration use BirdEye's `inspect_file`; indexed evidence search uses
+BirdEye's `search_workspace`. The historical LBE memory archive is opened
+read-only and remains historical evidence; it is not current workspace truth
+or model weights. Control Center Diagnostics surfaces local LBE status through
+the existing modular API.
+
+BirdEye remains local. The LBE integration does not add an Oracle fallback,
+create a second root registry or index, or grant access beyond BirdEye's
+existing governance.
 
 Evidence precedence is intentionally conservative:
 
@@ -74,7 +86,15 @@ For agents looking for applicable rules, documentation, enforcement ownership, a
 
 ## Execution boundaries
 
-`workspace_run` and `workspace_run_sequence` are the normal governed execution surfaces. Workspace confinement and policy remain in force.
+New workspace registrations default to read only. The local interpreter's
+absolute path with `--version` is the only direct command probe under that
+permission. Use the inspection and search tools for file reads.
+Select **Allow local commands and writes** only for trusted workspaces and
+clients. This grants local process execution under the server account.
+The working directory is not a sandbox. LBE records decisions in the workspace
+journal. Shell wrappers and recognized dangerous commands are denied.
+
+`workspace_run` and `workspace_run_sequence` are the normal governed execution surfaces. They accept only registered workspace roots; add a directory in Control Center > Configuration before using it.
 
 A separate **opt-in system-access tunnel** is being developed for operations that genuinely need to cross configured workspace boundaries. It is fail-closed and user-controlled. The user-facing contract is:
 

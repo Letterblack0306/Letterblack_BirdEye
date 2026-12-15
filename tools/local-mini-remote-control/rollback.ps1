@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][string]$BackupDir,
-  [string]$TargetRoot = 'C:\MCP Local\Local_Mini_MCP',
+  [Parameter(Mandatory=$true)][string]$TargetRoot,
   [switch]$NoTunnelRestart
 )
 

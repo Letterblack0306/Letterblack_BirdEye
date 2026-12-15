@@ -11,7 +11,7 @@ from bridge.activity_evidence import ActivityEvidenceCollector
 class ActivityEvidenceTests(unittest.TestCase):
     def test_workspace_filter_and_non_authority(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             workspace = root / "workspace"
             workspace.mkdir()
             codex = root / "codex"

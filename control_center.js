@@ -390,9 +390,11 @@ function overview(){
   }
   const health=panel('System integrity','Canonical generations and query projection state','LIVE');
   for(const [name,entry] of Object.entries(domains())){
-    const healthy=entry.lag===0&&!entry.reason;
+    const unconfigured=entry.status==='UNCONFIGURED';
+    const healthy=unconfigured||(entry.lag===0&&!entry.reason);
     const line=row(name+' index','Generation '+fmt(entry.applied_generation)+' / '+fmt(entry.canonical_generation),
-      healthy?'IN SYNC':entry.reason?'ISSUE':'LAG '+entry.lag,healthy?'good':'warn','database');
+      unconfigured?'UNCONFIGURED':healthy?'IN SYNC':entry.reason?'ISSUE':'LAG '+entry.lag,
+      unconfigured?'neutral':healthy?'good':'warn','database');
     if(!healthy)diagnostic(line,{reason:entry.reason||('Projection is behind by '+fmt(entry.lag)+' generations'),
       action:entry.journal_replayable?'Check the projection owner and replay/rebuild through the existing projector':'Inspect projection source and owner before recovery',
       evidence:entry.projection_owner||'EYES projection status'});
@@ -657,7 +659,7 @@ function connectionsView(){
    registryManager("connections");
   const grid=el('div','service-grid');
   const connections=[
-    {name:'BirdEye MCP',target:'127.0.0.1:8766/mcp',probe:{ok:true},
+    {name:'BirdEye MCP',target:location.host+'/mcp',probe:{ok:true},
      detail:'Canonical Streamable HTTP · '+model.tools.length+' registered tools'},
     {name:'BrowserAgent Local',target:'127.0.0.1:7726',probe:model.browser,
      detail:'Existing Chrome extension relay · CDP '+(model.browser.cdp?'enabled':'disabled')},
@@ -692,7 +694,7 @@ function connectionsView(){
     row('ChatGPT connector surface','Discover per-client; may be smaller than local HTTP registry','CLIENT SPECIFIC','neutral','connections'),
     row('Workspace execution','Direct argv command execution; target workspace owns its applicable constraints','AVAILABLE','good','activity'));
   content.append(p.outer);
-  content.append(note('Fleet and Oracle machine state is shown only when independently discovered and verified. Local gateway health alone is not remote availability.'));
+  content.append(note('Remote machine state is shown only when independently discovered and verified. Local gateway health alone is not remote availability.'));
 }
 
 function settingsView(){
@@ -703,6 +705,9 @@ function settingsView(){
     if(token!==loadCounter)return;
     p.body.replaceChildren();
     let revision=data.revision;
+    if(!data.roots.length){
+      p.body.append(note('No source roots are configured. Add a path above to begin indexing.'));
+    }
     for(const item of data.roots){
       const card=el('details','config-card'),head=el('summary');
       append(head,icon('folder'),el('strong','',item.id),el('span','config-path',item.path),pill(item.enabled?'Enabled':'Disabled'));
@@ -740,8 +745,8 @@ function settingsView(){
 
 function registryManager(mode){
   const descriptions={
-    roots:['Add workspace or indexed directory','Register an existing folder on the BirdEye host. This updates the authoritative config.json; indexing may require a service restart.'],
-    sources:['Add memory, file or data source','Register an existing file or folder under a memory, knowledge or data root. The path is on the BirdEye host; registering it does not import or copy file contents.'],
+    roots:['Add workspace or indexed directory','Register any existing folder on this machine, including one BirdEye has not seen, indexed or Git-tracked before. This updates config.json and active EYES roots; indexing may require a service restart.'],
+    sources:['Add memory, file or data source','Register any existing file or folder under a memory, knowledge or data root. The path is on this machine; registering it does not import or copy file contents.'],
     connections:['Manage SSH machine connections','Register an existing SSH connection to a remote machine. Private keys are referenced by path, never uploaded or displayed.']
   };
   const [heading,description]=descriptions[mode],p=panel(heading,description,'CONFIGURATION / LIVE');
@@ -762,25 +767,32 @@ function registryManager(mode){
     }
     input('id',mode==='connections'?'Connection ID':mode==='sources'?'Source ID':'Root ID','e.g. project-research');
     if(mode==='roots'){
-      input('path','Directory path on this PC','D:\\Projects\\NewWorkspace');
+      input('path','Directory path on this PC','Absolute path to an existing folder');
       const select=el('select','field');
-      for(const category of ['workspace','knowledge','memory','data']){
+      for(const category of ['workspace','reference','knowledge','memory','data']){
         const option=el('option','',category);option.value=category;select.append(option);
       }
       fields.class=select;form.append(fieldLabel('Type of indexed root',select));
+      const permission=el('select','field');permission.name='permission';
+      permission.add(new Option('Read only','read_only'));
+      permission.add(new Option('Allow local commands and writes (trusted clients only)','write_allowed'));
+      const label=fieldLabel('Workspace permission',permission);
+      form.append(label);fields.permission=permission;
+      select.onchange=()=>{label.hidden=select.value!=='workspace';permission.value='read_only';};
+      form.onreset=()=>{label.hidden=false;};
     }else if(mode==='sources'){
       const select=el('select','field');
       const eligible=state.roots.filter(r=>['memory','knowledge','data'].includes(r.class));
       for(const root of eligible){const option=el('option','',root.id+' / '+root.class);option.value=root.id;select.append(option);}
       fields.root_id=select;form.append(fieldLabel('Owning registry root',select));
-      input('path','File or directory path on this PC','C:\\Data\\research.pdf');
+      input('path','File or directory path on this PC','Absolute path to an existing file or folder');
     }else{
-      input('host','Host/IP address','192.168.1.240');
-      input('expected_hostname','Verified machine hostname','LETTERBLACK');
-      input('user','SSH user','Letterblack');
+      input('host','Host/IP address','Host name or IP address');
+      input('expected_hostname','Verified machine hostname','Exact remote machine hostname');
+      input('user','SSH user','Remote account name');
       input('port','SSH port','22','22');
-      input('identity_file','Private-key file path (never its contents)','C:\\Users\\...\\.ssh\\id_ed25519');
-      input('workspace','Workspace path on remote PC','C:\\BirdEye');
+      input('identity_file','Private-key file path (never its contents)','Absolute path to private key');
+      input('workspace','Workspace path on remote PC','Absolute path on the remote machine');
     }
     const rowActions=el('div','form-actions');
     const add=el('button','primary-button','Register '+(mode==='roots'?'root':mode==='sources'?'source':'connection'));
@@ -820,7 +832,7 @@ function registryManager(mode){
     body.append(registered.outer);
     function entries(){
       registered.body.replaceChildren();
-      const list=mode==='roots'?state.roots.map(r=>({id:r.id,path:r.class,action:'remove_root'})):
+      const list=mode==='roots'?state.roots.map(r=>({id:r.id,path:r.class==='workspace'?r.class+' / '+r.permission:r.class,action:'remove_root'})):
         mode==='sources'?state.roots.flatMap(r=>(r.sources||[]).map(x=>({id:x.id,path:r.id+' / '+x.path,root_id:r.id,action:'remove_source'}))):
         state.connections.map(x=>({id:x.id,path:x.user+'@'+x.host+':'+x.port+' / '+x.workspace,action:'remove_connection'}));
       if(!list.length){registered.body.append(el('p','helper-text','No entries registered.'));return;}
@@ -855,7 +867,7 @@ function registryManager(mode){
       if(mode==='connections')payload.port=Number(fields.port.value);
       try{
         const result=await registryWrite(payload);state.revision=result.revision;
-        if(mode==='roots')state.roots.push({id:payload.id,class:payload.class,sources:[]});
+        if(mode==='roots')state.roots.push({id:payload.id,class:payload.class,permission:payload.permission,sources:[]});
         else if(mode==='sources'){const root=state.roots.find(r=>r.id===payload.root_id);if(root)root.sources.push({id:payload.id,path:payload.path});}
         else state.connections.push({id:payload.id,user:payload.user,host:payload.host,port:payload.port,workspace:payload.workspace});
         status.textContent='Saved and verified. Restart BirdEye to apply.';
@@ -1176,7 +1188,28 @@ function planningView(){
   const verification=el('textarea','field');verification.rows=2;verification.value=draft.verification;
   const actions=el('div','form-actions'),save=el('button','primary-button','Save draft'),copy=el('button','secondary-button','Copy plan'),status=el('span','helper-text');save.type='submit';copy.type='button';status.setAttribute('role','status');
   function collect(){return {host:model.host,workspace:target.value,objective:objective.value.trim(),steps:[...steps.children].map(line=>({tool:line.querySelector('select').value,purpose:line.querySelector('input').value.trim()})),effects:effects.value.trim(),verification:verification.value.trim(),saved_at:new Date().toISOString(),state:'draft'}}
-  form.onsubmit=e=>{e.preventDefault();try{localStorage.setItem(key,JSON.stringify(collect()));status.textContent='Saved in this browser · no execution submitted';showToast('Task draft saved')}catch{status.textContent='Browser storage unavailable; copy the plan to keep it'}};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const draft=collect();
+    try{localStorage.setItem(key,JSON.stringify(draft))}catch{}
+    status.textContent='Recording task contract…';
+    try{
+      const res=await shell.api.post('/control/api/ledger',{
+        action:'record',
+        task_id:'birdeye-plan:'+model.host+':'+encodeURIComponent(draft.workspace),
+        title:draft.objective,
+        workspace:draft.workspace,
+        owner:model.host,
+        intent:draft.objective,
+        requirements:draft.steps.map(s=>s.purpose).filter(Boolean),
+        evidence:{verification:draft.verification,effects:draft.effects,saved_at:draft.saved_at}
+      });
+      status.textContent=res.ok?'Task contract recorded locally · no execution submitted':'Task contract not recorded';
+      showToast(status.textContent);
+    }catch(err){
+      status.textContent='Browser draft saved; local ledger unavailable: '+err.message;
+    }
+  };
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(collect(),null,2));showToast('Plan copied')}catch{status.textContent='Clipboard unavailable. Save the draft in this browser.'}};
   append(actions,save,copy,status);append(form,fieldLabel('Objective',objective),fieldLabel('Target workspace',target),el('h3','','Planned steps'),steps,add,fieldLabel('Side effects and recovery',effects),fieldLabel('Verification and required evidence',verification),actions);p.body.append(form);content.append(p.outer);
 }

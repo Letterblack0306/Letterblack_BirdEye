@@ -1,0 +1,21 @@
+{
+  "database_path": "path/to/agents-memory.sqlite",
+  "table": null,
+  "id_column": null,
+  "path_column": null,
+  "content_column": null,
+  "hash_column": null,
+  "workspace_column": null,
+  "classification_column": null,
+  "max_results_default": 10,
+  "excluded_path_tokens": [
+    "/.cep-dev/",
+    "/archive/",
+    "/backup/",
+    "/dist/",
+    "/build/",
+    "/release/",
+    "/node_modules/"
+  ],
+  "reasoning_provider_config": "reasoning-provider.json"
+}

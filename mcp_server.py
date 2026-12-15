@@ -30,30 +30,59 @@ from workspace_bridge import (
 from workspace_identity import revision_status, workspace_identity
 from eye_database import verify_live_hash
 from birdeye_watcher import start_watcher, stop_watcher
+from project_ledger import ProjectLedger
 
 
 BIRDEYE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BIRDEYE_DIR / "config.json"
-MEMORY_ROOT = Path(os.environ.get("BIRDEYE_MEMORY_ROOT", r"C:\MCP Local\Memory"))
+
+
+def _root_from_config(root_id: str) -> Path | None:
+    try:
+        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+        for root in config.get("roots", []):
+            if isinstance(root, dict) and root.get("id") == root_id and root.get("enabled", True) is True:
+                raw_path = root.get("path")
+                if isinstance(raw_path, str) and raw_path.strip():
+                    path = Path(raw_path).expanduser()
+                    if not path.is_absolute():
+                        path = BIRDEYE_DIR / path
+                    return path.resolve()
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return None
+
+
+def validate_runtime_config() -> dict[str, str]:
+    """Validate portable runtime settings without fallback to ambient credentials."""
+    profile = os.environ.get("BIRDEYE_RUNTIME_PROFILE", "local").strip().lower()
+    if profile not in {"local", "staging"}:
+        raise RuntimeError(
+            "BIRDEYE_RUNTIME_PROFILE must be local or staging"
+        )
+    return {"runtime_profile": profile}
+
+
+MEMORY_ROOT = _root_from_config("memory")
 SHARED_VECTOR_INDEX = BIRDEYE_DIR / "state" / "vectors" / "semantic.db"
 EYE_DATABASE_DIR = BIRDEYE_DIR / "eye_Databa"
 MEMORY_QUERY_INDEX = EYE_DATABASE_DIR / "eye_memory_query_01.db"
 SKILLS_QUERY_INDEX = EYE_DATABASE_DIR / "eye_skills_query_01.db"
-try:
-    _EYE_SKILLS_CONFIG = json.loads(
-        (BIRDEYE_DIR / "eye_skills.json").read_text(encoding="utf-8-sig")
-    )
-    _EYE_SKILLS_PATH = _EYE_SKILLS_CONFIG.get("root", {}).get("path")
-except (OSError, ValueError, TypeError):
-    _EYE_SKILLS_PATH = None
-SKILLS_ROOT = Path(
-    os.environ.get("SKILLS_ROOT", _EYE_SKILLS_PATH or "C:/MCP Local/Skills/curated")
-).resolve()
-BIRDEYE_MCP_INSTRUCTIONS = "BirdEye is the user's shared local MCP gateway for current workspace evidence, governed commands with receipts, historical Memory, Skills, and GPT-Knowledge.\nFor tasks involving the user's local files, repositories, workspaces, history, or commands, discover and use BirdEye tools instead of asking the user to paste or execute what BirdEye can access.\nAlways supply a registered workspace ID, existing absolute path, or configured machine-qualified SSH target. For main Windows PC use workspace=main-birdeye (C:\\BirdEye on LETTERBLACK); remote failures must not fall back to the Mini PC. Local absolute paths execute only on the selected local machine.\nTrust current files and fresh runtime output before Git state, execution receipts, historical Memory, or GPT-Knowledge. Verify effects independently: exit code 0 alone is not proof.\nFor a mutation or external side effect, honor the user's existing explicit authorization for that specific operation and target; request approval only if missing or if the scope expands. Inspect every step of a command sequence.\nBefore choosing or repeating an evaluation, first establish the active workspace and revision via workspace_identity and review its implementation gates, capability inventory, existing tests, historical agent sessions, execution receipts, and recent command history. Identify previous results and their evidence classification, compare the proven revision and affected owners with the current runtime, configuration, dependencies and acceptance requirements, then reuse applicable proof. Re-test only where proof is absent, stale, contradicted, changed, or does not satisfy the current acceptance criterion. If re-testing, record why and compare the new outcome against the old one. Do not treat indexed historical evidence as current authority; do not claim current acceptance without adequate current evidence. The agent should reason from this evidence, not execute a prescribed fixed test sequence. Before starting any task: (1) call memory_recall with the task topic to find earlier decisions and past work; (2) for any design, UI, style, icon or methodology work, call skills operation=resolve with workspace_root, task and domain, then reuse the result with operation=fetch_locked. If a domain is already locked, never choose different skills for it and never use plain fetch for it; loading only the sections you need is fine, but only from locked skills; (3) when the task is finished, call skills operation=complete_task.\nWorkspace hygiene: anything left in a workspace will later be found and treated as real by other agents. Keep exactly one live implementation, config and entrypoint per responsibility; never leave copies, _old/_backup/v2 files, parked fallbacks, commented-out code or scratch files beside live code. Recoverability belongs in version control or outside the workspace, not in sibling copies. Before finishing, every artifact you created or touched is integrated, removed (recoverable from history), or moved out of the workspace with a note. Protect user data, credentials, receipts and unreviewed work by committing, stashing or exporting them; never delete what history cannot restore without the user's approval.\nOn failures, consult the evidence-led-investigation skill. These instructions are advisory; BirdEye's execution authority remains independent."
+SKILLS_ROOT = _root_from_config("skills")
+BIRDEYE_MCP_INSTRUCTIONS = (
+    "BirdEye is the user's shared local MCP gateway for current workspace evidence, governed commands with receipts, and user-configured local Memory, Skills, and knowledge roots.\n"
+    "LBE tools profile registered BirdEye workspaces, select approved read-only guards, reuse BirdEye's local search/index, and expose MINI LBE memory as historical evidence only; they do not use Oracle.\n"
+    "For tasks involving the user's local files, repositories, workspaces, history, or commands, discover and use BirdEye tools instead of asking the user to paste or execute what BirdEye can access.\n"
+    "Always supply a registered workspace ID or an explicitly configured machine-qualified SSH target. Never guess a workspace or switch machines when a remote target fails.\n"
+    "Trust current files and fresh runtime output before Git state, execution receipts, historical Memory, or configured knowledge. Verify effects independently: exit code 0 alone is not proof.\n"
+    "For a mutation or external side effect, honor the user's existing explicit authorization for that specific operation and target; request approval only if missing or if the scope expands. Inspect every step of a command sequence.\n"
+    "Before choosing or repeating an evaluation, first establish the active workspace and revision via workspace_identity and review its implementation gates, capability inventory, existing tests, historical agent sessions, execution receipts, and recent command history. Identify previous results and their evidence classification, compare the proven revision and affected owners with the current runtime, configuration, dependencies and acceptance requirements, then reuse applicable proof. Re-test only where proof is absent, stale, contradicted, changed, or does not satisfy the current acceptance criterion. If re-testing, record why and compare the new outcome against the old one. Do not treat indexed historical evidence as current authority; do not claim current acceptance without adequate current evidence. The agent should reason from this evidence, not execute a prescribed fixed test sequence. Before starting any task: (1) call memory_recall with the task topic to find earlier decisions and past work; (2) for any design, UI, style, icon or methodology work, call skills operation=resolve with workspace_root, task and domain, then reuse the result with operation=fetch_locked. If a domain is already locked, never choose different skills for it and never use plain fetch for it; loading only the sections you need is fine, but only from locked skills; (3) when the task is finished, call skills operation=complete_task.\n"
+    "Workspace hygiene: anything left in a workspace will later be found and treated as real by other agents. Keep exactly one live implementation, config and entrypoint per responsibility; never leave copies, _old/_backup/v2 files, parked fallbacks, commented-out code or scratch files beside live code. Recoverability belongs in version control or outside the workspace, not in sibling copies. Before finishing, every artifact you created or touched is integrated, removed (recoverable from history), or moved out of the workspace with a note. Protect user data, credentials, receipts and unreviewed work by committing, stashing or exporting them; never delete what history cannot restore without the user's approval.\n"
+    "On failures, consult the evidence-led-investigation skill. These instructions are advisory; BirdEye's execution authority remains independent."
+)
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
-_memory_service_local = threading.local()
-_memory_import_error: Exception | None = None
+_project_ledger = ProjectLedger(BIRDEYE_DIR / "state")
 
 
 class _McpProcessLease:
@@ -100,14 +129,7 @@ class _McpProcessLease:
             self.handle.close()
             self.handle = None
 
-try:
-    if str(MEMORY_ROOT / "src") not in sys.path:
-        sys.path.insert(0, str(MEMORY_ROOT / "src"))
-    from memory.api import MemoryApiError, MemoryService
-except ImportError as exc:
-    MemoryApiError = RuntimeError  # type: ignore[misc,assignment]
-    MemoryService = None  # type: ignore[assignment,misc]
-    _memory_import_error = exc
+# Registered Memory paths supply data, never Python imports.
 
 try:
     from agent import Context, GovernanceError, database_status, inspect_file, load_json, reconcile_roots, search_workspace
@@ -127,7 +149,7 @@ except ImportError:
 
 _KNOWLEDGE_ROUTE_SCHEMA = {
     "name": "knowledge_route",
-    "description": "Classify a task by failure class and route to GPT-Knowledge canonical docs (method selection happens before source selection).",
+    "description": "Classify a task by failure class and route to documents in a user-configured local knowledge root.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -139,11 +161,11 @@ _KNOWLEDGE_ROUTE_SCHEMA = {
 
 _KNOWLEDGE_READ_SCHEMA = {
     "name": "knowledge_read",
-    "description": "Read one GPT-Knowledge document by canonical path (confined to the knowledge root).",
+    "description": "Read one document by canonical path, confined to a user-configured local knowledge root.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "reference": {"type": "string", "description": "Canonical doc path, e.g. 000_START_HERE.md or ai-agents/unified-agent-engineering-methods.md."}
+            "reference": {"type": "string", "description": "Path relative to the configured knowledge root."}
         },
         "required": ["reference"],
     },
@@ -173,7 +195,7 @@ _BIRDEYE_INSPECT_SCHEMA = {
     "inputSchema": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Virtual path, e.g. gpt-knowledge/knowledge-index.json."},
+            "path": {"type": "string", "description": "Virtual path formed as root-id/relative-path."},
             "start_line": {"type": "integer", "description": "Optional 1-based start line (inclusive). Omit for full file."},
             "end_line": {"type": "integer", "description": "Optional 1-based end line (inclusive). Omit for full file."},
         },
@@ -183,7 +205,7 @@ _BIRDEYE_INSPECT_SCHEMA = {
 
 _BIRDEYE_ROOTS_SCHEMA = {
     "name": "birdeye_roots",
-    "description": "List shared BirdEye capability roots for skills, memory, GPT-Knowledge, and workspaces with root_class trust labels.",
+    "description": "List user-configured BirdEye source roots with root_class trust labels.",
     "inputSchema": {"type": "object", "properties": {}, "required": []},
 }
 
@@ -340,13 +362,133 @@ _MEMORY_SOURCES_SCHEMA = {
     },
 }
 
+_LBE_STATUS_SCHEMA = {
+    "name": "lbe_status",
+    "description": "Report the local LBE package, BirdEye root authority, and read-only historical memory archive status.",
+    "inputSchema": {"type": "object", "properties": {}, "required": []},
+}
+
+_LBE_WORKSPACE_PROFILE_SCHEMA = {
+    "name": "lbe_workspace_profile",
+    "description": "Profile an enabled BirdEye workspace root through BirdEye governance and return its approved LBE guard catalog.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"workspace": {"type": "string"}},
+        "required": ["workspace"],
+    },
+}
+
+_LBE_EVIDENCE_SEARCH_SCHEMA = {
+    "name": "lbe_evidence_search",
+    "description": "Build an LBE evidence package using BirdEye's canonical local indexed search and current workspace evidence.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "workspace": {"type": "string"},
+            "query": {"type": "string"},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        "required": ["workspace", "query"],
+    },
+}
+
+_LBE_GUARD_RUN_SCHEMA = {
+    "name": "lbe_guard_run",
+    "description": "Run one profile-selected LBE deterministic guard read-only against an enabled BirdEye workspace root.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "workspace": {"type": "string"},
+            "problem": {"type": "string"},
+            "guard_id": {"type": "string"},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        "required": ["workspace", "problem", "guard_id"],
+    },
+}
+
+_LBE_MEMORY_SEARCH_SCHEMA = {
+    "name": "lbe_memory_search",
+    "description": "Search the read-only MINI LBE historical memory snapshot while preserving validation status and source provenance.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "validation_status": {
+                "type": "string",
+                "enum": ["verified", "unverified", "stale", "contradicted", "superseded", "all"],
+            },
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        "required": ["query"],
+    },
+}
+
+_LEDGER_STATUS_SCHEMA = {
+    "name": "ledger_status",
+    "description": "Read the local BirdEye project task ledger, owed items, and publication gate state.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"task_id": {"type": "string"}},
+        "required": [],
+    },
+}
+
+_LEDGER_RECORD_SCHEMA = {
+    "name": "ledger_record",
+    "description": "Record a governed BirdEye task or update its intent, requirements and evidence in the local project ledger.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string"},
+            "title": {"type": "string"},
+            "workspace": {"type": "string"},
+            "owner": {"type": "string"},
+            "intent": {"type": "string"},
+            "requirements": {"type": "array", "items": {"type": "string"}},
+            "evidence": {"type": "object"},
+        },
+        "required": ["title"],
+    },
+}
+
+_LEDGER_OWED_SCHEMA = {
+    "name": "ledger_owed",
+    "description": "Open or resolve a local owed-item ledger entry required for evidence publication.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["open", "resolve"]},
+            "task_id": {"type": "string"},
+            "owed_id": {"type": "string"},
+            "area": {"type": "string"},
+            "description": {"type": "string"},
+            "evidence": {"type": "object"},
+        },
+        "required": ["action"],
+    },
+}
+
+_PUBLICATION_GATE_SCHEMA = {
+    "name": "publication_gate",
+    "description": "Evaluate whether verified evidence may be published to an external target.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "target": {"type": "string"},
+            "evidence": {"type": "object"},
+        },
+        "required": ["target"],
+    },
+}
+
 _WORKSPACE_IDENTITY_SCHEMA = {
     "name": "workspace_identity",
     "description": "Read-only workspace and Git revision identity evidence for BirdEye.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "workspace": {"type": "string", "description": "Local workspace ID/path or configured SSH target main-birdeye. Leave empty only when one local configured root is available."}
+            "workspace": {"type": "string", "description": "Local workspace ID/path or configured SSH target ID. Leave empty only when one local configured root is available."}
         },
         "required": [],
     },
@@ -358,7 +500,7 @@ _REVISION_STATUS_SCHEMA = {
     "inputSchema": {
         "type": "object",
         "properties": {
-            "workspace": {"type": "string", "description": "Local workspace ID/path or configured SSH target main-birdeye. Leave empty only when one local configured root is available."}
+            "workspace": {"type": "string", "description": "Local workspace ID/path or configured SSH target ID. Leave empty only when one local configured root is available."}
         },
         "required": [],
     },
@@ -387,16 +529,16 @@ _DESKTOP_ACTION_SCHEMA = {
 
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
-    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target (main-birdeye = C:\\BirdEye on LETTERBLACK). Remote execution uses the target BirdEye and preserves its original receipts. This private personal BirdEye MCP request is the execution authority; no application allowlist or secondary capability gate is required.",
+    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "workspace": {"type": "string", "description": "Local workspace ID/path, or configured SSH machine target main-birdeye (or main-birdeye::C:\\BirdEye)."},
+            "workspace": {"type": "string", "description": "Local workspace ID/path, or configured SSH machine target ID."},
             "argv": {"type": "array", "items": {"type": "string"}, "description": "Command and arguments as an array. Never a free-form string."},
             "timeout_seconds": {"type": "integer", "description": "Optional timeout in seconds (default 120, max 300)."},
             "request_id": {"type": "string", "description": "Optional caller-supplied request ID."},
             "task_id": {"type": "string", "description": "Optional task/session identifier for journaling."},
-            "requirement_id": {"type": "string", "description": "Optional LBE completion requirement identifier; execution success does not satisfy it."},
+            "requirement_id": {"type": "string", "description": "Optional completion requirement identifier; execution success does not satisfy it."},
             "intent": {"type": "string", "description": "Stable operation intent used for scoped failure reconciliation and circuit breaking."},
             "capability": {"type": "string", "description": "Optional backward-compatible capability metadata recorded in the receipt; it does not gate execution."},
             "context_evidence": {"type": "object", "description": "Optional backward-compatible context metadata recorded in the receipt; it does not gate execution."},
@@ -407,11 +549,11 @@ _WORKSPACE_RUN_SCHEMA = {
 
 _WORKSPACE_RUN_SEQUENCE_SCHEMA = {
     "name": "workspace_run_sequence",
-    "description": "Execute ordered commands in a local workspace or a configured machine-qualified SSH target such as main-birdeye. The remote BirdEye remains the execution and evidence owner. Stops on first failure by default.",
+    "description": "Execute ordered commands in a local workspace or a configured machine-qualified SSH target. The remote BirdEye remains the execution and evidence owner. Stops on first failure by default.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "workspace": {"type": "string", "description": "Local workspace ID/path, or configured SSH machine target main-birdeye (or main-birdeye::C:\\BirdEye)."},
+            "workspace": {"type": "string", "description": "Local workspace ID/path, or configured SSH machine target ID."},
             "commands": {
                 "type": "array",
                 "items": {
@@ -450,36 +592,49 @@ _WORKSPACE_COMMAND_HISTORY_SCHEMA = {
     },
 }
 
-# GPT-Knowledge is the single source of truth for project -> local-path mapping.
-_LOCAL_PROJECTS_RELPATH = "project-engineering/projects/workspace/local-projects.json"
+# Project mappings are optional reference data under a configured knowledge root.
+_PROJECT_MAPPING_RELPATH = "project-engineering/projects/workspace/local-projects.json"
 
 _LOCAL_PROJECTS_SCHEMA = {
     "name": "local_projects",
-    "description": "Resolve GPT-Knowledge project IDs to machine-local workspace paths from project-engineering/projects/workspace/local-projects.json (validated against the filesystem). Read-only.",
+    "description": "Resolve project IDs from an optional mapping file under a configured local knowledge root; active paths come only from registered BirdEye workspace roots.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "project": {"type": "string", "description": "Optional single project ID to resolve (e.g. brew). Omit to return all mappings."}
+            "project": {"type": "string", "description": "Optional single project ID to resolve. Omit to return all mappings."}
         },
         "required": [],
     },
 }
 
 
-def _gpt_knowledge_root(ctx):
-    for item in ctx.roots:
-        if item.name == "gpt-knowledge" or "gpt-knowledge" in Path(str(item.path)).name.lower():
-            return Path(str(item.path))
-    raise ValueError("gpt-knowledge knowledge root is not configured")
+def _project_mapping_file(ctx) -> Path | None:
+    candidates = [
+        Path(str(root.path)) / _PROJECT_MAPPING_RELPATH.replace("/", os.sep)
+        for root in ctx.roots
+        if root.root_class == "knowledge" and root.enabled and root.index_enabled
+    ]
+    matches = [path for path in candidates if path.is_file()]
+    if len(matches) > 1:
+        raise GovernanceError(
+            "Multiple configured knowledge roots contain the project mapping file"
+        )
+    return matches[0] if matches else None
 
 
 def local_projects(project: str | None = None) -> dict[str, Any]:
     ctx = _load_ctx()
-    mapping_file = _gpt_knowledge_root(ctx) / _LOCAL_PROJECTS_RELPATH.replace("/", os.sep)
-    if not mapping_file.is_file():
-        return {"ok": False, "error": "MAPPING_NOT_FOUND", "message": str(mapping_file)}
+    mapping_file = _project_mapping_file(ctx)
+    if mapping_file is None:
+        return {
+            "ok": True, "status": "UNCONFIGURED",
+            "reason": "No configured knowledge root contains the project mapping file",
+            "projects": {},
+        }
     data = json.loads(mapping_file.read_text(encoding="utf-8-sig"))
     projects = data.get("projects", {})
+    if not isinstance(projects, dict):
+        raise GovernanceError("Project mapping file must contain an object named 'projects'")
     wanted = {project} if project else set(projects)
     unknown = sorted(wanted - set(projects))
     resolved = {}
@@ -490,27 +645,23 @@ def local_projects(project: str | None = None) -> dict[str, Any]:
         and bool(getattr(root, "enabled", False))
     }
     for pid in sorted(wanted & set(projects)):
-        raw = projects[pid].get("local_path", "")
-        mapped_path = Path(raw)
         current_root = configured.get(pid)
-        # A registered live workspace is stronger than a historical
-        # machine-local mapping. Surface the discrepancy; never silently
-        # claim an absent GPT-K path is reachable or rewrite a dirty repo.
-        drift = bool(current_root and current_root.is_dir()
-                     and current_root != mapped_path.resolve())
-        effective = current_root if drift else mapped_path
+        if current_root is None:
+            resolved[pid] = {"status": "UNREGISTERED", "exists": False}
+            continue
+        raw_path = projects[pid].get("local_path", "") if isinstance(projects[pid], dict) else ""
+        mapped_path = Path(raw_path).expanduser() if isinstance(raw_path, str) and raw_path else None
         resolved[pid] = {
-            "local_path": str(current_root) if drift else raw,
-            "exists": effective.is_dir(),
+            "local_path": str(current_root),
+            "exists": current_root.is_dir(),
             "root_class": "workspace",
-            "resolution_source": "registered_live_workspace" if drift else "gpt_knowledge_mapping",
-            "mapping_drift": drift,
-            "mapped_local_path": raw,
+            "resolution_source": "registered_workspace",
+            "mapping_drift": bool(mapped_path and mapped_path.resolve() != current_root),
         }
     return {
-        "ok": True,
-        "source": "GPT-Knowledge:" + _LOCAL_PROJECTS_RELPATH,
-        "authority": "live_workspace_verified_with_mapping_provenance",
+        "ok": True, "status": "CURRENT",
+        "source": "configured-knowledge-root:" + _PROJECT_MAPPING_RELPATH,
+        "authority": "registered_birdeye_workspace",
         "unknown_project_ids": unknown,
         "projects": resolved,
     }
@@ -597,6 +748,15 @@ _TOOL_DEFINITIONS = [
     _MEMORY_MESSAGE_SCHEMA,
     _MEMORY_RELATED_SCHEMA,
     _MEMORY_SOURCES_SCHEMA,
+    _LBE_STATUS_SCHEMA,
+    _LBE_WORKSPACE_PROFILE_SCHEMA,
+    _LBE_EVIDENCE_SEARCH_SCHEMA,
+    _LBE_GUARD_RUN_SCHEMA,
+    _LBE_MEMORY_SEARCH_SCHEMA,
+    _LEDGER_STATUS_SCHEMA,
+    _LEDGER_RECORD_SCHEMA,
+    _LEDGER_OWED_SCHEMA,
+    _PUBLICATION_GATE_SCHEMA,
     _SKILLS_SCHEMA,
     _WORKSPACE_IDENTITY_SCHEMA,
     _IMAGE_GENERATE_SCHEMA,
@@ -639,6 +799,15 @@ _TOOL_REGISTRY = {
     "memory_message": ("conversation_id", "node_id"),
     "memory_related": ("conversation_id", "node_id", "k"),
     "memory_sources": ("conversation_id", "node_id", "memory_id"),
+    "lbe_status": (),
+    "lbe_workspace_profile": ("workspace",),
+    "lbe_evidence_search": ("workspace", "query", "max_results"),
+    "lbe_guard_run": ("workspace", "problem", "guard_id", "max_results"),
+    "lbe_memory_search": ("query", "validation_status", "limit"),
+    "ledger_status": ("task_id",),
+    "ledger_record": ("task_id", "title", "workspace", "owner", "intent", "requirements", "evidence"),
+    "ledger_owed": ("action", "task_id", "owed_id", "area", "description", "evidence"),
+    "publication_gate": ("target", "evidence"),
     "skills": ("operation", "prefix", "rel", "max_bytes"),
     "workspace_identity": ("workspace",),
     "desktop_action": ("action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full"),
@@ -653,6 +822,31 @@ _TOOL_REGISTRY = {
     "llm_models": ("limit",),
     "llm_generate": ("prompt", "model", "max_tokens"),
 }
+
+_MUTATION_TOOLS = {
+    "eyes_rebuild",
+    "eyes_retirement",
+    "ledger_record",
+    "ledger_owed",
+    "skills",
+    "desktop_action",
+    "browser_action",
+    "image_generate",
+    "image_deliver",
+    "workspace_run",
+    "workspace_run_sequence",
+    "chatgpt_share_extract",
+}
+
+
+for _definition in _TOOL_DEFINITIONS:
+    _input_schema = _definition.setdefault("inputSchema", {"type": "object", "properties": {}, "required": []})
+    _input_schema.setdefault("additionalProperties", False)
+    if _definition["name"] in _MUTATION_TOOLS:
+        _input_schema["properties"].setdefault(
+            "idempotency_key",
+            {"type": "string", "minLength": 8, "description": "Stable key for safe mutation replay."},
+        )
 
 
 _reconciled_roots: set[str] = set()
@@ -705,34 +899,72 @@ def _reconcile_eyes_workspace(roots: list[str] | tuple[str, ...] | set[str] | No
     sync_all(roots=selected)
     project_pending_changes("workspace")
 
+
+def reconcile_registered_indexes() -> dict[str, Any]:
+    """Remove index records for roots absent from the local registry."""
+    ctx = _load_ctx()
+    from agent import (
+        PROGRESS_PATH,
+        SUMMARY_PATH,
+        LAST_SEARCH_PATH,
+        legacy_storage_retired,
+        open_database,
+        sync_root_registry,
+    )
+
+    workspace_ids = {r.name for r in ctx.roots
+                     if r.enabled and r.index_enabled and r.root_class == "workspace"}
+    legacy_active = not legacy_storage_retired()
+    if legacy_active:
+        connection = open_database()
+        try:
+            sync_root_registry(connection, ctx)
+        finally:
+            connection.close()
+        if workspace_ids:
+            with contextlib.redirect_stdout(sys.stderr):
+                reconcile_roots(ctx, workspace_ids)
+            _reconciled_roots.update(workspace_ids)
+
+    from eye_database import sync_all
+    from eye_query import project_pending_changes
+
+    # A watcher only sees subsequent edits. Include existing registered files
+    # before serving searches after a restart or first registration.
+    canonical = sync_all(roots=workspace_ids)
+    projections: dict[str, Any] = {}
+    for domain in ("workspace", "skills", "memory"):
+        result = project_pending_changes(domain)
+        if result.get("ok") is not True:
+            raise RuntimeError(
+                f"{domain} index cleanup failed: {result.get('error', result)}"
+            )
+        projections[domain] = result
+
+    if not ctx.roots or any(canonical.get("pruned", {}).values()):
+        for path in (PROGRESS_PATH, SUMMARY_PATH, LAST_SEARCH_PATH):
+            path.unlink(missing_ok=True)
+
+    return {
+        "ok": True,
+        "legacy_workspace_db_reconciled": legacy_active,
+        "eyes": canonical,
+        "projections": projections,
+    }
+
+
 def _load_ctx() -> "Context":
     if Context is None:
         raise GovernanceError("agent module is required")
     return Context.load()
 
 
-def _load_memory_service():
-    service = getattr(_memory_service_local, "service", None)
-    if service is not None:
-        return service
-    if MemoryService is None:
-        detail = str(_memory_import_error) if _memory_import_error else "MemoryService import unavailable"
-        raise GovernanceError(f"shared Memory service unavailable: {detail}")
-    service = MemoryService(
-        canonical_db=str(MEMORY_ROOT / "memory.db"),
-        semantic_db=str(MEMORY_QUERY_INDEX if MEMORY_QUERY_INDEX.exists() else SHARED_VECTOR_INDEX),
-        derived_db=str(MEMORY_ROOT / "derived.db"),
-    )
-    _memory_service_local.service = service
-    return service
-
-
 def _memory_call(method: str, **params: Any) -> dict[str, Any]:
-    service = _load_memory_service()
+    from eye_query import memory_query
     try:
-        return getattr(service, method)(**params)
-    except MemoryApiError as exc:
-        raise GovernanceError(str(exc)) from exc
+        return memory_query(method, **params)
+    except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as exc:
+        raise GovernanceError(f"Memory retrieval unavailable: {exc}") from exc
 
 
 def _skills_call(**params: Any) -> dict[str, Any]:
@@ -817,20 +1049,21 @@ def _skills_refresh() -> dict[str, Any]:
     skills_query = BIRDEYE_DIR / "eye_Databa" / "eye_skills_query_01.db"
     conn = _skills_db()
     try:
-        excluded = {".git", ".pytest_cache", "__pycache__", "node_modules", "dist", "build", "coverage"}
+        excluded = {".git", ".trash", ".pytest_cache", "__pycache__", "node_modules", "dist", "build", "coverage"}
         known = {
             row[0]: (row[1], row[2], row[3])
             for row in conn.execute(
                 "SELECT rel_path,size,mtime_ns,sha256 FROM skill_files WHERE namespace='skills'"
             )
         }
-        if SKILLS_ROOT.is_dir():
-            for path in SKILLS_ROOT.rglob("*"):
+        root = SKILLS_ROOT
+        if root is not None and root.is_dir():
+            for path in root.rglob("*"):
                 if not path.is_file():
                     continue
-                if any(part in excluded for part in path.relative_to(SKILLS_ROOT).parts):
+                if any(part in excluded for part in path.relative_to(root).parts):
                     continue
-                rel = path.relative_to(SKILLS_ROOT).as_posix()
+                rel = path.relative_to(root).as_posix()
                 seen.add(rel)
                 stat = path.stat()
                 cached = known.get(rel)
@@ -851,7 +1084,9 @@ def _skills_refresh() -> dict[str, Any]:
         conn.commit()
         total = conn.execute("SELECT count(*) FROM skill_files WHERE namespace='skills'").fetchone()[0]
         return {
-            "root": str(SKILLS_ROOT), "namespace": "skills", "files_tracked": total,
+            "root": str(root) if root is not None else None, "namespace": "skills",
+            "status": "CURRENT" if root is not None else "UNCONFIGURED",
+            "files_tracked": total,
             "hashed_now": hashed_now, "reused_cache": reused, "pruned_stale": len(stale),
             "index_path": str(skills_query),
             "index_scope": "all-skills-single-index",
@@ -862,6 +1097,10 @@ def _skills_refresh() -> dict[str, Any]:
 
 def _skills_safe_path(rel: str) -> Path:
     root = SKILLS_ROOT
+    if root is None:
+        raise GovernanceError(
+            "Skills are not configured. Register a local Skills root in Control Center > Configuration."
+        )
     path = (root / rel.replace("\\", "/")).resolve()
     try:
         path.relative_to(root)
@@ -1131,9 +1370,12 @@ def _skills_locked_resource(
         # The skill instructions and previously loaded resources are pinned
         # snapshots. A later source removal must not invalidate that task.
         # Validate containment without requiring the original SKILL.md to exist.
-        selected_path = (SKILLS_ROOT / selected["path"].replace("\\", "/")).resolve()
+        skills_root = SKILLS_ROOT
+        if skills_root is None:
+            raise GovernanceError("Skills root is no longer configured")
+        selected_path = (skills_root / selected["path"].replace("\\", "/")).resolve()
         try:
-            selected_path.relative_to(SKILLS_ROOT)
+            selected_path.relative_to(skills_root)
         except ValueError as exc:
             raise GovernanceError("locked skill source path escapes curated root") from exc
         skill_dir = selected_path.parent
@@ -1525,6 +1767,7 @@ def _tool_definition(name: str, description: str, properties: dict[str, Any], re
             "type": "object",
             "properties": properties,
             "required": required,
+            "additionalProperties": False,
         },
     }
 
@@ -1545,42 +1788,215 @@ def _mcp_result_is_error(result: dict[str, Any]) -> bool:
     return result.get("ok") is False
 
 
-if os.environ.get("BIRDEYE_CLOUD_PROFILE") == "1":
-    BIRDEYE_MCP_INSTRUCTIONS = "Standalone Oracle BirdEye: all enabled capabilities execute on this Ubuntu VM with cloud-local data. No Windows filesystem, browser, desktop, LLM runtime, or machine forwarding is available. workspace_run accepts only exact cloud-policy argv in cloud-workspace. Unsupported tools return CloudPolicyDenied. Historical memory and reference data are independent snapshots."
-    _cloud_cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["cloud_policy"]
-    for _definition in _TOOL_DEFINITIONS:
-        if _definition["name"] not in _cloud_cfg["allowed_tools"]:
-            _definition["description"] = "[UNAVAILABLE ON ORACLE: capability denied; no forwarding] " + _definition["description"]
-        elif _definition["name"] in {"workspace_run", "workspace_run_sequence"}:
-            _definition["description"] = "Governed cloud-local execution: only exact argv and registered cloud-workspace allowed by the administrator cloud policy. Execution produces BirdEye receipts."
+def _validate_json_schema(value: Any, schema: dict[str, Any], location: str = "$") -> list[str]:
+    """Small deterministic JSON-Schema subset used at MCP boundaries."""
+    errors: list[str] = []
+    if not isinstance(schema, dict):
+        return errors
+    expected = schema.get("type")
+    if expected == "object":
+        if not isinstance(value, dict):
+            return [f"{location}: expected object"]
+        for key in schema.get("required", []):
+            if key not in value:
+                errors.append(f"{location}.{key}: required property is missing")
+        properties = schema.get("properties", {})
+        for key, item in value.items():
+            if key not in properties:
+                if schema.get("additionalProperties") is False:
+                    errors.append(f"{location}.{key}: unexpected property")
+                continue
+            errors.extend(_validate_json_schema(item, properties[key], f"{location}.{key}"))
+    elif expected == "array":
+        if not isinstance(value, list):
+            return [f"{location}: expected array"]
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for index, item in enumerate(value):
+                errors.extend(_validate_json_schema(item, item_schema, f"{location}[{index}]"))
+    elif expected == "string" and not isinstance(value, str):
+        errors.append(f"{location}: expected string")
+    elif expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
+        errors.append(f"{location}: expected integer")
+    elif expected == "number" and (not isinstance(value, (int, float)) or isinstance(value, bool)):
+        errors.append(f"{location}: expected number")
+    elif expected == "boolean" and not isinstance(value, bool):
+        errors.append(f"{location}: expected boolean")
+    elif expected == "null" and value is not None:
+        errors.append(f"{location}: expected null")
 
-def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{location}: value must be one of {schema['enum']}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            errors.append(f"{location}: value is below minimum {schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            errors.append(f"{location}: value is above maximum {schema['maximum']}")
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            errors.append(f"{location}: string is shorter than {schema['minLength']}")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errors.append(f"{location}: string is longer than {schema['maxLength']}")
+    return errors
+
+
+def validate_tool_arguments(tool: str, params: dict[str, Any]) -> list[str]:
+    definition = next((item for item in _TOOL_DEFINITIONS if item["name"] == tool), None)
+    if definition is None:
+        return [f"$.{tool}: unknown tool"]
+    schema = dict(definition.get("inputSchema") or {"type": "object", "properties": {}, "additionalProperties": False})
+    return _validate_json_schema(params, schema)
+
+
+def _add_contract_receipt(result: dict[str, Any]) -> dict[str, Any]:
+    """Normalize tool output to the documented execution receipt envelope."""
+    wrapped = dict(result)
+    if wrapped.get("ok") is False:
+        wrapped.setdefault("status", "NOT WORKING")
+    elif wrapped.get("status") not in {"WORKING", "NOT WORKING", "BLOCKED"}:
+        wrapped["status"] = "WORKING"
+    wrapped.setdefault("execution_id", f"exec_{uuid.uuid4().hex}")
+    wrapped.setdefault("data", {})
+    wrapped.setdefault("error", None)
+    wrapped.setdefault("warnings", [])
+    return wrapped
+
+
+_IDEMPOTENCY_LOCK = threading.RLock()
+_IDEMPOTENCY_CACHE_PATH = BIRDEYE_DIR / "state" / "idempotency-cache.json"
+
+
+def _idempotency_cache() -> dict[str, Any]:
+    try:
+        value = json.loads(_IDEMPOTENCY_CACHE_PATH.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(value, dict) or any(not isinstance(v, dict) for v in value.values()):
+        raise ValueError("Invalid replay cache")
+    return value
+
+
+def _write_idempotency_cache(cache: dict[str, Any]) -> None:
+    _IDEMPOTENCY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    path = _IDEMPOTENCY_CACHE_PATH
+    temp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        temp.write_text(json.dumps(cache, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _contract_invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
+    if tool == "skills" and any(
+        key in params
+        for key in ("agent", "agent_id", "skill_set", "pinned_skills")
+    ):
+        return _add_contract_receipt({
+            "ok": False,
+            "error": "AgentSpecificSkillsUnsupported",
+            "message": "agent-specific skill sets are not supported",
+            "warnings": ["agent-specific skill sets are not supported"],
+        })
+    key = str(params.get("idempotency_key") or "").strip()
+    if tool not in _MUTATION_TOOLS or "idempotency_key" not in params:
+        return _invoke(tool, params)
+    errors = validate_tool_arguments(tool, params)
+    if errors or len(key) < 8:
+        return _add_contract_receipt({
+            "ok": False, "error": "InvalidToolArguments",
+            "message": "; ".join(errors) or "Invalid idempotency_key",
+        })
+    with _IDEMPOTENCY_LOCK:
+        return _invoke_keyed(tool, params, key)
+
+
+def _invoke_keyed(tool: str, params: dict[str, Any], key: str) -> dict[str, Any]:
+    payload_identity = hashlib.sha256(
+        json.dumps(
+            {"tool": tool, "params": params},
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    try:
+        cache = _idempotency_cache()
+    except (OSError, ValueError):
+        return _add_contract_receipt({
+            "ok": False, "status": "BLOCKED", "error": "ReplayCacheUnavailable",
+            "message": "Cannot verify prior requests. No command dispatched.",
+        })
+    prior = cache.get(key)
+    if prior is not None and not isinstance(prior.get("result"), dict):
+        return _add_contract_receipt({
+            "ok": False, "status": "BLOCKED", "error": "ReplayOutcomeUnknown",
+            "message": "Check the original execution before retrying. No new command dispatched.",
+        })
+    if isinstance(prior, dict):
+        if prior.get("tool") == tool and prior.get("payload_sha256") == payload_identity:
+            repeated = dict(prior["result"]) if isinstance(prior.get("result"), dict) else {}
+            repeated["idempotent_replay"] = True
+            repeated.setdefault("status", "WORKING" if repeated.get("ok") is not False else "NOT WORKING")
+            repeated.setdefault("execution_id", f"exec_{uuid.uuid4().hex}")
+            repeated.setdefault("data", {})
+            repeated.setdefault("error", None)
+            repeated.setdefault("warnings", [])
+            return repeated
+        return _add_contract_receipt({
+            "ok": False,
+            "status": "BLOCKED",
+            "error": "IdempotencyConflict",
+            "message": "idempotency_key was already used for a different tool or payload",
+            "warnings": ["idempotency_key conflict"],
+        })
+
+    # The replay key belongs to the MCP envelope, not the command schema.
+    arguments = {k: v for k, v in params.items() if k != "idempotency_key"}
+    # If dispatch is interrupted, a retry must not assume there was no effect.
+    cache[key] = {"tool": tool, "payload_sha256": payload_identity, "pending": True}
+    try:
+        _write_idempotency_cache(cache)
+    except OSError:
+        return _add_contract_receipt({
+            "ok": False, "status": "BLOCKED", "error": "ReplayCacheUnavailable",
+            "message": "Cannot reserve the replay key. No command dispatched.",
+        })
+    result = _add_contract_receipt(_invoke(tool, arguments))
+    cache[key] = {
+        "tool": tool,
+        "payload_sha256": payload_identity,
+        "result": result,
+        "stored_at": utc_now(),
+    }
+    if len(cache) > 1000:
+        completed = [k for k, v in cache.items() if k != key and "result" in v]
+        oldest = sorted(completed, key=lambda k: str(cache[k].get("stored_at", "")))[:len(cache) - 1000]
+        for stale_key in oldest:
+            cache.pop(stale_key, None)
+    try:
+        _write_idempotency_cache(cache)
+    except (OSError, ValueError, TypeError):
+        result["warnings"] = [*result.get("warnings", []),
+                              "Result could not be saved. Verify effects before retrying."]
+    return result
+
+
+def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
     if tool not in _TOOL_REGISTRY:
-        return {
+        return _add_contract_receipt({
             "ok": False,
             "error": "unknown tool",
             "message": f"unknown tool: {tool}",
-        }
+        })
+    schema_errors = validate_tool_arguments(tool, params)
+    if schema_errors:
+        return _add_contract_receipt({
+            "ok": False,
+            "error": "InvalidToolArguments",
+            "message": "; ".join(schema_errors),
+            "warnings": schema_errors,
+        })
     try:
-        cloud = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig")).get("cloud_policy")
-        if cloud:
-            reason = None
-            if tool not in cloud["allowed_tools"]:
-                reason = "capability unavailable on standalone Oracle; no Windows forwarding"
-            elif tool in {"workspace_identity", "revision_status"} and params.get("workspace"):
-                from workspace_bridge import resolve_workspace
-                resolve_workspace(CONFIG_PATH, str(params["workspace"]))
-            elif tool == "skills":
-                if params.get("operation", "query") not in cloud["skills_operations"]:
-                    reason = "skills operation denied by cloud policy"
-                if params.get("workspace_root"):
-                    from workspace_bridge import resolve_workspace
-                    resolve_workspace(CONFIG_PATH, str(params["workspace_root"]))
-            if reason:
-                audit = BIRDEYE_DIR / "state" / "cloud-policy.jsonl"
-                with audit.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps({"time": utc_now(), "tool": tool, "decision": "DENY", "reason": reason}) + "\n")
-                return {"ok": False, "error": "CloudPolicyDenied", "message": reason}
         if tool in _LINEAR_NAMES:
             from linear_gateway import invoke as linear_invoke
             return linear_invoke(tool, params)
@@ -1683,6 +2099,53 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 node_id=params.get("node_id"),
                 memory_id=params.get("memory_id"),
             )
+        if tool in {
+            "lbe_status",
+            "lbe_workspace_profile",
+            "lbe_evidence_search",
+            "lbe_guard_run",
+            "lbe_memory_search",
+        }:
+            from lbe_system.integration import invoke as lbe_invoke
+            return lbe_invoke(tool, params)
+        if tool == "ledger_status":
+            return _project_ledger.status(task_id=params.get("task_id"))
+        if tool == "ledger_record":
+            if not str(params.get("title") or "").strip():
+                raise GovernanceError("title is required")
+            return _project_ledger.record_task(
+                task_id=params.get("task_id"),
+                title=str(params.get("title") or "").strip(),
+                workspace=params.get("workspace"),
+                owner=params.get("owner"),
+                intent=params.get("intent"),
+                requirements=params.get("requirements"),
+                evidence=params.get("evidence"),
+            )
+        if tool == "ledger_owed":
+            action = str(params.get("action") or "")
+            if action == "open":
+                if not params.get("task_id") or not params.get("area") or not params.get("description"):
+                    raise GovernanceError("task_id, area and description are required to open an owed item")
+                return _project_ledger.owe(
+                    task_id=str(params["task_id"]),
+                    area=str(params["area"]),
+                    description=str(params["description"]),
+                    evidence=params.get("evidence"),
+                )
+            if action == "resolve":
+                if not params.get("owed_id"):
+                    raise GovernanceError("owed_id is required to resolve an owed item")
+                return _project_ledger.resolve_owed(
+                    owed_id=str(params["owed_id"]),
+                    evidence=params.get("evidence"),
+                )
+            raise GovernanceError("ledger_owed action must be open or resolve")
+        if tool == "publication_gate":
+            return _project_ledger.publication_gate(
+                target=str(params.get("target") or "").strip(),
+                evidence=params.get("evidence"),
+            )
         if tool == "skills":
             return _skills_call(**params)
         if tool == "workspace_identity":
@@ -1784,6 +2247,10 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             "error": type(exc).__name__,
             "message": str(exc),
         }
+
+
+def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
+    return _contract_invoke(tool, params)
 
 
 
@@ -2008,6 +2475,7 @@ def birdeye_inspect(path: str, start_line: int | None = None, end_line: int | No
 
 
 def serve_stdio() -> None:
+    reconcile_registered_indexes()
     watcher = None
     process_lease = _McpProcessLease()
     reader_queue: Queue[str | None] = Queue()
@@ -2029,7 +2497,15 @@ def serve_stdio() -> None:
                     file=sys.stderr,
                     flush=True,
                 )
-            watcher = start_watcher(_load_ctx())
+            ctx = _load_ctx()
+            if not any(root.enabled and root.index_enabled for root in ctx.roots):
+                print(
+                    "[birdeye] no enabled source roots configured; watcher idle",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return
+            watcher = start_watcher(ctx)
             if watcher is None:
                 print(
                     "[birdeye] incremental watcher already owned by another BirdEye MCP process",
@@ -2084,8 +2560,6 @@ def serve_stdio() -> None:
                 continue
 
             if method == "notifications/initialized":
-                from oracle_index_sync import on_mcp_connected
-                on_mcp_connected()
                 continue
 
             if method == "shutdown":
@@ -2123,7 +2597,7 @@ def serve_stdio() -> None:
                 try:
                     result = invoke(name, arguments)
                 except Exception as exc:
-                    result = {"ok": False, "error": type(exc).__name__, "message": str(exc)}
+                    result = _add_contract_receipt({"ok": False, "error": type(exc).__name__, "message": str(exc)})
                 is_error = _mcp_result_is_error(result)
                 if request_id is not None:
                     image_data = result.get("_image_base64") if isinstance(result, dict) else None
@@ -2151,12 +2625,6 @@ def serve_stdio() -> None:
     finally:
         stop_watcher(watcher)
         process_lease.release()
-        service = getattr(_memory_service_local, "service", None)
-        if service is not None:
-            try:
-                service.close()
-            finally:
-                delattr(_memory_service_local, "service")
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="BirdEye MCP surface (native stdio transport; --args diagnostic harness)")
@@ -2164,6 +2632,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--args", help="JSON object of tool arguments (diagnostic harness)")
     parser.add_argument("--stdio", action="store_true", help="run the native MCP stdio transport")
     args = parser.parse_args(argv)
+    try:
+        validate_runtime_config()
+    except RuntimeError as exc:
+        print(json.dumps({"ok": False, "error": "StartupConfigError", "message": str(exc)}, indent=2))
+        return 1
 
     if args.stdio:
         serve_stdio()

@@ -31,6 +31,7 @@ class BridgeError(RuntimeError):
 class Workspace:
     name: str
     path: Path
+    permission: str = "read_only"
 
 
 @dataclass(frozen=True)
@@ -116,8 +117,8 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
     if roots is None:
         roots = config.get("knowledge_roots")
         root_name_key = "name"
-    if not isinstance(roots, list) or not roots:
-        raise BridgeError("BirdEye config requires a non-empty roots or knowledge_roots list")
+    if not isinstance(roots, list):
+        raise BridgeError("BirdEye config roots or knowledge_roots must be a list")
 
     result: list[Workspace] = []
     seen_names: set[str] = set()
@@ -125,6 +126,10 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
     for item in roots:
         if not isinstance(item, dict):
             raise BridgeError("Each root entry must be an object")
+        if (item.get("enabled", True) is not True
+                or item.get("class", item.get("root_class", "workspace")) != "workspace"
+                or item.get("root_class", "workspace") != "workspace"):
+            continue
         name = _required_text(item.get(root_name_key), f"{root_name_key}").strip().lower()
         raw_path = _required_text(item.get("path"), f"roots[{name}].path")
         path = Path(raw_path).expanduser().resolve()
@@ -138,47 +143,24 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
             raise BridgeError(f"Duplicate workspace path: {path}")
         seen_names.add(name)
         seen_paths.add(path_key)
-        result.append(Workspace(name=name, path=path))
+        result.append(Workspace(name=name, path=path, permission=item.get("permission", "read_only")))
     return tuple(result)
 
 
 def resolve_workspace(config_path: Path, name: str) -> Workspace:
-    """Resolve a configured workspace ID or an existing absolute directory.
-
-    BirdEye is a private personal MCP. Configured roots remain the indexed/search
-    registry, but execution is machine-global: callers may use an absolute
-    directory path directly without first hardcoding every project into
-    config.json.
-    """
+    """Resolve an explicitly registered workspace ID for local execution."""
     normalized = name.strip().lower()
-    policy = json.loads(config_path.read_text(encoding="utf-8-sig")).get("cloud_policy")
     workspaces = load_workspaces(config_path)
-    if policy:
-        for item in workspaces:
-            if normalized == item.name or name == str(item.path):
-                if item.path.is_dir():
-                    return item
-        raise BridgeError("CLOUD_POLICY_DENY: workspace must be an explicitly registered cloud root")
     for workspace in workspaces:
         if workspace.name == normalized:
             if not workspace.path.is_dir():
                 raise BridgeError(f"Registered workspace does not exist: {workspace.path}")
             return workspace
 
-    candidate = Path(name).expanduser()
-    if candidate.is_absolute():
-        try:
-            resolved = candidate.resolve(strict=True)
-        except (FileNotFoundError, OSError, RuntimeError) as exc:
-            raise BridgeError(f"Workspace path does not exist: {name}") from exc
-        if not resolved.is_dir():
-            raise BridgeError(f"Workspace path is not a directory: {resolved}")
-        return Workspace(name=str(resolved), path=resolved)
-
     available = ", ".join(item.name for item in workspaces)
     raise BridgeError(
-        f"Unknown workspace {name!r}. Use a configured workspace ID or an "
-        f"existing absolute directory path. Registered workspaces: {available}"
+        f"Unknown or unregistered workspace {name!r}. Add its directory in "
+        f"Control Center > Configuration. Registered workspaces: {available or 'none'}"
     )
 
 
@@ -240,29 +222,64 @@ def build_command(request: DiagnosticRequest) -> list[str]:
     )
 
 
+def _workspace_process(argv, *, cwd, timeout):
+    """Confine the lifetime of a local command and its children to one job."""
+    allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "TEMP", "TMP",
+               "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+               "PROGRAMFILES(X86)", "HOME", "LANG", "LC_ALL", "NUMBER_OF_PROCESSORS"}
+    env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", GIT_TERMINAL_PROMPT="0")
+    options = dict(cwd=cwd, shell=False, env=env, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                   encoding="utf-8", errors="replace")
+    if os.name != "nt":
+        return subprocess.run(argv, timeout=timeout, **options)
+
+    import psutil
+    import win32api
+    import win32con
+    import win32job
+    import win32process
+
+    job = win32job.CreateJobObject(None, "")
+    proc = None
+    try:
+        info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+        info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+        proc = subprocess.Popen(argv, creationflags=subprocess.CREATE_NO_WINDOW |
+                                win32process.CREATE_SUSPENDED, **options)
+        handle = win32api.OpenProcess(win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE,
+                                      False, proc.pid)
+        try:
+            win32job.AssignProcessToJobObject(job, handle)
+        finally:
+            win32api.CloseHandle(handle)
+        psutil.Process(proc.pid).resume()
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            win32job.TerminateJobObject(job, 1)
+            exc.output, exc.stderr = proc.communicate(timeout=5)
+            raise
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    finally:
+        win32api.CloseHandle(job)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
 def execute(request: DiagnosticRequest, config_path: Path) -> dict[str, Any]:
     workspace = resolve_workspace(config_path, request.workspace)
     command = build_command(request)
+    gate = _authority_gate(config_path, workspace, tuple(command))
     request_id = request.request_id or f"bd-{uuid.uuid4()}"
     started_at = utc_now()
     started = time.monotonic()
 
-    env = os.environ.copy()
-    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-
     try:
-        completed = subprocess.run(
-            command,
-            cwd=workspace.path,
-            shell=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=request.timeout_seconds,
-            env=env,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
-        )
+        completed = _workspace_process(command, cwd=workspace.path, timeout=request.timeout_seconds)
         exit_code: int | None = completed.returncode
         stdout = completed.stdout
         stderr = completed.stderr
@@ -281,13 +298,14 @@ def execute(request: DiagnosticRequest, config_path: Path) -> dict[str, Any]:
         "workspace": workspace.name,
         "workspace_root": str(workspace.path),
         "operation": request.operation,
+        "authority": gate,
         "argv": command,
         "timeout_seconds": request.timeout_seconds,
         "timed_out": timed_out,
         "exit_code": exit_code,
         "stdout": _truncate(stdout),
         "stderr": _truncate(stderr),
-        "read_only_intent": request.operation.startswith("git.") or request.operation == "pytest",
+        "read_only_intent": not gate["mutation"],
     }
 
 
@@ -698,33 +716,60 @@ def _authority_gate(
     capability: str | None = None,
     context_evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Record the private BirdEye MCP request as the execution authority.
+    """Derive authority from the registered root. Caller metadata grants nothing."""
+    from lbe_system.integration import _ensure_lbe_import_path
+    _ensure_lbe_import_path()
+    from lbe_guard_inspector.runtime.mode_controller import ModeRequest, resolve_mode
+    from lbe_guard_inspector.runtime.authorization_resolver import (
+        AuthorizationRequest, resolve_authorization,
+    )
 
-    The connector is personal/private. Reaching workspace_run with a resolved
-    workspace and argv is sufficient authority to execute. capability and
-    context_evidence remain accepted for backward compatibility and receipts,
-    but they never gate execution.
-    """
-    policy = json.loads(config_path.read_text(encoding="utf-8-sig")).get("cloud_policy")
-    if policy:
-        allowed = list(argv) in policy.get("allowed_argv", []) and workspace.name == "cloud-workspace"
-        path = _journal_path(config_path).parent / "cloud-policy.jsonl"
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"time": utc_now(), "tool": "workspace_run", "decision": "ALLOW" if allowed else "DENY",
-                                    "workspace": workspace.name, "argv_sha256": hashlib.sha256(json.dumps(list(argv)).encode()).hexdigest()}) + "\n")
-        if not allowed:
-            raise BridgeError("CLOUD_POLICY_DENY: command is not an exact authorized argv for cloud-workspace")
-    resolved_intent = _intent_for(argv, intent)
-    return {
-        "authority": "birdeye-mcp-user",
-        "decision": "ALLOW",
-        "workspace": workspace.name,
-        "intent": resolved_intent,
-        "mutation": _is_mutating_command(argv),
-        "capability": capability,
-        "context_evidence": bool(context_evidence),
-        "request_authority": "private-personal-mcp",
-    }
+    current = resolve_workspace(config_path, workspace.name)
+    if current != workspace:
+        raise BridgeError("Workspace registration changed during execution")
+    # Only the running interpreter's version probe is intrinsically read-only.
+    probe = (len(argv) == 2 and argv[1] == "--version"
+             and Path(argv[0]).is_absolute()
+             and Path(argv[0]).resolve() == Path(sys.executable).resolve())
+    required = "inspect" if probe else "modify"
+    permission = current.permission
+    writable = permission == "write_allowed"
+    mode = resolve_mode(ModeRequest(
+        intent="inspect_workspace" if probe else "modify",
+        permission="write_allowed" if writable else "read_only",
+        workspace_root=str(current.path),
+        runtime_policy="development" if writable else "audit",
+    ))
+    normalized = (Path(argv[0]).stem.lower(), *argv[1:])
+    dangerous, _ = _is_dangerous_command(normalized)
+    # Reject explicit external paths before dispatch. This does not sandbox
+    # code executed inside a trusted write-enabled workspace.
+    external_path = False
+    for argument in argv[1:]:
+        value = argument.partition("=")[2] if argument.startswith("-") and "=" in argument else argument
+        candidate = Path(value)
+        if candidate.is_absolute() or ".." in candidate.parts or "/" in value or "\\" in value:
+            try:
+                if not (current.path / candidate).resolve().is_relative_to(current.path):
+                    external_path = True
+            except (OSError, ValueError, RuntimeError):
+                external_path = True
+    decision = resolve_authorization(AuthorizationRequest(
+        mode_decision=mode, capability=required,
+        explicitly_forbidden=(dangerous or external_path or _is_shell_wrapper(normalized)
+                              or permission not in ("read_only", "audit_only", "write_allowed")),
+        intent_scope_conflict=not probe and capability in ("inspect", "search", "read_only"),
+    ))
+    gate = {"authority": "embedded-lbe", "decision": decision.verdict.value,
+            "workspace": current.name, "mode": mode.mode, "capability": required,
+            "mutation": not probe, "reason": decision.rationale}
+    _append_journal(config_path, workspace=workspace.name, task_id=None,
+                    argv=(required,), exit_code=None, duration=0,
+                    head_before=None, head_after=None,
+                    classification="LBE_" + gate["decision"], error=decision.rationale)
+    if gate["decision"] != "ALLOW":
+        raise BridgeError(f"LBE {gate['decision']}: {decision.rationale}")
+    return gate
 
 def _record_circuit_result(config_path: Path, gate: dict[str, Any], result: dict[str, Any]) -> None:
     failure_class = _failure_class(result)
@@ -793,23 +838,8 @@ def _execute_argv(
                      diff_state_sha256=diff_before["diff_state_sha256"],
                      head=diff_before["head"],
                      changed_path_count=len(diff_before["changed_paths"]))
-    env = os.environ.copy()
-    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-
     try:
-        completed = subprocess.run(
-            list(argv),
-            cwd=str(workspace.path),
-            shell=False,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_seconds,
-            env=env,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
-        )
+        completed = _workspace_process(list(argv), cwd=workspace.path, timeout=timeout_seconds)
         exit_code: int | None = completed.returncode
         stdout = completed.stdout
         stderr = completed.stderr
@@ -916,7 +946,6 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
             f"Reason: {reason}\nSafe alternative: use a diagnostic or project-defined command"
         )
 
-    capture_mutation = _is_mutating_command(request.argv)
     gate = _authority_gate(
         config_path,
         workspace,
@@ -934,7 +963,7 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
         timeout_seconds=request.timeout_seconds,
         config_path=config_path,
         task_id=request.task_id,
-        capture_mutation=capture_mutation,
+        capture_mutation=gate["mutation"],
         history=history,
     )
     result["authority"] = gate
@@ -946,7 +975,7 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
     evidence = result.get("execution_evidence") or {}
     if "command_hash" in evidence:
         result["execution_history"] = history.finalize(
-            Path(__file__).resolve().parent / "state", {**evidence, "task_id": request.task_id, "requirement_id": request.requirement_id}
+            Path(__file__).resolve().parent / "state", {**evidence, "authority": gate, "task_id": request.task_id, "requirement_id": request.requirement_id}
         )
     return result
 
@@ -968,7 +997,6 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
                 f"Reason: {reason}\nSafe alternative: use a diagnostic or project-defined command"
             )
 
-        capture_mutation = _is_mutating_command(step.argv)
         gate = _authority_gate(
             config_path,
             workspace,
@@ -988,7 +1016,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
             timeout_seconds=step.timeout_seconds,
             config_path=config_path,
             task_id=request.task_id,
-            capture_mutation=capture_mutation,
+            capture_mutation=gate["mutation"],
             history=history,
         )
         step_result["index"] = index
@@ -1025,7 +1053,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
         )
         if last_evidence:
             response["execution_history"] = history.finalize(
-                Path(__file__).resolve().parent / "state", {**last_evidence, "task_id": request.task_id, "requirement_id": request.requirement_id}
+                Path(__file__).resolve().parent / "state", {**last_evidence, "decisions": [r["authority"] for r in results], "task_id": request.task_id, "requirement_id": request.requirement_id}
             )
     return response
 

@@ -1,6 +1,6 @@
 # BirdEye Local Mini MCP v2 package
 
-This directory is a pullable side-by-side upgrade package for the local runtime currently installed under C:\\MCP Local\\Local_Mini_MCP.
+This directory is an optional side-by-side upgrade package for a Local Mini MCP runtime. BirdEye does not depend on it. Supply the actual deployment directory explicitly; the package has no machine-specific path defaults.
 
 It exists so a local agent does not have to redesign or rewrite the bridge from chat instructions.
 
@@ -42,20 +42,20 @@ This package does not expose an unrestricted raw shell, delete/move/reset/format
 
 From the local BirdEye repository:
 
-    cd C:\\MCP Local\\Letterblack_BirdEye
+    Set-Location <BirdEye repository directory>
     git fetch origin
     git checkout feat/local-mini-read-write-exec-package
-    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\apply-local.ps1
-    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\verify-local.ps1
+    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\apply-local.ps1 -TargetRoot $TargetRoot
+    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\verify-local.ps1 -TargetRoot $TargetRoot
 
-The default install keeps write_enabled=false and exec_enabled=false.
+The example configuration has empty read/write roots and keeps write_enabled=false and exec_enabled=false.
 
 To install the v2 config with both gates enabled:
 
-    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\apply-local.ps1 -EnableWrite -EnableExec
-    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\verify-local.ps1
+    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\apply-local.ps1 -TargetRoot $TargetRoot -EnableWrite -EnableExec
+    powershell -ExecutionPolicy Bypass -File .\\bridge\\local_mini_package\\verify-local.ps1 -TargetRoot $TargetRoot
 
-The installer does not switch or stop the existing runtime. It installs under C:\\MCP Local\\Local_Mini_MCP\\v2 and records INSTALL_RECEIPT.json plus a timestamped backup.
+The installer does not switch or stop the existing runtime. It installs under the supplied target's `v2` directory and records an install receipt plus a timestamped backup.
 
 ## Required live acceptance before switching
 
@@ -83,7 +83,7 @@ The local agent must prove all of these, in order:
 
 After acceptance, point the launcher/service at v2\\local_bridge_v2.py and set:
 
-    LOCAL_MINI_BRIDGE_CONFIG=C:\\MCP Local\\Local_Mini_MCP\\v2\\bridge_config.json
+    LOCAL_MINI_BRIDGE_CONFIG=<supplied-target>\\v2\\bridge_config.json
     LOCAL_MINI_BRIDGE_TOKEN=<existing bridge token>
 
 Do not delete the old runtime or the timestamped backup until live acceptance is complete.

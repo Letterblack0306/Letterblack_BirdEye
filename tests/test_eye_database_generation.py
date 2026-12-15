@@ -7,6 +7,7 @@ from pathlib import Path
 
 import eye_database
 import eye_query
+import eye
 
 
 def _config(root: Path) -> dict:
@@ -76,6 +77,7 @@ def test_sync_reconciles_deleted_files_and_projection(tmp_path, monkeypatch):
     monkeypatch.setattr(eye_database, "EYE_DATA_DIR", data_dir)
     monkeypatch.setattr(eye_database, "load_config", lambda: _config(source_root))
     monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", data_dir)
+    monkeypatch.setattr(eye, "load_config", lambda: _config(source_root))
 
     eye_database.sync_all()
     assert eye_query.project_pending_changes("workspace")["ok"] is True
@@ -103,6 +105,7 @@ def test_sync_reconciles_renamed_files_and_projection(tmp_path, monkeypatch):
     monkeypatch.setattr(eye_database, "EYE_DATA_DIR", data_dir)
     monkeypatch.setattr(eye_database, "load_config", lambda: _config(source_root))
     monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", data_dir)
+    monkeypatch.setattr(eye, "load_config", lambda: _config(source_root))
 
     eye_database.sync_all()
     eye_query.project_pending_changes("workspace")

@@ -4,17 +4,14 @@ import asyncio
 import hmac
 import json
 import os
+import socket
 import sys
 from typing import Any
 
 import mcp_server as bird
 import loop_mcp_server as loops
-CLOUD_PROFILE = os.environ.get("BIRDEYE_CLOUD_PROFILE") == "1"
-from concurrent.futures import ThreadPoolExecutor
-_CLOUD_EXECUTOR = ThreadPoolExecutor(max_workers=1) if CLOUD_PROFILE else None
-if not CLOUD_PROFILE:
-    import app_gateway
-    import llm_gateway_bridge
+import app_gateway
+import llm_gateway_bridge
 
 
 SERVER_NAME = "letterblack-birdeye"
@@ -35,25 +32,29 @@ def _configured_host_port() -> tuple[str, int]:
             f"refusing non-loopback BirdEye HTTP bind: {host!r}; "
             "use a separate authenticated tunnel/relay for remote reachability"
         )
-    if not 1 <= port <= 65535:
+    if not 0 <= port <= 65535:
         raise RuntimeError(f"invalid BirdEye HTTP port: {port}")
     return host, port
 
 
 def _tool_definitions() -> list[dict[str, Any]]:
-    internal = [{"name":"remote_index_ingest","description":"Oracle-internal configured-source ingestion","inputSchema":{"type":"object","properties":{},"additionalProperties":True}}] if CLOUD_PROFILE else []
-    return internal + list(bird._TOOL_DEFINITIONS) + [
+    return list(bird._TOOL_DEFINITIONS) + [
         tool for tool in loops._LOOP_TOOLS if tool["name"].startswith("loop_")
     ]
 
 
 def _invoke_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    if name == "remote_index_ingest":
-        from oracle_index_sync import invoke
-        return invoke(arguments)
     if name in loops._LOOP_NAMES and name.startswith("loop_"):
-        return loops.invoke(name, arguments)
-    return bird.invoke(name, arguments)
+        return bird._add_contract_receipt(loops.invoke(name, arguments))
+    schema_errors = bird.validate_tool_arguments(name, arguments)
+    if schema_errors:
+        return bird._add_contract_receipt({
+            "ok": False,
+            "error": "InvalidToolArguments",
+            "message": "; ".join(schema_errors),
+            "warnings": schema_errors,
+        })
+    return bird._add_contract_receipt(bird.invoke(name, arguments))
 
 
 def _tool_names() -> list[str]:
@@ -90,8 +91,6 @@ def build_app():
     from starlette.responses import JSONResponse
 
     async def on_list_tools(ctx, params):
-        from oracle_index_sync import on_mcp_connected
-        on_mcp_connected()
         return types.ListToolsResult(
             tools=[
                 types.Tool(
@@ -106,7 +105,7 @@ def build_app():
     async def on_call_tool(ctx, params):
         name = str(params.name)
         arguments = dict(params.arguments or {})
-        result = await asyncio.get_running_loop().run_in_executor(_CLOUD_EXECUTOR, _invoke_tool, name, arguments) if CLOUD_PROFILE else await asyncio.to_thread(_invoke_tool, name, arguments)
+        result = await asyncio.to_thread(_invoke_tool, name, arguments)
         image_data = result.get("_image_base64") if isinstance(result, dict) else None
         if image_data:
             metadata = {key: value for key, value in result.items() if key != "_image_base64"}
@@ -173,9 +172,8 @@ def build_app():
         )
 
     app.router.add_route("/health", health, methods=["GET"])
-    if not CLOUD_PROFILE:
-        app_gateway.register_routes(app)
-        llm_gateway_bridge.register_routes(app)
+    app_gateway.register_routes(app)
+    llm_gateway_bridge.register_routes(app)
 
     token = os.environ.get("BIRDEYE_HTTP_TOKEN", "")
     if not token:
@@ -205,8 +203,7 @@ def build_app():
 
 
 async def run() -> None:
-    from oracle_index_sync import on_mcp_connected
-    on_mcp_connected()
+    bird.validate_runtime_config()
     host, port = _configured_host_port()
 
     try:
@@ -217,18 +214,41 @@ async def run() -> None:
         ) from exc
 
     watcher = None
-    gateway = None if CLOUD_PROFILE else llm_gateway_bridge.ManagedGateway()
+    gateway = llm_gateway_bridge.ManagedGateway()
     process_lease = bird._McpProcessLease()
+    listener = socket.socket(socket.AF_INET6 if host == "::1" else socket.AF_INET)
+    endpoint = process_lease.path.with_name("http_endpoint.json")
+    published = False
+    previous_port = os.environ.get("BIRDEYE_HTTP_PORT")
     try:
-        if not process_lease.acquire():
-            print(
-                "[birdeye-http] another BirdEye MCP process owns the diagnostic marker; "
-                "continuing without exclusive marker ownership",
-                file=sys.stderr,
-                flush=True,
-            )
+        if os.name == "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
-            watcher = bird.start_watcher(bird._load_ctx(), selected={"cloud-workspace"} if CLOUD_PROFILE else None)
+            listener.bind((host, port))
+        except OSError as exc:
+            raise RuntimeError(f"Cannot bind {host}:{port}. Check the existing listener "
+                               f"or set BIRDEYE_HTTP_PORT=0 for automatic allocation. {exc}") from exc
+        port = listener.getsockname()[1]
+        os.environ["BIRDEYE_HTTP_PORT"] = str(port)
+        if not process_lease.acquire():
+            raise RuntimeError("Another BirdEye process owns this checkout. Use its existing endpoint.")
+        reconciled = bird.reconcile_registered_indexes()
+        removed = sum(reconciled["eyes"].get("pruned", {}).values())
+        print(
+            f"[birdeye-http] local indexes reconciled; stale EYES records removed={removed}",
+            file=sys.stderr,
+            flush=True,
+        )
+        try:
+            ctx = bird._load_ctx()
+            if not any(root.enabled and root.index_enabled for root in ctx.roots):
+                print(
+                    "[birdeye-http] no enabled source roots configured; watcher idle",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            else:
+                watcher = bird.start_watcher(ctx)
         except (bird.GovernanceError, OSError, RuntimeError, ValueError) as exc:
             print(
                 f"[birdeye-http] watcher unavailable: {exc}",
@@ -245,16 +265,29 @@ async def run() -> None:
             print(f"[birdeye-http] FreeLLMAPI unavailable: {exc}", file=sys.stderr, flush=True)
 
         app = build_app()
+        address = "[::1]" if host == "::1" else host
+        url = f"http://{address}:{port}{MCP_PATH}"
+        temp = endpoint.with_suffix(".tmp")
+        temp.write_text(json.dumps({"pid": os.getpid(), "url": url, "port": port}), encoding="utf-8")
+        os.replace(temp, endpoint)
+        published = True
         print(
-            f"[birdeye-http] listening http://{host}:{port}{MCP_PATH} "
+            f"[birdeye-http] listening {url} "
             f"tools={len(_tool_names())}",
             file=sys.stderr,
             flush=True,
         )
         await uvicorn.Server(
-            uvicorn.Config(app, host=host, port=port, log_level="warning", limit_concurrency=16 if CLOUD_PROFILE else None)
-        ).serve()
+            uvicorn.Config(app, host=host, port=port, log_level="warning")
+        ).serve(sockets=[listener])
     finally:
+        listener.close()
+        if published:
+            endpoint.unlink(missing_ok=True)
+        if previous_port is None:
+            os.environ.pop("BIRDEYE_HTTP_PORT", None)
+        else:
+            os.environ["BIRDEYE_HTTP_PORT"] = previous_port
         if gateway is not None:
             gateway.stop()
         bird.stop_watcher(watcher)

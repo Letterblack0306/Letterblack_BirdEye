@@ -91,27 +91,9 @@ def test_memory_root_loads_declarative_source_paths_and_indexes_under_one_namesp
     }
 
 
-def test_production_config_has_one_canonical_memory_root_and_historical_agent_roots():
-    context = agent.Context.load()
-    memory_roots = [root for root in context.roots if root.root_class == "memory"]
-    canonical = [root for root in memory_roots if root.name == "memory"]
-
-    # One canonical Memory namespace, with separate historical agent inputs.
-    assert len(canonical) == 1
-    assert len({root.name for root in memory_roots}) == len(memory_roots)
-    assert all(root.authority == "historical" for root in memory_roots)
-    assert all(root.source_class == "historical-memory" for root in memory_roots)
-    assert {source.name for source in canonical[0].sources} >= {
-        "chatgpt", "cline", "codex", "claude", "gemini", "antigravity", "birdeye",
-    }
-
-
-def test_production_config_uses_curated_only_skills_root():
-    context = agent.Context.load()
-    skills_roots = [root for root in context.roots if root.name == "skills"]
-
-    assert len(skills_roots) == 1
-    assert skills_roots[0].path == Path(r"C:\MCP Local\Skills\curated").resolve()
+def test_no_implicit_roots(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "CONFIG_PATH", _context_config(tmp_path, []))
+    assert not agent.Context.load().roots
 
 
 def test_database_status_does_not_claim_current_without_completed_run(tmp_path, monkeypatch):

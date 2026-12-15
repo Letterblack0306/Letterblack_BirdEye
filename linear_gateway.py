@@ -10,11 +10,15 @@ ROOT = Path(__file__).resolve().parent
 STORE = Path.home() / "AppData" / "Local" / "BirdEye" / "connections" / "linear.dpapi"
 API = "https://api.linear.app/graphql"
 POLICY = STORE.with_name("linear-policy.json")
+
+
+def _decode_text_bytes(raw: bytes) -> str:
+    return raw.decode("utf-8-sig")
 NAMES = ("linear_status", "linear_search_issues", "linear_get_issue", "linear_list_projects", "linear_create_issue", "linear_update_issue")
 SCHEMAS = [
     {"name":"linear_status","description":"BirdEye shared Linear connection status; does not reveal credential.","inputSchema":{"type":"object","properties":{},"additionalProperties":False}},
     {"name":"linear_search_issues","description":"Search issues through the shared BirdEye Linear connection. Read-only.","inputSchema":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":25}},"required":["query"],"additionalProperties":False}},
-    {"name":"linear_get_issue","description":"Read one issue by its Linear identifier (e.g. LET-41) via BirdEye.","inputSchema":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":80}},"required":["id"],"additionalProperties":False}},
+    {"name":"linear_get_issue","description":"Read one issue by its Linear identifier (e.g. LET-41) via BirdEye.","inputSchema":{"type":"object","properties":{"id":{"type":"string","maxLength":80}},"required":["id"],"additionalProperties":False}},
     {"name":"linear_list_projects","description":"List projects through the BirdEye-owned Linear connection.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":25}},"additionalProperties":False}},
     {"name":"linear_create_issue","description":"Create issue in the configured Linear team. Disabled until gateway owner explicitly enables writes.","inputSchema":{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":250},"description":{"type":"string","maxLength":15000}},"required":["title"],"additionalProperties":False}},
     {"name":"linear_update_issue","description":"Update an issue owned by the configured Linear team. Disabled until gateway owner explicitly enables writes.","inputSchema":{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":80},"title":{"type":"string","minLength":1,"maxLength":250},"description":{"type":"string","maxLength":15000}},"required":["id"],"additionalProperties":False}},

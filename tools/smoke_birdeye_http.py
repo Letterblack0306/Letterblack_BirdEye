@@ -5,6 +5,8 @@ import argparse
 import asyncio
 import json
 import os
+from pathlib import Path
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -38,12 +40,35 @@ def _payload(result: Any) -> dict[str, Any]:
     raise RuntimeError(f"tool result did not contain JSON: {result!r}")
 
 
+def local_endpoint() -> str:
+    state = Path(os.environ.get("BIRDEYE_STATE_ROOT", Path(__file__).resolve().parents[1] / "state"))
+    try:
+        record = json.loads((state / "http_endpoint.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        port = int(os.environ.get("BIRDEYE_HTTP_PORT", "8766"))
+        if not 1 <= port <= 65535:
+            raise RuntimeError("Start BirdEye before discovering its assigned port")
+        return f"http://127.0.0.1:{port}/mcp"
+    url = urlsplit(record["url"])
+    if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost", "::1")
+            or url.path != "/mcp" or url.username or url.password or url.query or url.fragment
+            or not url.port or url.port != record["port"]):
+        raise RuntimeError("Invalid local BirdEye endpoint record")
+    import psutil
+    process = psutil.Process(record["pid"])
+    if not any(c.status == psutil.CONN_LISTEN and c.laddr.port == url.port
+               for c in process.net_connections(kind="tcp")):
+        raise RuntimeError("BirdEye endpoint record is stale or startup is incomplete")
+    return url.geturl()
+
+
 async def run() -> None:
     parser = argparse.ArgumentParser(
         description="End-to-end smoke for the canonical full BirdEye HTTP MCP endpoint."
     )
-    parser.add_argument("--url", default="http://127.0.0.1:8766/mcp")
+    parser.add_argument("--url")
     args = parser.parse_args()
+    args.url = args.url or local_endpoint()
 
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client

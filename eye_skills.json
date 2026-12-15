@@ -1,23 +1,6 @@
 {
   "schema_version": 1,
   "kind": "eye_skills",
-  "description": "EYES curated skills root and hash/index policy.",
-  "root": {
-    "id": "skills",
-    "path": "C:\\MCP Local\\Skills\\curated",
-    "class": "knowledge",
-    "enabled": true,
-    "index": true,
-    "hash": "sha256",
-    "git": false,
-    "exclusions": [
-      ".git",
-      ".pytest_cache",
-      "__pycache__",
-      "node_modules",
-      "dist",
-      "build",
-      "coverage"
-    ]
-  }
+  "description": "Optional local Skills root. Register a path through Control Center when needed.",
+  "root": null
 }

@@ -62,7 +62,7 @@ def test_unknown_request_field_is_rejected():
 
 def test_workspace_must_be_registered(tmp_path):
     config = _config(tmp_path)
-    with pytest.raises(BridgeError, match="Unknown workspace"):
+    with pytest.raises(BridgeError, match="Unknown or unregistered workspace"):
         resolve_workspace(config, "other")
 
 

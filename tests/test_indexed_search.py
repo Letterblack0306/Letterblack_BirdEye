@@ -26,6 +26,8 @@ def _context(tmp_path: Path) -> agent.Context:
 
 
 def _use_database(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(agent, "SUMMARY_PATH", tmp_path / "state" / "summary.json")
+    monkeypatch.setattr(agent, "PROGRESS_PATH", tmp_path / "state" / "progress.json")
     monkeypatch.setattr(agent, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(agent, "DATABASE_PATH", tmp_path / "state" / "workspace.db")
     monkeypatch.setattr(agent, "LAST_SEARCH_PATH", tmp_path / "state" / "last_search.json")
@@ -123,7 +125,7 @@ def test_search_freshness_refreshes_changed_indexed_file(tmp_path, monkeypatch):
     assert row["content"] == "authorization resolver"
     assert row["sha256"] == item["sha256"]
 
-def test_cloud_search_uses_projection_without_opening_legacy_database(tmp_path, monkeypatch):
+def test_retired_legacy_search_uses_projection_only(tmp_path, monkeypatch):
     import eye_query
 
     _use_database(tmp_path, monkeypatch)
@@ -131,10 +133,20 @@ def test_cloud_search_uses_projection_without_opening_legacy_database(tmp_path, 
     source = context.roots[0].path / "cloud.txt"
     source.write_text("canonical cloud search needle", encoding="utf-8")
     agent.trace_workspace(context)
-    open_projection = agent.open_database
-    monkeypatch.setenv("BIRDEYE_CLOUD_PROFILE", "1")
-    monkeypatch.setattr(eye_query, "connect_query", lambda domain: open_projection())
-    monkeypatch.setattr(eye_query, "initialize_workspace_query", lambda connection: None)
+    import sqlite3
+    projection = tmp_path / "eye_Databa" / "eye_workspace_query_01.db"
+    projection.parent.mkdir()
+    with sqlite3.connect(agent.DATABASE_PATH) as source_db, sqlite3.connect(projection) as target:
+        source_db.backup(target)
+    source_db.close()
+    target.close()
+    monkeypatch.setattr(agent, "legacy_storage_retired", lambda: True)
+    def open_projection(domain):
+        assert domain == "workspace"
+        conn = sqlite3.connect(projection)
+        conn.row_factory = sqlite3.Row
+        return conn
+    monkeypatch.setattr(eye_query, "connect_query", open_projection)
 
     def forbidden_legacy_open():
         raise AssertionError("cloud search must not use the legacy database")

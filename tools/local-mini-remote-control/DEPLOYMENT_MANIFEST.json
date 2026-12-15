@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "package": "local-mini-remote-control",
-  "target_root": "C:\\MCP Local\\Local_Mini_MCP",
+  "target_root": "",
   "authoritative_files": [
     "mini_local_mcp.py",
     "remote_bridge/local_bridge.py",
@@ -20,7 +20,7 @@
     "remote_bridge/start_bridge.ps1",
     "direct_client.py"
   ],
-  "default_roots_policy": "target_root_only",
+  "default_roots_policy": "empty",
   "all_roots_requires_explicit_allow_all_roots": true,
   "expected_remote_tools": [
     "health",

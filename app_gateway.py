@@ -27,16 +27,7 @@ class AppSpec:
     command: tuple[str, ...]
 
 
-APPS: dict[str, AppSpec] = {
-    "effects": AppSpec(
-        id="effects",
-        name="LB Effects Editor",
-        description="Agent-driven motion composition and effects editor.",
-        path="/apps/effects/",
-        workspace=Path(r"D:\Developement\_Web Animator"),
-        command=("cmd.exe", "/c", "npm", "run", "dev"),
-    ),
-}
+APPS: dict[str, AppSpec] = {}
 
 _processes: dict[str, subprocess.Popen[Any]] = {}
 _ports: dict[str, int] = {}
@@ -259,6 +250,8 @@ async def proxy_websocket(websocket: WebSocket) -> None:
 
 def register_routes(app: Any) -> None:
     methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+    import control_center_modules
+    control_center_modules.register_module_routes(app)
     from control_center_api import snapshot, skill_query, history, config, workspace, receipt, storage, git_history, git_commit, github_work, registry, upload_file
     app.router.add_route("/", dashboard, methods=["GET"])
     from starlette.responses import FileResponse

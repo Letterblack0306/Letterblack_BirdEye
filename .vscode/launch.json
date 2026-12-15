@@ -1,0 +1,12 @@
+{
+    "version": "0.2.0",
+    "configurations": [{
+        "name": "BirdEye on MAIN",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "http_mcp_server",
+        "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal"
+    }]
+}

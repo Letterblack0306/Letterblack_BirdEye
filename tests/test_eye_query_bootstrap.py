@@ -8,10 +8,14 @@ from pathlib import Path
 
 import eye_database
 import eye_query
+import eye
 
 
 def _canonical(tmp_path: Path, monkeypatch, source_root: Path) -> tuple[Path, sqlite3.Connection]:
     data_dir = tmp_path / "eyes"
+    monkeypatch.setattr(eye, "load_config", lambda: {"roots": [
+        {"id": "workspace-test", "path": str(source_root), "class": "workspace"}
+    ]})
     data_dir.mkdir()
     monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", data_dir)
     monkeypatch.setattr(eye_database, "EYE_DATA_DIR", data_dir)
