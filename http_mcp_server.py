@@ -239,6 +239,25 @@ async def run() -> None:
             file=sys.stderr,
             flush=True,
         )
+        watcher_state = {"watcher": None}
+
+        def _refresh_watcher() -> str:
+            nonlocal watcher
+            old = watcher_state.get("watcher")
+            if old is not None:
+                bird.stop_watcher(old)
+                watcher_state["watcher"] = None
+                watcher = None
+            try:
+                new_ctx = bird._load_ctx()
+                if any(r.enabled and r.index_enabled for r in new_ctx.roots):
+                    watcher_state["watcher"] = bird.start_watcher(new_ctx)
+                    watcher = watcher_state["watcher"]
+                    return "started" if watcher is not None else "already-owned"
+                return "idle"
+            except (bird.GovernanceError, OSError, RuntimeError, ValueError) as exc:
+                return f"unavailable:{exc}"
+
         try:
             ctx = bird._load_ctx()
             if not any(root.enabled and root.index_enabled for root in ctx.roots):
@@ -249,9 +268,27 @@ async def run() -> None:
                 )
             else:
                 watcher = bird.start_watcher(ctx)
+                watcher_state["watcher"] = watcher
         except (bird.GovernanceError, OSError, RuntimeError, ValueError) as exc:
             print(
                 f"[birdeye-http] watcher unavailable: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+        bird.register_runtime_refresh_hook(_refresh_watcher)
+
+        try:
+            import oracle_index_sync
+
+            if oracle_index_sync.on_mcp_connected():
+                print(
+                    "[birdeye-http] Oracle EYES sync consumer connected",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            print(
+                f"[birdeye-http] Oracle EYES sync unavailable: {exc}",
                 file=sys.stderr,
                 flush=True,
             )
@@ -290,7 +327,8 @@ async def run() -> None:
             os.environ["BIRDEYE_HTTP_PORT"] = previous_port
         if gateway is not None:
             gateway.stop()
-        bird.stop_watcher(watcher)
+        bird.unregister_runtime_refresh_hook(_refresh_watcher)
+        bird.stop_watcher(watcher_state.get("watcher") or watcher)
         process_lease.release()
         _close_legacy_memory_service()
 

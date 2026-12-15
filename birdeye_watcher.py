@@ -94,6 +94,15 @@ def _is_excluded_relative(relative: Path, exclusions: tuple[str, ...] | list[str
     return False
 
 
+def _is_transient_skills_artifact(relative: Path | None, resolved: Path) -> bool:
+    if relative is not None and any(part.lower() == ".skills" for part in relative.parts):
+        return True
+    name = resolved.name.lower()
+    if name == ".mutex" or ".skills" in {p.lower() for p in resolved.parts}:
+        return True
+    return False
+
+
 def _is_birdeye_database_artifact(path: Path) -> bool:
     """Return whether *path* is BirdEye's generated database state."""
     resolved = Path(path).resolve()
@@ -152,14 +161,19 @@ class _IndexHandler(FileSystemEventHandler):
         root, relative = self._resolve(target)
         if root is None or relative is None:
             return
-        if root.root_class == "workspace" and is_generated_workspace_path(relative):
+        if root.root_class == "workspace" and (
+            is_generated_workspace_path(relative) or _is_transient_skills_artifact(relative, Path(target))
+        ):
             return
         virtual = _virtual(root, relative)
         if not _governed(self.ctx, root, relative, virtual):
             return
-        result = agent.index_file_event(
-            self.ctx, root, Path(target), virtual, run_id=self.run_id
-        )
+        try:
+            result = agent.index_file_event(
+                self.ctx, root, Path(target), virtual, run_id=self.run_id
+            )
+        except Exception as exc:
+            result = {"ok": False, "action": "error", "error": f"{type(exc).__name__}: {exc}"}
         try:
             eye_result = record_file_event(target, "modified")
         except (OSError, RuntimeError, ValueError) as exc:
@@ -173,12 +187,17 @@ class _IndexHandler(FileSystemEventHandler):
         root, relative = self._resolve(src_path)
         if root is None or relative is None:
             return
-        if root.root_class == "workspace" and is_generated_workspace_path(relative):
+        if root.root_class == "workspace" and (
+            is_generated_workspace_path(relative) or _is_transient_skills_artifact(relative, Path(src_path))
+        ):
             return
         virtual = _virtual(root, relative)
-        result = agent.index_file_event(
-            self.ctx, root, Path(src_path), virtual, deleted=True, run_id=self.run_id
-        )
+        try:
+            result = agent.index_file_event(
+                self.ctx, root, Path(src_path), virtual, deleted=True, run_id=self.run_id
+            )
+        except Exception as exc:
+            result = {"ok": False, "action": "error", "error": f"{type(exc).__name__}: {exc}"}
         try:
             eye_result = record_file_event(src_path, "deleted")
         except (OSError, RuntimeError, ValueError) as exc:

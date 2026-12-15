@@ -60,6 +60,7 @@ function short(s,len=94){s=String(s||'');return s.length>len?s.slice(0,len-1)+'â
 function bytes(n){if(n==null)return 'Not measured';return Number(n)>=1073741824?(n/1073741824).toFixed(2)+' GB':Number(n)>=1048576?(n/1048576).toFixed(1)+' MB':Number(n)>=1024?(n/1024).toFixed(1)+' KB':n+' B'}
 let toolCategorySelection='All';
 let model=null,view='overview',workspaceSelection='__birdeye__',receiptSelection=null,loadCounter=0,toastTimer=0;
+const customModules=new Map();
 const pages={
   overview:['Overview','SYSTEM OVERVIEW','Operational intelligence from the canonical local gateway.'],
   workspaces:['Workspace Intelligence','SOURCE & CONTEXT','Understand each workspace on its own terms, from live files and revision evidence.'],
@@ -259,6 +260,12 @@ function render(){
   else if(view==='data')dataView();
   else if(view==='connections')connectionsView();
   else if(view==='settings')settingsView();
+  else if(customModules.has(view)){
+    const mod=customModules.get(view);
+    const box=el('div','module-host');
+    content.append(box);
+    mod.render({host:box,token:loadCounter,model,view,module:mod});
+  }
 }
 function allRoots(){return model.roots.roots||[]}
 function domains(){return ((model.eyes||{}).eyes||{}).domains||{}}
@@ -291,7 +298,17 @@ function capabilityNetwork(){
     {id:'connections',name:'Connections',desc:'Local runtime targets',glyph:'connections'},
     {id:'settings',name:'Configuration',desc:'Workspace settings',glyph:'settings'}
   ];
+  const extras=[...customModules.values()].sort((a,b)=>(Number(a.order||100)-Number(b.order||100))||String(a.name||a.id).localeCompare(String(b.name||b.id)));
+  for(const mod of extras){
+    areas.push({id:mod.id,name:mod.name||mod.id,desc:mod.desc||mod.eyebrow||'Modular panel',glyph:mod.glyph||'activity'});
+  }
   const section=el('section','capability-network fade-in');
+  const firstSide=Math.ceil(areas.length/2);
+  const maxPerSide=Math.max(firstSide,areas.length-firstSide);
+  if(maxPerSide>5){
+    section.style.minHeight=(maxPerSide*84+90)+'px';
+    section.style.height=(maxPerSide*84+90)+'px';
+  }
   // Ambient dot-grid interaction is bounded to the overview and stops on pointer exit.
   // CSS supplies the static treatment for touch devices and reduced-motion users.
   if(window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches){
@@ -318,7 +335,6 @@ function capabilityNetwork(){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 1000 540');svg.setAttribute('preserveAspectRatio','none');
   svg.setAttribute('aria-hidden','true');svg.classList.add('network-lines');
-  const firstSide=Math.ceil(areas.length/2);
   for(const [i,area] of areas.entries()){
     const left=i<firstSide,j=left?i:i-firstSide;
     const count=left?firstSide:areas.length-firstSide;
@@ -1246,8 +1262,59 @@ function installAppControls(){
   document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();draw();if(!command.open)command.showModal();input.focus()}});
   window.addEventListener('hashchange',()=>{const next=location.hash.slice(1);if(pages[next]&&next!==view)selectView(next)});
 }
+function initBirdEyeShell(){
+  window.BirdEyeShell={
+    ui:{el,append,mono,pill,panel,row,empty,fmt,date,short,bytes,note,fieldLabel,loadText,showToast,error,icon},
+    api:{
+      get:(url)=>get(url),
+      post:(url,body)=>get(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})
+    },
+    state:{
+      isStale:(token)=>token!==loadCounter,
+      refresh:()=>refresh(),
+      selectView:(id,origin)=>selectView(id,origin),
+      openReceipt:(id)=>{receiptSelection=id;selectView('execution');},
+      model:()=>model
+    },
+    registerModule(mod){
+      if(!mod||!mod.id)return;
+      customModules.set(mod.id,mod);
+      pages[mod.id]=[mod.name||mod.id,mod.eyebrow||'MODULE',mod.subtitle||''];
+      if(model){
+        const deepLink=location.hash.slice(1);
+        if(!panelOpen&&deepLink===mod.id)openFloatingPanel(mod.id);
+        else if(view===mod.id||view==='overview')render();
+      }
+    }
+  };
+}
+async function loadControlModules(){
+  try{
+    const manifest=await get('/control/api/modules');
+    const items=Array.isArray(manifest.modules)?manifest.modules:[];
+    await Promise.all(items.map(mod=>new Promise(resolve=>{
+      const src=mod.scriptUrl||(mod.script?'/control/modules/'+encodeURIComponent(mod.script):'');
+      if(src){
+        const script=document.createElement('script');
+        script.src=src;
+        script.defer=true;
+        script.onload=()=>resolve();
+        script.onerror=()=>{error('Failed to load module: '+(mod.name||mod.id));resolve()};
+        document.head.append(script);
+      }else{
+        resolve();
+      }
+    })));
+    if(model && view==='overview' && !panelOpen)render();
+  }catch(e){
+    error('Control modules discovery unavailable: '+e.message);
+  }
+}
+initBirdEyeShell();
 document.querySelectorAll('[data-icon]').forEach(x=>x.append(icon(x.dataset.icon)));
 installFloatingPanel();
+installAppControls();
 $('refresh').onclick=refresh;
 const requested=location.hash.replace('#','');if(pages[requested])selectView(requested);else selectView('overview');
+loadControlModules();
 refresh();

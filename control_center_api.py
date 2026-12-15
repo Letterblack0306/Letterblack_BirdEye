@@ -66,6 +66,14 @@ def tool_category(name: str) -> str:
         return "Knowledge"
     if name.startswith(("browser_", "desktop_")):
         return "Control"
+    if name == "lbe" or name.startswith("lbe_"):
+        return "Governance"
+    if name.startswith(("ledger_", "publication_")):
+        return "Ledger"
+    if name.startswith("image_"):
+        return "Media"
+    if name.startswith(("linear_", "chatgpt_")):
+        return "Integrations"
     if name.startswith("llm_"):
         return "Models"
     if name.startswith("loop_"):
@@ -335,8 +343,8 @@ async def storage(request):
         ("Skills search projection", ROOT / "eye_Databa" / "eye_skills_query_01.db", "Indexed skill metadata"),
         ("Legacy workspace DB", STATE / "workspace.db", "Compatibility query source; not retired"),
         ("Shared vector index", STATE / "vectors" / "semantic.db", "Semantic retrieval"),
-        ("Memory canonical store", bird.MEMORY_ROOT / "memory.db" if bird.MEMORY_ROOT else None, "Historical canonical messages"),
-        ("Memory derived store", bird.MEMORY_ROOT / "derived.db" if bird.MEMORY_ROOT else None, "Derived memory information"),
+        ("Memory canonical store", bird._active_memory_root() / "memory.db" if bird._active_memory_root() else None, "Historical canonical messages"),
+        ("Memory derived store", bird._active_memory_root() / "derived.db" if bird._active_memory_root() else None, "Derived memory information"),
         ("Execution journal", STATE / "workspace_journal.jsonl", "Summarized command history"),
         ("Execution receipts", STATE / "executions", "Per-execution events and receipts"),
         ("Browser command store", STATE / "browser-commands.sqlite3", "Durable browser commands"),
@@ -419,14 +427,45 @@ async def config(request):
                 os.fsync(stream.fileno())
         except OSError as exc:
             audit_error = type(exc).__name__
+        live_refresh = _maybe_refresh_live_runtime()
         return {"ok": True, "changed": True, "id": payload["id"], "enabled": actual,
-                "restart_required": True, "evidence": event,
+                **_refresh_flags(live_refresh),
+                "evidence": event,
                 "audit_saved": audit_error is None, "audit_error": audit_error}
     result = await asyncio.to_thread(apply)
     return response(result, 200 if result["ok"] else 409)
 
-EDITABLE_ROOT_FIELDS = {"path", "enabled", "index", "git", "exclusions"}
+EDITABLE_ROOT_FIELDS = {"path", "enabled", "index", "git", "exclusions", "machine"}
 _CONFIG_WRITE_LOCK = __import__("threading").Lock()
+_MACHINE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _refresh_flags(live_refresh: dict | None) -> dict:
+    refreshed = bool(live_refresh and live_refresh.get("ok"))
+    out = {"restart_required": not refreshed, "live_refreshed": refreshed}
+    if live_refresh and not refreshed and live_refresh.get("error"):
+        out["live_refresh_error"] = live_refresh["error"]
+    return out
+
+
+def _maybe_refresh_live_runtime() -> dict | None:
+    if ROOT.resolve() != bird.BIRDEYE_DIR.resolve():
+        return None
+    try:
+        return bird.refresh_live_runtime()
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _sync_eyes_from_config(data: dict) -> list[str]:
+    updates = _eyes_config_updates(data)
+    updated_files: list[str] = []
+    for path, content in updates.items():
+        if not path.exists() or path.read_bytes() != content:
+            _atomic_write_bytes(path, content)
+            updated_files.append(path.name)
+    _maybe_refresh_live_runtime()
+    return updated_files
 
 
 def root_revision(raw):
@@ -558,6 +597,10 @@ def update_root(payload):
                 patch[key] = resolved
             if key == "exclusions" and (not isinstance(value, list) or len(value) > 100 or any(not isinstance(v, str) or not v.strip() or len(v) > 200 for v in value)):
                 return {"ok": False, "error": "Exclusions must be up to 100 nonempty patterns"}
+            if key == "machine":
+                if not isinstance(value, str) or not _MACHINE_NAME.fullmatch(value.strip()):
+                    return {"ok": False, "error": "Invalid machine owner name"}
+                patch[key] = value.strip()
         before = {key: matches[0].get(key) for key in patch}
         matches[0].update(patch)
         if before == patch:
@@ -582,8 +625,10 @@ def update_root(payload):
             audited = True
         except OSError:
             audited = False
+        live_refresh = _maybe_refresh_live_runtime()
         return {"ok": verified, "changed": True, "revision": root_revision(saved), "root": actual,
-                "restart_required": True, "audit_saved": audited, "evidence": event}
+                **_refresh_flags(live_refresh),
+                "audit_saved": audited, "evidence": event}
 
 
 # Git history is a read-only source view; the workspace's own Git repository is authoritative.
@@ -894,8 +939,10 @@ def _save_registry_change(raw: bytes, data: dict, change: dict) -> dict:
         audit_saved = True
     except OSError:
         pass
+    live_refresh = _maybe_refresh_live_runtime()
     return {"ok": verified, "changed": True, "revision": root_revision(fresh),
-            "restart_required": True, "audit_saved": audit_saved, "evidence": event}
+            **_refresh_flags(live_refresh),
+            "audit_saved": audit_saved, "evidence": event}
 
 
 def update_registry(payload: dict) -> dict:
@@ -926,6 +973,11 @@ def update_registry(payload: dict) -> dict:
                 return {"ok": False, "error": "The skills root must use category 'knowledge'"}
             root = {"id": rid, "path": path, "class": cls, "enabled": True,
                     "index": True, "hash": "sha256", "git": cls == "workspace"}
+            if "machine" in payload and payload.get("machine") is not None:
+                raw_machine = payload.get("machine")
+                if not isinstance(raw_machine, str) or not _MACHINE_NAME.fullmatch(raw_machine.strip()):
+                    return {"ok": False, "error": "Invalid machine owner name"}
+                root["machine"] = raw_machine.strip()
             if cls == "workspace":
                 permission = payload.get("permission", "read_only")
                 if permission not in ("read_only", "write_allowed"):
@@ -983,10 +1035,16 @@ def update_registry(payload: dict) -> dict:
                 directory = payload.get("workspace")
                 if not isinstance(directory, str) or not directory.strip() or len(directory) > 2048 or not Path(directory).is_absolute():
                     return {"ok": False, "error": "Provide an absolute workspace path on the remote Windows machine"}
-                targets.append({"id": rid, "host": host, "port": port, "user": user,
+                birdeye_root = payload.get("birdeye_root") or directory
+                if not isinstance(birdeye_root, str) or not birdeye_root.strip() or len(birdeye_root) > 2048 or not Path(birdeye_root).is_absolute():
+                    return {"ok": False, "error": "Provide an absolute BirdEye root path on the remote Windows machine"}
+                target_entry = {"id": rid, "host": host, "port": port, "user": user,
                                 "expected_hostname": expected_hostname,
                                 "identity_file": identity, "default_workspace": directory,
-                                "birdeye_root": directory, "transport": "lan-ssh"})
+                                "birdeye_root": birdeye_root, "transport": "lan-ssh"}
+                if isinstance(payload.get("default_workspace_id"), str) and payload["default_workspace_id"].strip():
+                    target_entry["default_workspace_id"] = payload["default_workspace_id"].strip()
+                targets.append(target_entry)
             else:
                 target = next((x for x in targets if x.get("id") == rid), None)
                 if target is None:
@@ -1006,11 +1064,14 @@ async def registry(request):
         return response({"ok": True, "revision": root_revision(raw),
                          "roots": [{"id": r["id"], "class": r.get("class"),
                                     "permission": r.get("permission", "read_only"),
+                                    "machine": r.get("machine"),
                                     "sources": r.get("sources", [])} for r in config_data.get("roots", [])],
                          "connections": [{"id": t.get("id"), "host": t.get("host"),
                                           "port": t.get("port"), "user": t.get("user"),
                                           "expected_hostname": t.get("expected_hostname"),
                                           "workspace": t.get("default_workspace"),
+                                          "default_workspace_id": t.get("default_workspace_id"),
+                                          "birdeye_root": t.get("birdeye_root"),
                                           "identity_configured": bool(t.get("identity_file"))}
                                          for t in config_data.get("ssh_targets", [])]})
     if not same_origin(request):

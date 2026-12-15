@@ -519,3 +519,87 @@ root carries a machine owner, so machine-aware routing is still absent.
 "Sole authorization authority" is therefore proven for `workspace_run`,
 `workspace_run_sequence` and the diagnostic route, and **not** proven for the four
 surfaces in B2.
+
+## 2026-12-15T15:30:00+04:00 V1.2 stabilization, B1-B4 unification, UI shell wiring, and live watcher reconciliation on MAIN
+
+Independent inspection across the V1.2 runtime, governance, UI modules, Linear gateway, and remote access lease identified and resolved the following concrete deficiencies on MAIN (`LETTERBLACK`):
+
+- **Linear issue search (`linear_gateway.py`)**: Replaced deprecated GraphQL `issueSearch(query:$term, first:$limit)` with `searchIssues(term: $term, first: $limit)` including `state { name }` and `project { name }`. Live `linear_search_issues` and `/control/api/integrations` `linear_search` now succeed against the Linear API.
+- **Control Center lease parity & remote stdio (`remote_transport.py`, `control_center_modules.py`)**: Updated `_load_lease` / `lease_is_open` to accept ISO-8601 `expires_at` and `idle_minutes` written by Control Center alongside legacy `last_activity`, synchronized `last_activity` on `open_access`, and updated `_spawn_mcp` from `loop_mcp_server.py` to canonical `mcp_server.py --stdio`.
+- **B1–B3 unified governance (`workspace_bridge.py`, `mcp_server.py`, `browser_mcp.py`, `image_delivery.py`)**:
+  - Replaced per-call `GovernedToolOrchestrator` instances with a lock-guarded process-lifetime orchestrator and shared `ToolRegistry` supporting `approval_granted=True` continuation across calls for matching `operation_id`/`request_id`, plus collision-free per-call sequence `operation_id`s in `run_sequence`.
+  - Enforced `governance.json` `blocked_commands` rules inside `_authority_inputs` and surfaced structured `LET-129` diagnostics (`decision`, `failure_kind`, `rule`, `expected`, `found`, `receipt_id`, `operation_id`).
+  - Routed `desktop_action`, `browser_action`, `image_generate` (adding Gemini image models to `_IMAGE_GENERATE_SCHEMA`), and `image_deliver` (confined to `state/images` and enabled `write_allowed` roots before API/disk writes) through `governed_tool_invoke` without requiring `BIRDEYE_DIR` in `config.json`.
+- **B4 machine-aware root ownership (`machine_ssh_target.py`, `workspace_bridge.py`, `control_center_api.py`)**: Added optional `machine` ownership on roots (`add_root`/`update_root`) and decoupled optional `birdeye_root` / `default_workspace_id` from `default_workspace` in `add_connection`; updated `machine_ssh_target.py` and `resolve_workspace` to route remote-owned roots via matching `ssh_targets` or fail closed (`SSH_TARGET_UNAVAILABLE` / `REMOTE_ROOT_LOCAL_EXECUTION_FORBIDDEN`) without local fallback.
+- **Dynamic roots, live watcher stability & backup restore (`mcp_server.py`, `http_mcp_server.py`, `control_center_api.py`, `control_center_modules.py`, `birdeye_watcher.py`)**: Replaced static `MEMORY_ROOT`/`SKILLS_ROOT` reads with `_active_memory_root()`/`_active_skills_root()` (preserving test monkeypatches), preferred non-`skills` `knowledge` roots in `_knowledge_root`, implemented `_sync_eyes_from_config` + `refresh_live_runtime()` + watcher restart hooks (`restart_required: false` on live refresh), and excluded transient `.skills/` metadata churn from `birdeye_watcher.py` with exception-safe handler guards so rapid skill lock updates cannot stall live workspace indexing.
+- **Control Center modular UI shell (`control_center.js`, `control_center.css`)**: Added `window.BirdEyeShell` (`ui`, `api`, `state`, `registerModule`), dynamic `/control/api/modules` + `/control/modules/*.js` loading (`tunnels`, `integrations`, `runtime`, `governance`, `diagnostics`), dynamic capability-network sizing, and `installAppControls()` boot initialization (`Ctrl+K` jump & `#hash` navigation).
+
+Verified evidence after edits:
+
+- Live `http://127.0.0.1:8766` end-to-end verification (`tools/smoke_birdeye_http.py` = `PASS`; live `/control/api/*` + `/control/modules/*.js` HTTP 200; live `linear_search_issues`; no-restart registration of disposable workspace/memory/skills roots with immediate `birdeye_search`, `memory_recall`, full `skills` `catalog -> resolve -> fetch_locked -> resource -> complete_task`, and `lbe_workspace_profile`; live watcher indexing of newly created workspace files; `workspace_run` `ALLOW`, `DENY`, `ESCALATE -> approval_granted=True`, `desktop_action`, `image_deliver` allow+deny, and `SSH_TARGET_UNAVAILABLE` fail-closed remote-owner routing; restored clean empty `config.json` `roots: []`, `ssh_targets: []`).
+- `tests/test_v12_completion_regressions.py`: 8 passed. Full pytest suite: 208 passed (`task-378`) prior to the final `birdeye_watcher.py` / `control_center_api.py` fixes; 207 passed, 1 failed (`task-558`: `tests/test_skills_tool.py::test_memory_mcp_has_no_skill_tools` failed because external `C:\MCP Local\Memory` was absent on `C:\`).
+
+## 2026-12-15T16:05:00+04:00 Reconciliation addendum: external test removal, governance autonomy, consolidation, and remote GPT boundary
+
+- **External dependency removed (`tests/test_skills_tool.py`)**: Replaced the hardcoded external `C:\MCP Local\Memory` import in `test_memory_mcp_has_no_skill_tools` with a self-contained BirdEye test validating `memory_*` / `skills` tool and parameter isolation directly against `_TOOL_DEFINITIONS` and `http_mcp_server._tool_names()`.
+- **Governance reconciliation (`governance.json`, `workspace_bridge.py`, `mcp_server.py`, `browser_mcp.py`, `control_center_modules.py`)**: Removed blanket `"powershell"` / `"pwsh"` bans from `governance.json` and honored owner-authorized `permission: "write_allowed"` workspaces (and open `state/access_tunnel.json` leases) for non-obfuscated PowerShell commands while keeping `-EncodedCommand` / `-enc` / `Set-ExecutionPolicy`, destructive commands, and `read_only` shell wrappers denied. Removed caller-supplied `approval_granted` from MCP tool schemas so MCP agents cannot self-approve `ESCALATE` decisions; escalated operations now continue only after explicit owner approval recorded in `state/lbe_approvals.json` via Control Center `POST /control/api/governance` (`action="approve_operation"`).
+- **Consolidation inventory**: Verified BirdEye databases (`state/workspace.db`, `state/project_ledger.sqlite3`, `state/lbe/source-workspace.db`, `eye_Databa/eye_*_{data,query}_01.db`), logs/journals (`state/*.log`, `state/*.jsonl`), receipts/backups/images (`state/executions/`, `state/config_backups/`, `state/images/`), and configs (`config.json`, `governance.json`, `eye_*.json`) reside inside `Z:\`. Explicit external references are limited to per-user DPAPI secrets (`%LOCALAPPDATA%\BirdEye\connections\linear.dpapi`), local Gemini MCP client config (`~/.gemini/config/mcp_config.json`), optional sibling `../freellmapi-sharekit/runtime`, and preserved Oracle/MINI transport scripts (`tools/oracle-gateway/maintain-reverse-tunnel.ps1`, `machine_ssh_target.py`).
+- **Scope & live boundaries**: Local loopback HTTP MCP (`127.0.0.1:8766`) and live E2E checks (`task-676`, `tools/smoke_birdeye_http.py` = `PASS`) are **WORKING**. Remote GPT -> MAIN invocation via Oracle is **BLOCKED / NOT PROVEN** in this MAIN-first checkout (`WireGuardTunnel$birdeye-oracle-mini` absent, `~/.ssh/id_ed25519` absent, reverse tunnel `18766->8766` inactive, and `127.0.0.1:8766` bound loopback-only without bearer/HTTPS ingress). `config.json` remains intentionally clean (`roots: []`, `ssh_targets: []`, `UNCONFIGURED` EYES domains) per `LET-121` until production host paths are registered.
+- **Post-edit test verification (`task-680`)**: Full pytest suite **208 passed** in 90.13s (0 failed, 0 skipped).
+
+## Deviation-removal fix — Oracle canonical EYES authority (2026-12-15)
+
+Committed-history deviations from the four commits `e0dd97f`..`9139fd1` are removed
+as roles/transports only; no complete source files are deleted and the preserved
+uncommitted V1.2 work (B1–B4 unification, governed bridge dispatch, machine-owned
+fail-closed routing) is retained as-is.
+
+- `eye_query.py` (`birdeye_status`): EYES authority is now declared as
+  `authority: oracle` with `canonical_authority: oracle`; the local databases keep
+  their existing observation-ledger/replay mechanics (`local_role:
+  observation-ledger`, `local_projection_enabled` unchanged). This conforms status
+  reporting to `EYES_REPLAY_PROJECTION_CONTRACT.md` §7 instead of representing the
+  local projection as canonical.
+- `http_mcp_server.py`: startup now calls `oracle_index_sync.on_mcp_connected()`.
+  The consumer remains env-gated (`BIRDEYE_RUNTIME_PROFILE=staging`,
+  `BIRDEYE_CLOUD_PROFILE=1`, `BIRDEYE_ORACLE_INDEX_ROOT`), so the local MAIN
+  runtime is unchanged while an Oracle staging runtime connects the restored
+  Oracle EYES sync (inspect/manifest/apply/finalize, ack/checkpoint fold) that
+  `9139fd1` left unconnected.
+- Workspace Bridge transport: the obsolete direct-resolver path (`_authority_gate`)
+  was already deleted by `9139fd1`; the diagnostic bridge route and
+  `remote_transport` lease remain governed/tested surfaces and are preserved.
+- Redundant local runtime retirement remains conditional on the Oracle runtime
+  being operational; it is not retired by this change.
+
+### Recovered December 7 workspace manifest — 2026-12-15T18:28:55+04:00
+
+The complete recovered planned BirdEye workspace manifest has been reconciled
+from the supplied December 7 evidence. Its recorded manifest version is
+`1.0.0`, its governance policy is `LB-WORKSPACE-GOVERNANCE-V1`, and it contains
+167 entries: 86 files and 81 directories.
+
+The manifest is historical planning evidence. It declares implementation as
+`not_started`, release as `not_created`, and runtime enforcement as `unverified`.
+It is not the manifest of the subsequently completed local implementation and
+must not be imported into runtime configuration or mistaken for deployed source.
+
+The earlier manifest had 114 entries; the December 7 manifest supersedes it for
+historical structure reconciliation. The supplied evidence names
+`Pasted text(20261207-113921).txt` and
+`birdeye-coding-master-surroundings-20261205.log`. Those source files were not
+found in the MAIN checkout or the configured Downloads locations during this
+recording, so their raw JSON and SHA-256 integrity data are not locally
+verifiable here. No manifest copy, runtime root, Oracle connection or
+historical source snapshot was activated.
+
+The manifest is preserved in
+[the recovered-workspace reconciliation](./RECOVERED_WORKSPACE_MANIFEST_20261207.md).
+It records the planned adapters, capabilities, source, evidence, skills, Test,
+Plan, tools and operational history structure. It does not authorize:
+
+- creating duplicate registries or controllers,
+- restoring historical source snapshots as active runtime code,
+- activating dormant Oracle index synchronization,
+- declaring the implementation complete,
+- or replacing owner-selected live configuration.

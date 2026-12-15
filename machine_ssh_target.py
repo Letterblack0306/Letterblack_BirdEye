@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import socket
 import subprocess
 from typing import Any
 
@@ -27,6 +29,13 @@ def _error(kind: str, detail: str, machine: str) -> dict[str, Any]:
                                  "verified": False}}
 
 
+_VALID_ROOT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _is_windows_abs(value: Any) -> bool:
+    return isinstance(value, str) and len(value) >= 3 and value[1:3] == ":\\" and "\x00" not in value
+
+
 def _route(workspace: Any, config_path: Path):
     if not isinstance(workspace, str) or not workspace:
         return None
@@ -34,32 +43,60 @@ def _route(workspace: Any, config_path: Path):
         config = json.loads(config_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
-    for target in config.get("ssh_targets", []):
-        if not isinstance(target, dict):
-            continue
+    targets = [t for t in config.get("ssh_targets", []) if isinstance(t, dict)]
+    for target in targets:
         alias = target.get("id")
         if not isinstance(alias, str) or not alias:
             continue
         if workspace == alias:
-            return target, target.get("default_workspace")
+            target_ws = target.get("default_workspace_id") or target.get("default_workspace")
+            return ("target", target, target_ws, False)
         prefix = alias + "::"
         if workspace.startswith(prefix):
-            return target, workspace[len(prefix):]
+            return ("target", target, workspace[len(prefix):], True)
+    norm_ws = workspace.strip().lower()
+    local_host = socket.gethostname().casefold()
+    for root in config.get("roots", []):
+        if not isinstance(root, dict) or not root.get("enabled", True):
+            continue
+        rid = str(root.get("id") or "").strip().lower()
+        if rid != norm_ws:
+            continue
+        machine = str(root.get("machine") or "").strip()
+        if machine and machine.casefold() != local_host and machine.lower() not in {"localhost", "local"}:
+            matched = next(
+                (
+                    t for t in targets
+                    if str(t.get("id") or "").casefold() == machine.casefold()
+                    or str(t.get("expected_hostname") or "").casefold() == machine.casefold()
+                ),
+                None,
+            )
+            if matched is None:
+                return ("unconfigured_remote", None, machine, False)
+            return ("target", matched, root.get("remote_id") or root.get("id") or root.get("path"), False)
     return None
 
 
 def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[str, Any] | None:
     """Return None only for an unrecognized/local request.
 
-    For a matched remote alias, every transport failure returns a tagged error
-    instead of ever attempting to execute the argv on the Mini PC.
+    For a matched remote alias or remote-owned root, every transport failure
+    returns a tagged error instead of ever attempting local execution.
     """
     if tool not in _TOOLS or not isinstance(params, dict):
         return None
     match = _route(params.get("workspace"), config_path)
     if match is None:
         return None
-    target, target_workspace = match
+    kind, target, target_workspace, explicit_prefix = match
+    if kind == "unconfigured_remote":
+        machine = str(target_workspace or "remote")
+        return _error(
+            "SSH_TARGET_UNAVAILABLE",
+            f"Workspace '{params.get('workspace')}' is owned by remote machine '{machine}', which has no configured SSH target",
+            machine,
+        )
     alias = target["id"]
     expected_host = str(target.get("expected_hostname", "")).strip()
     address = str(target.get("host", "")).strip()
@@ -70,12 +107,17 @@ def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[s
     if (not expected_host or not address or not username or not python_root or
             not identity.is_file() or type(port) is not int or not 1 <= port <= 65535):
         return _error("SSH_TARGET_CONFIGURATION", "SSH target is not fully configured", alias)
-    # Explicit main-host aliases do not grant any more authority than a direct
-    # call to the main BirdEye. The target workspace must be a Windows absolute
-    # path; command argv and all other parameters stay unchanged.
-    if (not isinstance(target_workspace, str) or len(target_workspace) < 3 or
-            target_workspace[1:3] != ":\\" or "\x00" in target_workspace):
-        return _error("SSH_TARGET_WORKSPACE", "An absolute Windows workspace path is required", alias)
+    # Explicit prefix requires an absolute Windows path; target defaults and
+    # machine-owned root routing may supply either an absolute Windows path or
+    # a registered remote root ID.
+    valid_target_ws = _is_windows_abs(target_workspace) or (
+        not explicit_prefix
+        and isinstance(target_workspace, str)
+        and "\x00" not in target_workspace
+        and bool(_VALID_ROOT_ID.fullmatch(target_workspace))
+    )
+    if not valid_target_ws:
+        return _error("SSH_TARGET_WORKSPACE", "An absolute Windows workspace path or valid root ID is required", alias)
     remote_params = dict(params)
     remote_params["workspace"] = target_workspace
 

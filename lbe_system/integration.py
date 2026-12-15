@@ -28,9 +28,12 @@ from agent import (  # noqa: E402
 )
 
 
-_MEMORY_STATUSES = frozenset(
-    {"verified", "unverified", "stale", "contradicted", "superseded"}
-)
+def _memory_statuses() -> frozenset[str]:
+    """Use LBE's own validation-status vocabulary instead of a local copy."""
+    _ensure_lbe_import_path()
+    from lbe_guard_inspector.memory.models import ValidationStatus  # type: ignore[reportMissingImports]
+
+    return frozenset(status.value for status in ValidationStatus)
 
 
 def _ensure_lbe_import_path() -> None:
@@ -341,9 +344,9 @@ def lbe_memory_search(
         raise ValueError("query must not be empty")
     if len(query) > 500:
         raise ValueError("query must be no longer than 500 characters")
-    if validation_status != "all" and validation_status not in _MEMORY_STATUSES:
+    if validation_status != "all" and validation_status not in _memory_statuses():
         raise ValueError(
-            "validation_status must be verified, unverified, stale, contradicted, superseded, or all"
+            "validation_status must be " + ", ".join(sorted(_memory_statuses())) + ", or all"
         )
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("limit must be an integer between 1 and 50")
@@ -383,15 +386,42 @@ def lbe_memory_search(
     }
 
 
-def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
-    handlers = {
-        "lbe_status": lbe_status,
-        "lbe_workspace_profile": lbe_workspace_profile,
-        "lbe_evidence_search": lbe_evidence_search,
-        "lbe_guard_run": lbe_guard_run,
-        "lbe_memory_search": lbe_memory_search,
-    }
-    handler = handlers.get(tool)
-    if handler is None:
-        raise GovernanceError(f"Unknown LBE tool: {tool}")
-    return handler(**params)
+# One agent-facing LBE entry point. Each operation maps to one of the read-only
+# projections above; the argument contract is enforced here so the single MCP
+# tool fails closed instead of accepting free-form parameters.
+_LBE_OPERATIONS: dict[str, tuple[Any, tuple[str, ...], tuple[str, ...]]] = {
+    "status": (lbe_status, (), ()),
+    "profile": (lbe_workspace_profile, ("workspace",), ()),
+    "evidence": (
+        lbe_evidence_search,
+        ("workspace", "query"),
+        ("max_results",),
+    ),
+    "guard": (lbe_guard_run, ("workspace", "problem", "guard_id"), ("max_results",)),
+    "memory": (lbe_memory_search, ("query",), ("validation_status", "limit")),
+}
+
+
+def lbe_operations() -> list[str]:
+    return sorted(_LBE_OPERATIONS)
+
+
+def invoke(operation: str, params: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(operation, str) or operation not in _LBE_OPERATIONS:
+        raise GovernanceError(
+            "lbe operation must be one of: " + ", ".join(lbe_operations())
+        )
+    if not isinstance(params, dict):
+        raise GovernanceError("lbe parameters must be a JSON object")
+    handler, required, optional = _LBE_OPERATIONS[operation]
+    supplied = {key: value for key, value in params.items() if key != "operation"}
+    allowed = set(required) | set(optional)
+    unknown = sorted(set(supplied) - allowed)
+    if unknown:
+        raise GovernanceError(
+            f"lbe {operation} does not accept: {', '.join(unknown)}"
+        )
+    missing = [name for name in required if name not in supplied]
+    if missing:
+        raise GovernanceError(f"lbe {operation} requires: {', '.join(missing)}")
+    return handler(**supplied)

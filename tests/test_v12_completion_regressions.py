@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import base64
+import json
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+import control_center_api as api
+import control_center_modules as mod_api
+import linear_gateway
+import machine_ssh_target
+import mcp_server as bird
+import remote_transport
+import workspace_bridge as bridge
+
+
+def test_linear_search_uses_search_issues_with_state_and_project() -> None:
+    with patch.object(
+        linear_gateway,
+        "_request",
+        return_value={"ok": True, "data": {"searchIssues": {"nodes": []}}},
+    ) as stub:
+        result = bird.invoke("linear_search_issues", {"query": "BirdEye", "limit": 5})
+    assert result["ok"] is True
+    query_str = stub.call_args.args[0]
+    variables = stub.call_args.args[1]
+    assert "searchIssues(term: $term, first: $limit)" in query_str
+    assert "state { name }" in query_str
+    assert "project { name }" in query_str
+    assert variables == {"term": "BirdEye", "limit": 5}
+
+
+def test_remote_transport_accepts_control_center_lease_and_mcp_server(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lease_file = tmp_path / "access_tunnel.json"
+    now = datetime.now(timezone.utc)
+    lease_file.write_text(
+        json.dumps(
+            {
+                "open": True,
+                "opened_at": now.isoformat(),
+                "expires_at": (now + timedelta(minutes=20)).isoformat(),
+                "idle_minutes": 20,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(remote_transport, "STATE_FILE", lease_file)
+    assert remote_transport.lease_is_open(now=now.timestamp() + 60) is True
+    assert remote_transport.lease_is_open(now=now.timestamp() + 1800) is False
+
+    with patch.object(remote_transport.subprocess, "Popen") as popen:
+        remote_transport._spawn_mcp()
+    cmd = popen.call_args.args[0]
+    assert Path(cmd[1]).name == "mcp_server.py"
+    assert cmd[2] == "--stdio"
+
+
+def test_b1_escalated_workspace_run_succeeds_after_approval_granted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ro_ws"
+    ws.mkdir()
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "roots": [{"id": "ro", "path": str(ws), "class": "workspace", "enabled": True, "permission": "read_only"}],
+                "ssh_targets": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
+    op_id = f"op-approve-{uuid.uuid4().hex}"
+    args = {
+        "workspace": "ro",
+        "argv": [sys.executable, "-c", "open('approved.txt', 'w', encoding='utf-8').write('approved-ok')"],
+        "request_id": op_id,
+    }
+    first = bird.invoke("workspace_run", args)
+    assert first["ok"] is False
+    assert first["decision"] == "ESCALATE"
+    assert first["failure_kind"] == "authorization-prerequisite"
+    assert first["operation_id"] == op_id
+    assert not (ws / "approved.txt").exists()
+
+    # An MCP agent cannot self-approve an escalation by injecting approval_granted.
+    self_approve = bird.invoke("workspace_run", {**args, "approval_granted": True})
+    assert self_approve["ok"] is False
+    assert self_approve["error"] == "InvalidToolArguments"
+    assert not (ws / "approved.txt").exists()
+
+    # Genuine owner approval recorded in state/lbe_approvals.json authorizes continuation.
+    bridge.record_operation_approval(op_id, cfg, approved_by="control-center")
+    second = bird.invoke("workspace_run", args)
+    assert second["ok"] is True, second
+    assert second["exit_code"] == 0
+    assert second["authority"]["decision"] == "ALLOW"
+    assert (ws / "approved.txt").read_text(encoding="utf-8") == "approved-ok"
+    assert not bridge.has_owner_approval(op_id, cfg)
+
+
+def test_b2_governed_tools_with_empty_registry_and_image_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"schema_version": 2, "roots": [], "ssh_targets": []}), encoding="utf-8")
+    monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
+
+    desktop_res = bird.invoke("desktop_action", {"action": "cursor"})
+    assert desktop_res["ok"] is True, desktop_res
+    assert desktop_res["action"] == "cursor"
+    assert desktop_res["authority"]["decision"] == "ALLOW"
+    assert Path(desktop_res["execution_receipt_path"]).is_file()
+
+    png_b64 = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+    ).decode("ascii")
+    valid_deliver = bird.invoke("image_deliver", {"base64_data": png_b64, "format": "png"})
+    try:
+        assert valid_deliver["ok"] is True, valid_deliver
+        assert valid_deliver["authority"]["decision"] == "ALLOW"
+        assert Path(valid_deliver["path"]).is_file()
+    finally:
+        if valid_deliver.get("path"):
+            Path(valid_deliver["path"]).unlink(missing_ok=True)
+
+    outside_dest = tmp_path / "outside.png"
+    denied_deliver = bird.invoke(
+        "image_deliver",
+        {"base64_data": png_b64, "destination": str(outside_dest)},
+    )
+    assert denied_deliver["ok"] is False
+    assert denied_deliver["decision"] == "DENY"
+    assert denied_deliver["rule"] == "image-delivery-destination-boundary"
+    assert not outside_dest.exists()
+
+    gen_schema = next(d for d in bird._TOOL_DEFINITIONS if d["name"] == "image_generate")
+    assert "gemini-2.5-flash-image" in gen_schema["inputSchema"]["properties"]["model"]["enum"]
+    with patch("image_generation._request") as net_call:
+        denied_gen = bird.invoke(
+            "image_generate",
+            {"prompt": "test", "destination": str(outside_dest)},
+        )
+    net_call.assert_not_called()
+    assert denied_gen["ok"] is False
+    assert denied_gen["decision"] == "DENY"
+
+
+def test_b3_governance_blocked_commands_and_let129_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "rw_ws"
+    ws.mkdir()
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "roots": [{"id": "rw", "path": str(ws), "class": "workspace", "enabled": True, "permission": "write_allowed"}],
+                "ssh_targets": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "governance.json").write_text(
+        json.dumps({"blocked_commands": ["EncodedCommand", "Set-ExecutionPolicy", "git reset --hard"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
+
+    # Authorized write_allowed workspace runs ordinary PowerShell autonomously with a receipt.
+    allowed_ps = bird.invoke(
+        "workspace_run",
+        {"workspace": "rw", "argv": ["powershell", "-NoProfile", "-Command", "Write-Output 'ps-ok'"]},
+    )
+    assert allowed_ps["ok"] is True, allowed_ps
+    assert allowed_ps["exit_code"] == 0
+    assert "ps-ok" in allowed_ps["stdout"]
+    assert allowed_ps["authority"]["decision"] == "ALLOW"
+
+    # Encoded/policy-bypass flags remain denied with full LET-129 diagnostics.
+    res = bird.invoke(
+        "workspace_run",
+        {"workspace": "rw", "argv": ["powershell", "-EncodedCommand", "ZQBjAGgAbwAgADEA"]},
+    )
+    assert res["ok"] is False
+    assert res["decision"] == "DENY"
+    assert res["failure_kind"] == "policy-denial"
+    assert "governance.blocked_commands" in res["rule"]
+    assert res.get("expected") and res.get("found") and res.get("receipt_id")
+
+
+def test_b4_machine_owned_root_routes_ssh_or_fails_closed(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.json"
+    key_file = tmp_path / "mini_id"
+    key_file.write_text("dummy", encoding="utf-8")
+    cfg.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "roots": [
+                    {
+                        "id": "mini-app",
+                        "path": r"C:\Projects\MiniApp",
+                        "class": "workspace",
+                        "enabled": True,
+                        "permission": "write_allowed",
+                        "machine": "mini-host",
+                    }
+                ],
+                "ssh_targets": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    missing = machine_ssh_target.maybe_invoke(
+        "workspace_run",
+        {"workspace": "mini-app", "argv": ["python", "--version"]},
+        cfg,
+    )
+    assert missing is not None and missing["ok"] is False
+    assert missing["error"] == "SSH_TARGET_UNAVAILABLE"
+
+    with pytest.raises(bridge.BridgeError, match="remote machine"):
+        bridge.resolve_workspace(cfg, "mini-app")
+
+    cfg.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "roots": [
+                    {
+                        "id": "mini-app",
+                        "path": r"C:\Projects\MiniApp",
+                        "remote_id": "mini-app",
+                        "class": "workspace",
+                        "enabled": True,
+                        "permission": "write_allowed",
+                        "machine": "mini-host",
+                    }
+                ],
+                "ssh_targets": [
+                    {
+                        "id": "mini-host",
+                        "host": "192.168.1.99",
+                        "port": 22,
+                        "user": "mini",
+                        "expected_hostname": "MINI-PC",
+                        "identity_file": str(key_file),
+                        "default_workspace": r"C:\Projects\MiniApp",
+                        "birdeye_root": r"C:\BirdEye",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    envelope = json.dumps({"hostname": "MINI-PC", "result": {"ok": True, "exit_code": 0}})
+    completed = type("Completed", (), {"returncode": 0, "stdout": f"{machine_ssh_target._MARKER}{envelope}\n", "stderr": ""})()
+    with patch.object(machine_ssh_target.subprocess, "run", return_value=completed) as run_mock:
+        routed = machine_ssh_target.maybe_invoke(
+            "workspace_run",
+            {"workspace": "mini-app", "argv": ["python", "--version"]},
+            cfg,
+        )
+    assert routed is not None and routed["ok"] is True
+    assert routed["execution_target"]["verified"] is True
+    assert routed["execution_target"]["machine"] == "mini-host"
+    assert run_mock.called
+
+
+def test_knowledge_root_priority_and_backup_restore_sync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent import Context, KnowledgeRoot
+
+    ctx = Context(
+        config={},
+        governance={},
+        roots=(
+            KnowledgeRoot("skills", tmp_path / "skills", "knowledge"),
+            KnowledgeRoot("docs", tmp_path / "docs", "knowledge"),
+        ),
+    )
+    chosen = bird._knowledge_root(ctx)
+    assert chosen is not None and chosen.name == "docs"
+
+    state = tmp_path / "state"
+    backups = state / "config_backups"
+    backups.mkdir(parents=True)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (tmp_path / "config.json").write_text(json.dumps({"roots": [], "ssh_targets": []}), encoding="utf-8")
+    for fname in ("eye_workspace.json", "eye_skills.json", "eye_memory.json"):
+        (tmp_path / fname).write_text("{}", encoding="utf-8")
+    backup_name = "20261215-000000-aaaaaa_config.json.json"
+    (backups / backup_name).write_text(
+        json.dumps({"roots": [{"id": "ws1", "path": str(ws), "class": "workspace", "enabled": True, "index": True}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    monkeypatch.setattr(api, "STATE", state)
+    res = mod_api._restore_backup(backup_name)
+    assert res["ok"] is True, res
+    assert "eye_workspace.json" in res["eyes_synced"]
+    eye_ws = json.loads((tmp_path / "eye_workspace.json").read_text(encoding="utf-8"))
+    assert len(eye_ws["roots"]) == 1 and eye_ws["roots"][0]["id"] == "ws1"
+
+
+def test_control_center_shell_and_module_loader_present() -> None:
+    js = Path("control_center.js").read_text(encoding="utf-8")
+    assert "window.BirdEyeShell=" in js
+    assert "registerModule(mod)" in js
+    assert "openReceipt:" in js
+    assert "/control/api/modules" in js
+    assert "installAppControls();" in js

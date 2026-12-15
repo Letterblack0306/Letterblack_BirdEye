@@ -22,7 +22,10 @@ from workspace_bridge import (
     RunRequest,
     RunSequenceRequest,
     RunSequenceStep,
+    Workspace,
+    _execute_argv,
     command_history,
+    governed_tool_invoke,
     run_command,
     run_sequence,
     utc_now,
@@ -64,14 +67,70 @@ def validate_runtime_config() -> dict[str, str]:
 
 
 MEMORY_ROOT = _root_from_config("memory")
+_INITIAL_MEMORY_ROOT = MEMORY_ROOT
 SHARED_VECTOR_INDEX = BIRDEYE_DIR / "state" / "vectors" / "semantic.db"
 EYE_DATABASE_DIR = BIRDEYE_DIR / "eye_Databa"
 MEMORY_QUERY_INDEX = EYE_DATABASE_DIR / "eye_memory_query_01.db"
 SKILLS_QUERY_INDEX = EYE_DATABASE_DIR / "eye_skills_query_01.db"
 SKILLS_ROOT = _root_from_config("skills")
+_INITIAL_SKILLS_ROOT = SKILLS_ROOT
+_RUNTIME_REFRESH_LOCK = threading.Lock()
+_RUNTIME_REFRESH_HOOKS: list[Any] = []
+
+
+def _active_memory_root() -> Path | None:
+    if MEMORY_ROOT is not _INITIAL_MEMORY_ROOT:
+        return MEMORY_ROOT
+    return _root_from_config("memory")
+
+
+def _active_skills_root() -> Path | None:
+    if SKILLS_ROOT is not _INITIAL_SKILLS_ROOT:
+        return SKILLS_ROOT
+    return _root_from_config("skills")
+
+
+def register_runtime_refresh_hook(hook: Any) -> None:
+    with _RUNTIME_REFRESH_LOCK:
+        if hook not in _RUNTIME_REFRESH_HOOKS:
+            _RUNTIME_REFRESH_HOOKS.append(hook)
+
+
+def unregister_runtime_refresh_hook(hook: Any) -> None:
+    with _RUNTIME_REFRESH_LOCK:
+        if hook in _RUNTIME_REFRESH_HOOKS:
+            _RUNTIME_REFRESH_HOOKS.remove(hook)
+
+
+def refresh_live_runtime() -> dict[str, Any]:
+    global MEMORY_ROOT, _INITIAL_MEMORY_ROOT, SKILLS_ROOT, _INITIAL_SKILLS_ROOT
+    with _RUNTIME_REFRESH_LOCK:
+        _reconciled_roots.clear()
+        if MEMORY_ROOT is _INITIAL_MEMORY_ROOT:
+            MEMORY_ROOT = _root_from_config("memory")
+            _INITIAL_MEMORY_ROOT = MEMORY_ROOT
+        if SKILLS_ROOT is _INITIAL_SKILLS_ROOT:
+            SKILLS_ROOT = _root_from_config("skills")
+            _INITIAL_SKILLS_ROOT = SKILLS_ROOT
+        reconciled = reconcile_registered_indexes(sync_all_domains=True)
+        skills_status = _skills_refresh() if _active_skills_root() is not None else None
+        hooks = list(_RUNTIME_REFRESH_HOOKS)
+    hook_results: list[dict[str, Any]] = []
+    for hook in hooks:
+        try:
+            hook_results.append({"ok": True, "result": hook()})
+        except Exception as exc:
+            hook_results.append({"ok": False, "error": str(exc)})
+    return {
+        "ok": True,
+        "restart_required": False,
+        "reconciled": reconciled,
+        "skills": skills_status,
+        "hooks": hook_results,
+    }
 BIRDEYE_MCP_INSTRUCTIONS = (
     "BirdEye is the user's shared local MCP gateway for current workspace evidence, governed commands with receipts, and user-configured local Memory, Skills, and knowledge roots.\n"
-    "LBE tools profile registered BirdEye workspaces, select approved read-only guards, reuse BirdEye's local search/index, and expose MINI LBE memory as historical evidence only; they do not use Oracle.\n"
+    "The single `lbe` tool is the agent-facing LBE Guard Inspector interface: operation=status|profile|evidence|guard inspect registered BirdEye workspaces through BirdEye governance and reuse BirdEye's local search/index; operation=memory exposes MINI LBE memory as historical evidence only. It is read-only and never uses Oracle. Workspace, desktop, browser and image execution is authorized by the same embedded LBE orchestrator; use workspace_run/workspace_run_sequence for governed commands.\n"
     "For tasks involving the user's local files, repositories, workspaces, history, or commands, discover and use BirdEye tools instead of asking the user to paste or execute what BirdEye can access.\n"
     "Always supply a registered workspace ID or an explicitly configured machine-qualified SSH target. Never guess a workspace or switch machines when a remote target fails.\n"
     "Trust current files and fresh runtime output before Git state, execution receipts, historical Memory, or configured knowledge. Verify effects independently: exit code 0 alone is not proof.\n"
@@ -362,65 +421,35 @@ _MEMORY_SOURCES_SCHEMA = {
     },
 }
 
-_LBE_STATUS_SCHEMA = {
-    "name": "lbe_status",
-    "description": "Report the local LBE package, BirdEye root authority, and read-only historical memory archive status.",
-    "inputSchema": {"type": "object", "properties": {}, "required": []},
-}
-
-_LBE_WORKSPACE_PROFILE_SCHEMA = {
-    "name": "lbe_workspace_profile",
-    "description": "Profile an enabled BirdEye workspace root through BirdEye governance and return its approved LBE guard catalog.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {"workspace": {"type": "string"}},
-        "required": ["workspace"],
-    },
-}
-
-_LBE_EVIDENCE_SEARCH_SCHEMA = {
-    "name": "lbe_evidence_search",
-    "description": "Build an LBE evidence package using BirdEye's canonical local indexed search and current workspace evidence.",
+_LBE_SCHEMA = {
+    "name": "lbe",
+    "description": (
+        "Single agent-facing interface to the embedded LBE Guard Inspector. "
+        "operation=status reports the package, BirdEye root authority and read-only "
+        "historical memory archive; profile, evidence and guard run read-only "
+        "inspections over one enabled BirdEye workspace root through BirdEye "
+        "governance; memory searches the read-only MINI LBE historical snapshot."
+    ),
     "inputSchema": {
         "type": "object",
         "properties": {
+            "operation": {
+                "type": "string",
+                "enum": ["status", "profile", "evidence", "guard", "memory"],
+            },
             "workspace": {"type": "string"},
             "query": {"type": "string"},
-            "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
-        },
-        "required": ["workspace", "query"],
-    },
-}
-
-_LBE_GUARD_RUN_SCHEMA = {
-    "name": "lbe_guard_run",
-    "description": "Run one profile-selected LBE deterministic guard read-only against an enabled BirdEye workspace root.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "workspace": {"type": "string"},
             "problem": {"type": "string"},
             "guard_id": {"type": "string"},
             "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
-        },
-        "required": ["workspace", "problem", "guard_id"],
-    },
-}
-
-_LBE_MEMORY_SEARCH_SCHEMA = {
-    "name": "lbe_memory_search",
-    "description": "Search the read-only MINI LBE historical memory snapshot while preserving validation status and source provenance.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "query": {"type": "string"},
             "validation_status": {
                 "type": "string",
                 "enum": ["verified", "unverified", "stale", "contradicted", "superseded", "all"],
             },
             "limit": {"type": "integer", "minimum": 1, "maximum": 50},
         },
-        "required": ["query"],
+        "required": ["operation"],
+        "additionalProperties": False,
     },
 }
 
@@ -520,7 +549,8 @@ _DESKTOP_ACTION_SCHEMA = {
             "max_width": {"type": "integer", "minimum": 64, "maximum": 1920},
             "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
             "reference_id": {"type": "string"},
-            "force_full": {"type": "boolean"}
+            "force_full": {"type": "boolean"},
+            "request_id": {"type": "string"}
         },
         "required": ["action"],
         "additionalProperties": False
@@ -702,13 +732,14 @@ from linear_gateway import SCHEMAS as _LINEAR_SCHEMAS, NAMES as _LINEAR_NAMES
 
 _IMAGE_GENERATE_SCHEMA = {
     "name": "image_generate",
-    "description": "Generate an image using a configured OpenAI image provider and save verified PNG bytes locally.",
+    "description": "Generate an image using a configured OpenAI or Gemini image provider and save verified PNG bytes locally.",
     "inputSchema": {"type": "object", "properties": {
         "prompt": {"type": "string"},
         "provider": {"type": "string", "enum": ["auto", "openai", "gemini"], "default": "auto"},
-        "model": {"type": "string", "enum": ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"], "default": "gpt-image-1"},
+        "model": {"type": "string", "enum": ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"], "default": "gpt-image-1"},
         "size": {"type": "string", "enum": ["1024x1024", "1024x1536", "1536x1024"], "default": "1024x1024"},
-        "destination": {"type": "string"}
+        "destination": {"type": "string"},
+        "request_id": {"type": "string"}
     }, "required": ["prompt"], "additionalProperties": False}
 }
 
@@ -718,11 +749,12 @@ _IMAGE_DELIVER_SCHEMA = {
     "inputSchema": {
         "type": "object",
         "properties": {
-            "destination": {"type": "string", "description": "Optional explicit project output. Defaults to persistent Creative_Workspace\\Images with unique filename."},
+            "destination": {"type": "string", "description": "Optional destination inside state/images or a registered write_allowed root. Defaults to state/images with unique filename."},
             "format": {"type": "string", "enum": ["png", "jpg", "jpeg", "webp"]},
             "source_path": {"type": "string"},
             "base64_data": {"type": "string"},
             "sha256": {"type": "string"},
+            "request_id": {"type": "string"},
         },
         "required": [],
     },
@@ -748,11 +780,7 @@ _TOOL_DEFINITIONS = [
     _MEMORY_MESSAGE_SCHEMA,
     _MEMORY_RELATED_SCHEMA,
     _MEMORY_SOURCES_SCHEMA,
-    _LBE_STATUS_SCHEMA,
-    _LBE_WORKSPACE_PROFILE_SCHEMA,
-    _LBE_EVIDENCE_SEARCH_SCHEMA,
-    _LBE_GUARD_RUN_SCHEMA,
-    _LBE_MEMORY_SEARCH_SCHEMA,
+    _LBE_SCHEMA,
     _LEDGER_STATUS_SCHEMA,
     _LEDGER_RECORD_SCHEMA,
     _LEDGER_OWED_SCHEMA,
@@ -799,20 +827,16 @@ _TOOL_REGISTRY = {
     "memory_message": ("conversation_id", "node_id"),
     "memory_related": ("conversation_id", "node_id", "k"),
     "memory_sources": ("conversation_id", "node_id", "memory_id"),
-    "lbe_status": (),
-    "lbe_workspace_profile": ("workspace",),
-    "lbe_evidence_search": ("workspace", "query", "max_results"),
-    "lbe_guard_run": ("workspace", "problem", "guard_id", "max_results"),
-    "lbe_memory_search": ("query", "validation_status", "limit"),
+    "lbe": ("operation", "workspace", "query", "problem", "guard_id", "max_results", "validation_status", "limit"),
     "ledger_status": ("task_id",),
     "ledger_record": ("task_id", "title", "workspace", "owner", "intent", "requirements", "evidence"),
     "ledger_owed": ("action", "task_id", "owed_id", "area", "description", "evidence"),
     "publication_gate": ("target", "evidence"),
     "skills": ("operation", "prefix", "rel", "max_bytes"),
     "workspace_identity": ("workspace",),
-    "desktop_action": ("action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full"),
-    "image_generate": ("prompt", "provider", "model", "size", "destination"),
-    "image_deliver": ("destination", "format", "source_path", "base64_data", "sha256"),
+    "desktop_action": ("action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full", "request_id"),
+    "image_generate": ("prompt", "provider", "model", "size", "destination", "request_id"),
+    "image_deliver": ("destination", "format", "source_path", "base64_data", "sha256", "request_id"),
     "workspace_run": ("workspace", "argv", "timeout_seconds", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence"),
     "workspace_run_sequence": ("workspace", "commands", "stop_on_failure", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence"),
     "workspace_command_history": ("limit", "workspace"),
@@ -900,7 +924,7 @@ def _reconcile_eyes_workspace(roots: list[str] | tuple[str, ...] | set[str] | No
     project_pending_changes("workspace")
 
 
-def reconcile_registered_indexes() -> dict[str, Any]:
+def reconcile_registered_indexes(*, sync_all_domains: bool = False) -> dict[str, Any]:
     """Remove index records for roots absent from the local registry."""
     ctx = _load_ctx()
     from agent import (
@@ -931,7 +955,7 @@ def reconcile_registered_indexes() -> dict[str, Any]:
 
     # A watcher only sees subsequent edits. Include existing registered files
     # before serving searches after a restart or first registration.
-    canonical = sync_all(roots=workspace_ids)
+    canonical = sync_all(roots=None if sync_all_domains else workspace_ids)
     projections: dict[str, Any] = {}
     for domain in ("workspace", "skills", "memory"):
         result = project_pending_changes(domain)
@@ -1056,7 +1080,7 @@ def _skills_refresh() -> dict[str, Any]:
                 "SELECT rel_path,size,mtime_ns,sha256 FROM skill_files WHERE namespace='skills'"
             )
         }
-        root = SKILLS_ROOT
+        root = _active_skills_root()
         if root is not None and root.is_dir():
             for path in root.rglob("*"):
                 if not path.is_file():
@@ -1096,7 +1120,7 @@ def _skills_refresh() -> dict[str, Any]:
 
 
 def _skills_safe_path(rel: str) -> Path:
-    root = SKILLS_ROOT
+    root = _active_skills_root()
     if root is None:
         raise GovernanceError(
             "Skills are not configured. Register a local Skills root in Control Center > Configuration."
@@ -1370,7 +1394,7 @@ def _skills_locked_resource(
         # The skill instructions and previously loaded resources are pinned
         # snapshots. A later source removal must not invalidate that task.
         # Validate containment without requiring the original SKILL.md to exist.
-        skills_root = SKILLS_ROOT
+        skills_root = _active_skills_root()
         if skills_root is None:
             raise GovernanceError("Skills root is no longer configured")
         selected_path = (skills_root / selected["path"].replace("\\", "/")).resolve()
@@ -1735,10 +1759,9 @@ def _skills_status() -> dict[str, Any]:
 
 
 def _knowledge_root(ctx: "Context") -> Any:
-    root = next((item for item in ctx.roots if item.root_class == "knowledge"), None)
-    if root is None:
-        return None
-    return root
+    candidates = [item for item in ctx.roots if item.root_class == "knowledge" and item.enabled]
+    non_skills = next((item for item in candidates if item.name != "skills"), None)
+    return non_skills or (candidates[0] if candidates else None)
 
 
 def _classify_failure(task: str) -> str | None:
@@ -1885,6 +1908,32 @@ def _write_idempotency_cache(cache: dict[str, Any]) -> None:
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _execute_control_plane_argv(
+    argv: list[str] | tuple[str, ...],
+    *,
+    timeout_seconds: int = 35,
+    workspace_id: str = "birdeye-control-plane",
+    capture_mutation: bool = False,
+) -> dict[str, Any]:
+    from execution_evidence import ExecutionHistory
+    state_dir = BIRDEYE_DIR / "state"
+    ws = Workspace(name=workspace_id, path=BIRDEYE_DIR, permission="write_allowed")
+    cmd = tuple(str(item) for item in argv)
+    history = ExecutionHistory(state_dir, workspace_id, cmd)
+    result = _execute_argv(
+        workspace=ws,
+        argv=cmd,
+        timeout_seconds=timeout_seconds,
+        config_path=CONFIG_PATH,
+        capture_mutation=capture_mutation,
+        history=history,
+    )
+    evidence = result.get("execution_evidence") or {}
+    if "command_hash" in evidence:
+        result["execution_history"] = history.finalize(state_dir, {**evidence})
+    return result
 
 
 def _contract_invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -2099,15 +2148,9 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 node_id=params.get("node_id"),
                 memory_id=params.get("memory_id"),
             )
-        if tool in {
-            "lbe_status",
-            "lbe_workspace_profile",
-            "lbe_evidence_search",
-            "lbe_guard_run",
-            "lbe_memory_search",
-        }:
+        if tool == "lbe":
             from lbe_system.integration import invoke as lbe_invoke
-            return lbe_invoke(tool, params)
+            return lbe_invoke(params.get("operation"), params)
         if tool == "ledger_status":
             return _project_ledger.status(task_id=params.get("task_id"))
         if tool == "ledger_record":
@@ -2155,6 +2198,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             if action not in ("capture", "cursor", "move", "click", "type"):
                 raise ValueError("unknown desktop action")
             argv = [sys.executable, str(BIRDEYE_DIR / "desktop_surface.py"), action]
+            capture_path: Path | None = None
             if action in ("move", "click"):
                 for key in ("x", "y"):
                     if type(params.get(key)) is not int:
@@ -2177,20 +2221,41 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 argv.extend(["--max-width", str(width)])
                 capture_path = BIRDEYE_DIR / "state" / ("desktop-capture-" + uuid.uuid4().hex + ".png")
                 argv.extend(["--output", str(capture_path)])
-            receipt = run_command(RunRequest.from_mapping({
-                "workspace": str(BIRDEYE_DIR),
-                "argv": argv,
-                "intent": "desktop-" + action,
-            }), CONFIG_PATH)
+            is_read = action in ("capture", "cursor")
+            req_args = {k: v for k, v in params.items() if k != "request_id"}
+            try:
+                gate, receipt = governed_tool_invoke(
+                    CONFIG_PATH,
+                    tool_id="desktop.action" if is_read else "desktop.action.modify",
+                    capability="inspect" if is_read else "modify",
+                    arguments={"action": action, "params": req_args},
+                    runner=lambda _gate: _execute_control_plane_argv(
+                        argv,
+                        timeout_seconds=35,
+                        workspace_id="birdeye-desktop",
+                    ),
+                    workspace_id="birdeye-desktop",
+                    workspace_root=BIRDEYE_DIR,
+                    operation_id=params.get("request_id"),
+                    approval_granted=False,
+                )
+            except Exception:
+                if capture_path is not None:
+                    capture_path.unlink(missing_ok=True)
+                raise
             if not receipt.get("ok"):
-                return receipt
+                if capture_path is not None:
+                    capture_path.unlink(missing_ok=True)
+                return {**receipt, "authority": gate}
             output = json.loads(receipt.get("stdout", "{}"))
             if not output.get("ok"):
-                return {"ok": False, "execution": receipt}
+                if capture_path is not None:
+                    capture_path.unlink(missing_ok=True)
+                return {"ok": False, "execution": receipt, "authority": gate}
             result = {key: value for key, value in output.items() if key != "imageBase64"}
             result["execution_receipt_path"] = receipt.get("execution_history", {}).get("receipt_path")
-            result["authority"] = receipt.get("authority")
-            if action == "capture":
+            result["authority"] = gate
+            if action == "capture" and capture_path is not None:
                 import base64
                 try:
                     image_bytes = capture_path.read_bytes()
@@ -2215,11 +2280,51 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             from browser_mcp import invoke as browser_invoke
             return browser_invoke(params, sys.modules[__name__])
         if tool == "image_generate":
+            from image_delivery import validate_delivery_scope
             from image_generation import generate
-            return generate(params)
+            clean_params = {k: v for k, v in params.items() if k != "request_id"}
+            ok_scope, scope_err, scope_rule = validate_delivery_scope(clean_params, config_path=CONFIG_PATH)
+            provider = str(clean_params.get("provider", "auto"))
+            model = str(clean_params.get("model") or ("gemini-2.5-flash-image" if provider == "gemini" else "gpt-image-1"))
+            dest_arg = str(clean_params.get("destination") or "<CREATIVE_IMAGE_ROOT>")
+            gate, out = governed_tool_invoke(
+                CONFIG_PATH,
+                tool_id="image.generate",
+                capability="modify",
+                arguments={"provider": provider, "model": model, "destination": dest_arg},
+                runner=lambda _gate: generate(clean_params),
+                workspace_id="birdeye-images",
+                workspace_root=BIRDEYE_DIR / "state" / "images",
+                operation_id=params.get("request_id"),
+                approval_granted=False,
+                explicitly_forbidden=not ok_scope,
+                forbidden_rule=scope_rule,
+                expected_rule_hint="destination inside state/images or enabled write_allowed workspace root",
+                found_hint=scope_err,
+            )
+            return {**out, "authority": gate}
         if tool == "image_deliver":
-            from image_delivery import deliver
-            return deliver(params)
+            from image_delivery import deliver, validate_delivery_scope
+            clean_params = {k: v for k, v in params.items() if k != "request_id"}
+            ok_scope, scope_err, scope_rule = validate_delivery_scope(clean_params, config_path=CONFIG_PATH)
+            dest_arg = str(clean_params.get("destination") or "<CREATIVE_IMAGE_ROOT>")
+            fmt_arg = str(clean_params.get("format") or Path(dest_arg).suffix.lstrip(".") or "png")
+            gate, out = governed_tool_invoke(
+                CONFIG_PATH,
+                tool_id="image.deliver",
+                capability="modify",
+                arguments={"destination": dest_arg, "format": fmt_arg},
+                runner=lambda _gate: deliver(clean_params, config_path=CONFIG_PATH),
+                workspace_id="birdeye-images",
+                workspace_root=BIRDEYE_DIR / "state" / "images",
+                operation_id=params.get("request_id"),
+                approval_granted=False,
+                explicitly_forbidden=not ok_scope,
+                forbidden_rule=scope_rule,
+                expected_rule_hint="destination inside state/images or enabled write_allowed workspace root (and source inside state/registered roots)",
+                found_hint=scope_err,
+            )
+            return {**out, "authority": gate}
         if tool == "workspace_run":
             request = RunRequest.from_mapping(params)
             return run_command(request, CONFIG_PATH)
@@ -2242,11 +2347,15 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             "message": f"unknown tool: {tool}",
         }
     except (BridgeError, GovernanceError, ValueError, FileNotFoundError, OSError) as exc:
-        return {
+        err: dict[str, Any] = {
             "ok": False,
             "error": type(exc).__name__,
             "message": str(exc),
         }
+        details = getattr(exc, "details", None)
+        if isinstance(details, dict) and details:
+            err.update(details)
+        return err
 
 
 def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:

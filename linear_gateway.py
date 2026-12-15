@@ -131,7 +131,7 @@ def invoke(name: str, params: dict) -> dict:
             return {"ok":False,"error":"INVALID_LIMIT"}
         if not 1 <= limit <= 25:
             return {"ok":False,"error":"INVALID_LIMIT"}
-        return _request("""query($term: String!, $limit: Int!) { issueSearch(query:$term, first:$limit) { nodes { id identifier title url description } } }""",{"term":term,"limit":limit})
+        return _request("""query($term: String!, $limit: Int!) { searchIssues(term: $term, first: $limit) { nodes { id identifier title url description state { name } project { name } } } }""",{"term":term,"limit":limit})
     if name == "linear_get_issue":
         raw_id = params.get("id")
         ident = raw_id.strip() if isinstance(raw_id,str) else ""

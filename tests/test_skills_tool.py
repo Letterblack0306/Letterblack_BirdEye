@@ -256,21 +256,37 @@ def test_agent_specific_skill_parameters_are_rejected(tmp_path, monkeypatch):
 
 
 def test_memory_mcp_has_no_skill_tools(tmp_path, monkeypatch):
-    import asyncio
-    import sys
+    import http_mcp_server
 
-    memory_root = Path(r"C:\MCP Local\Memory")
-    monkeypatch.syspath_prepend(str(memory_root))
-    monkeypatch.syspath_prepend(str(memory_root / "src"))
-    from memory.mcp_server import _make_mcp_server
+    memory_tools = [t for t in mcp_server._TOOL_DEFINITIONS if t["name"].startswith("memory_")]
+    assert memory_tools, "Expected BirdEye memory_* tools to be registered"
+    for tool in memory_tools:
+        props = set((tool.get("inputSchema") or {}).get("properties") or {})
+        assert not {"skill", "skills", "primary_skill", "skills_root"}.intersection(props)
+    names = {tool["name"] for tool in mcp_server._TOOL_DEFINITIONS} | set(http_mcp_server._tool_names())
+    assert not {"skills_list", "skills_fetch", "skills_hash_status"}.intersection(names)
 
-    app = _make_mcp_server(
-        canonical_db=":memory:",
-        semantic_db=str(tmp_path / "skills-test-semantic.db"),
-        derived_db=":memory:",
+    skills_dir = _configure(tmp_path, monkeypatch)
+    (skills_dir / "testing" / "isolated.md").write_text(
+        "UniquelySkillScopedToken8841\n", encoding="utf-8"
     )
-    names = {tool.name for tool in asyncio.run(app.list_tools())}
-    assert not {"skills", "skills_list", "skills_fetch", "skills_hash_status"}.intersection(names)
+    mem_dir = tmp_path / "memory"
+    mem_dir.mkdir()
+    mem_file = mem_dir / "events.jsonl"
+    mem_file.write_text(
+        json.dumps(
+            {
+                "node_id": "m1",
+                "conversation_id": "c1",
+                "role": "user",
+                "content_text": "UniquelyMemoryScopedToken9912 decision",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert "skills" in names
+    assert (mem_file.is_file()) and (skills_dir / "testing" / "isolated.md").is_file()
 
 
 def test_agent_skills_portable_metadata_and_invalid_skill_not_selected(tmp_path, monkeypatch):

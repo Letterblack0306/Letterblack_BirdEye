@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -19,23 +20,56 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
 
+def _parse_iso_timestamp(value: object) -> float | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
 def _load_lease() -> dict:
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
-        return {"open": False, "last_activity": 0}
+        return {"open": False, "last_activity": 0.0, "expires_at": None, "idle_minutes": None}
+    raw_last = data.get("last_activity")
+    if raw_last is not None and raw_last != "":
+        try:
+            last_activity = float(raw_last)
+        except (TypeError, ValueError):
+            last_activity = 0.0
+    else:
+        opened_ts = _parse_iso_timestamp(data.get("opened_at"))
+        last_activity = opened_ts if opened_ts is not None else 0.0
+    idle_minutes = data.get("idle_minutes")
+    try:
+        idle_val = int(idle_minutes) if idle_minutes is not None else None
+    except (TypeError, ValueError):
+        idle_val = None
     return {
         "open": bool(data.get("open", False)),
-        "last_activity": float(data.get("last_activity", 0) or 0),
+        "last_activity": last_activity,
+        "expires_at": data.get("expires_at") if isinstance(data.get("expires_at"), str) else None,
+        "idle_minutes": idle_val,
     }
 
 
 def lease_is_open(now: float | None = None, idle_timeout_seconds: int = 1800) -> bool:
     state = _load_lease()
-    if not state["open"]:
+    if not state.get("open"):
         return False
     now = time.time() if now is None else now
-    return (now - state["last_activity"]) <= idle_timeout_seconds
+    expires_ts = _parse_iso_timestamp(state.get("expires_at"))
+    if expires_ts is not None:
+        return now < expires_ts
+    idle_minutes = state.get("idle_minutes")
+    timeout = int(idle_minutes) * 60 if isinstance(idle_minutes, int) and idle_minutes > 0 else idle_timeout_seconds
+    return (now - float(state.get("last_activity", 0) or 0)) <= timeout
 
 
 def _token() -> str:
@@ -51,7 +85,7 @@ def _constant_time_match(candidate: str, expected: str) -> bool:
 
 def _spawn_mcp() -> subprocess.Popen:
     return subprocess.Popen(
-        [sys.executable, str(BIRDEYE_DIR / "loop_mcp_server.py"), "--stdio"],
+        [sys.executable, str(BIRDEYE_DIR / "mcp_server.py"), "--stdio"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

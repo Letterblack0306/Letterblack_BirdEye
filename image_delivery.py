@@ -1,11 +1,71 @@
 ﻿from __future__ import annotations
-import base64, hashlib, os, tempfile, uuid
+import base64, hashlib, json, os, tempfile, uuid
 from pathlib import Path
+from typing import Any
 
 MAX_BYTES = 32 * 1024 * 1024
-CREATIVE_IMAGE_ROOT = Path(__file__).resolve().parent / "state" / "images"
+BIRDEYE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BIRDEYE_DIR / "config.json"
+CREATIVE_IMAGE_ROOT = BIRDEYE_DIR / "state" / "images"
 
-def deliver(params):
+
+def _enabled_roots(config_path: Path = CONFIG_PATH) -> list[tuple[Path, str]]:
+    try:
+        cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    out: list[tuple[Path, str]] = []
+    for item in cfg.get("roots") or []:
+        if not isinstance(item, dict) or not item.get("enabled", True):
+            continue
+        raw_path = item.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        try:
+            out.append((Path(raw_path).expanduser().resolve(), str(item.get("permission") or "read_only")))
+        except OSError:
+            continue
+    return out
+
+
+def validate_delivery_scope(
+    params: dict[str, Any],
+    config_path: Path = CONFIG_PATH,
+) -> tuple[bool, str | None, str | None]:
+    roots = _enabled_roots(config_path)
+    requested = params.get("destination")
+    if requested:
+        try:
+            dest = Path(str(requested)).expanduser().resolve()
+        except OSError as exc:
+            return False, f"Invalid destination path: {exc}", "image-delivery-destination-boundary"
+        allowed_write = [CREATIVE_IMAGE_ROOT.resolve(), *(p for p, perm in roots if perm == "write_allowed")]
+        if not any(dest.is_relative_to(root) for root in allowed_write):
+            return (
+                False,
+                f"destination '{dest}' escapes CREATIVE_IMAGE_ROOT ({CREATIVE_IMAGE_ROOT}) and enabled write_allowed roots",
+                "image-delivery-destination-boundary",
+            )
+    source_raw = params.get("source_path")
+    if source_raw:
+        try:
+            src = Path(str(source_raw)).expanduser().resolve()
+        except OSError as exc:
+            return False, f"Invalid source_path: {exc}", "image-delivery-source-boundary"
+        allowed_read = [(BIRDEYE_DIR / "state").resolve(), *(p for p, _ in roots)]
+        if not any(src.is_relative_to(root) for root in allowed_read):
+            return (
+                False,
+                f"source_path '{src}' escapes BirdEye state and enabled roots",
+                "image-delivery-source-boundary",
+            )
+    return True, None, None
+
+
+def deliver(params, *, config_path: Path = CONFIG_PATH):
+    ok, reason, _ = validate_delivery_scope(params, config_path=config_path)
+    if not ok:
+        raise ValueError(reason or "Image delivery path outside permitted scope")
     requested = params.get("destination")
     if requested:
         destination = Path(requested).expanduser().resolve()

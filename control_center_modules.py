@@ -324,6 +324,7 @@ def _mutate_tunnels(payload: dict[str, Any]) -> dict[str, Any]:
             "open": True,
             "opened_at": now.isoformat(),
             "expires_at": (now + timedelta(minutes=idle)).isoformat(),
+            "last_activity": round(now.timestamp(), 3),
             "idle_minutes": idle,
             "opened_by": "control-center",
             "host": socket.gethostname(),
@@ -798,6 +799,26 @@ async def governance_endpoint(request):
         return api.failure("invalid JSON")
     if not isinstance(payload, dict):
         return api.failure("expected JSON object")
+    if payload.get("action") == "approve_operation":
+        import workspace_bridge as wb
+        op_id = str(payload.get("operation_id") or "").strip()
+        if not op_id:
+            return api.response({"ok": False, "error": "operation_id is required"}, 400)
+        entry = await asyncio.to_thread(
+            wb.record_operation_approval,
+            op_id,
+            api.ROOT / "config.json",
+            approved_by="control-center",
+            note=str(payload.get("note") or "")[:200],
+        )
+        await asyncio.to_thread(_audit, {
+            "timestamp": api.utc_now(),
+            "source": "control-center-governance",
+            "action": "approve_operation",
+            "operation_id": op_id,
+            "effect_verified": True,
+        })
+        return api.response({"ok": True, "approval": entry})
     result = await asyncio.to_thread(_validate_and_save_governance, payload)
     return api.response(result, 200 if result.get("ok") else 409 if result.get("conflict") else 400)
 
@@ -813,7 +834,7 @@ def _read_diagnostics_state() -> dict[str, Any]:
     receipts = api.recent_receipts("", 25)
     eyes = bird.invoke("birdeye_status", {})
     roots = bird.invoke("birdeye_roots", {})
-    lbe = bird.invoke("lbe_status", {})
+    lbe = bird.invoke("lbe", {"operation": "status"})
     return {
         "ok": True,
         "receipts": receipts,
@@ -953,6 +974,8 @@ def _restore_backup(name: str) -> dict[str, Any]:
         safety_backup = api._backup_file(target, f"pre_restore_{target.name}")
         api._atomic_write_bytes(target, raw)
         synced = api._sync_eyes_from_config(parsed) if target.name == "config.json" else []
+        if target.name != "config.json":
+            api._maybe_refresh_live_runtime()
         verified = target.read_bytes() == raw
         event = {
             "timestamp": api.utc_now(), "source": "control-center-recovery",

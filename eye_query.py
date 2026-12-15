@@ -942,7 +942,9 @@ def health() -> dict[str, Any]:
             delegated_domains = []
             report[domain] = {
                 "local_projection_enabled": False,
-                "authority": "local",
+                "authority": "oracle",
+                "canonical_authority": "oracle",
+                "local_role": "observation-ledger",
                 "lag": None,
                 "schema_valid": True,
                 "journal_replayable": False,
@@ -989,7 +991,9 @@ def health() -> dict[str, Any]:
             "lag": max(lag, 0),
             "schema_valid": schema_valid,
             "local_projection_enabled": True,
-            "authority": "local",
+            "authority": "oracle",
+            "canonical_authority": "oracle",
+            "local_role": "observation-ledger",
             "journal_replayable": replayable,
             "rebuildable": True,
             "projection_owner": "Memory deterministic vector projector" if domain == "memory" else "EYES query projector",

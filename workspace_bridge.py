@@ -6,8 +6,11 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -24,7 +27,9 @@ CIRCUIT_FAILURE_THRESHOLD = 2
 
 
 class BridgeError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.details: dict[str, Any] = dict(details) if details else {}
 
 
 @dataclass(frozen=True)
@@ -150,6 +155,23 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
 def resolve_workspace(config_path: Path, name: str) -> Workspace:
     """Resolve an explicitly registered workspace ID for local execution."""
     normalized = name.strip().lower()
+    try:
+        raw_cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        raw_cfg = {}
+    local_host = socket.gethostname().casefold()
+    for item in raw_cfg.get("roots", []) if isinstance(raw_cfg, dict) else []:
+        if (
+            isinstance(item, dict)
+            and item.get("enabled", True) is True
+            and str(item.get("id") or "").strip().lower() == normalized
+        ):
+            machine = str(item.get("machine") or "").strip()
+            if machine and machine.casefold() != local_host and machine.lower() not in {"localhost", "local"}:
+                raise BridgeError(
+                    f"Workspace {name!r} is owned by remote machine '{machine}', not local host '{socket.gethostname()}'",
+                    details={"error_code": "REMOTE_ROOT_LOCAL_EXECUTION_FORBIDDEN", "machine": machine},
+                )
     workspaces = load_workspaces(config_path)
     for workspace in workspaces:
         if workspace.name == normalized:
@@ -365,10 +387,11 @@ class RunRequest:
     intent: str | None = None
     capability: str | None = None
     context_evidence: dict[str, Any] | None = None
+    approval_granted: bool = False
 
     @classmethod
     def from_mapping(cls, value: dict[str, Any]) -> "RunRequest":
-        allowed = {"workspace", "argv", "timeout_seconds", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence"}
+        allowed = {"workspace", "argv", "timeout_seconds", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence", "approval_granted"}
         extra = sorted(set(value) - allowed)
         if extra:
             raise BridgeError(f"Unsupported request fields: {', '.join(extra)}")
@@ -399,9 +422,10 @@ class RunRequest:
         context_evidence = value.get("context_evidence")
         if context_evidence is not None and not isinstance(context_evidence, dict):
             raise BridgeError("context_evidence must be an object")
+        approval_granted = bool(value.get("approval_granted", False))
         return cls(workspace=workspace, argv=tuple(raw_argv), timeout_seconds=timeout, request_id=request_id,
                    task_id=task_id, requirement_id=requirement_id, intent=intent, capability=capability,
-                   context_evidence=context_evidence)
+                   context_evidence=context_evidence, approval_granted=approval_granted)
 
 
 @dataclass(frozen=True)
@@ -441,10 +465,11 @@ class RunSequenceRequest:
     intent: str | None = None
     capability: str | None = None
     context_evidence: dict[str, Any] | None = None
+    approval_granted: bool = False
 
     @classmethod
     def from_mapping(cls, value: dict[str, Any]) -> "RunSequenceRequest":
-        allowed = {"workspace", "commands", "stop_on_failure", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence"}
+        allowed = {"workspace", "commands", "stop_on_failure", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence", "approval_granted"}
         extra = sorted(set(value) - allowed)
         if extra:
             raise BridgeError(f"Unsupported request fields: {', '.join(extra)}")
@@ -474,7 +499,7 @@ class RunSequenceRequest:
             raise BridgeError("context_evidence must be an object")
         return cls(workspace=workspace, commands=commands, stop_on_failure=stop_on_failure, request_id=request_id,
                    task_id=task_id, requirement_id=requirement_id, intent=intent, capability=capability,
-                   context_evidence=context_evidence)
+                   context_evidence=context_evidence, approval_granted=bool(value.get("approval_granted", False)))
 
 
 def _is_shell_wrapper(argv: tuple[str, ...]) -> bool:
@@ -714,6 +739,203 @@ def _save_circuits(config_path: Path, circuits: dict[str, dict[str, Any]]) -> No
         pass
 
 
+_ORCHESTRATOR_LOCK = threading.RLock()
+_ORCHESTRATORS: dict[Path, Any] = {}
+_PENDING_HANDLERS: dict[str, Any] = {}
+
+
+def _load_governance_policy(config_path: Path) -> dict[str, Any]:
+    for candidate in (
+        config_path.resolve().parent / "governance.json",
+        Path(__file__).resolve().parent / "governance.json",
+    ):
+        if candidate.is_file():
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8-sig"))
+                if isinstance(data, dict):
+                    return data
+            except (OSError, json.JSONDecodeError):
+                pass
+    return {}
+
+
+def _approvals_path(config_path: Path) -> Path:
+    return config_path.resolve().parent / "state" / "lbe_approvals.json"
+
+
+def _load_approvals(config_path: Path) -> dict[str, dict[str, Any]]:
+    path = _approvals_path(config_path)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if isinstance(data, dict) and isinstance(data.get("approvals"), dict):
+        return dict(data["approvals"])
+    return {}
+
+
+def _write_approvals(config_path: Path, approvals: dict[str, dict[str, Any]]) -> None:
+    path = _approvals_path(config_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps({"approvals": approvals}, indent=2, sort_keys=True) + "\n"
+    fd, tmp = tempfile.mkstemp(prefix=".approvals-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def record_operation_approval(
+    operation_id: str,
+    config_path: Path | None = None,
+    *,
+    approved_by: str = "control-center",
+    note: str = "",
+) -> dict[str, Any]:
+    op_id = _required_text(operation_id, "operation_id")
+    cfg = (config_path or (Path(__file__).resolve().parent / "config.json")).resolve()
+    with _ORCHESTRATOR_LOCK:
+        approvals = _load_approvals(cfg)
+        entry = {
+            "operation_id": op_id,
+            "approved_by": approved_by,
+            "approved_at": utc_now(),
+            "note": note,
+        }
+        approvals[op_id] = entry
+        _write_approvals(cfg, approvals)
+    return entry
+
+
+def has_owner_approval(operation_id: str, config_path: Path | None = None) -> bool:
+    if not isinstance(operation_id, str) or not operation_id.strip():
+        return False
+    cfg = (config_path or (Path(__file__).resolve().parent / "config.json")).resolve()
+    with _ORCHESTRATOR_LOCK:
+        return operation_id.strip() in _load_approvals(cfg)
+
+
+def _consume_owner_approval(operation_id: str, config_path: Path | None = None) -> bool:
+    if not isinstance(operation_id, str) or not operation_id.strip():
+        return False
+    cfg = (config_path or (Path(__file__).resolve().parent / "config.json")).resolve()
+    with _ORCHESTRATOR_LOCK:
+        approvals = _load_approvals(cfg)
+        if operation_id.strip() not in approvals:
+            return False
+        approvals.pop(operation_id.strip(), None)
+        _write_approvals(cfg, approvals)
+        return True
+
+
+def _access_lease_open(config_path: Path) -> bool:
+    try:
+        import remote_transport
+        lease_path = config_path.resolve().parent / "state" / "access_tunnel.json"
+        if not lease_path.is_file() and remote_transport.STATE_FILE.is_file():
+            return remote_transport.lease_is_open()
+        orig = remote_transport.STATE_FILE
+        try:
+            remote_transport.STATE_FILE = lease_path
+            return remote_transport.lease_is_open()
+        finally:
+            remote_transport.STATE_FILE = orig
+    except Exception:
+        return False
+
+
+def _governance_blocked_rule(config_path: Path, argv: tuple[str, ...]) -> str | None:
+    if not argv:
+        return None
+    policy = _load_governance_policy(config_path)
+    blocked = policy.get("blocked_commands")
+    if not isinstance(blocked, list):
+        return None
+    exe_stem = Path(argv[0]).stem.lower()
+    exe_name = Path(argv[0]).name.lower()
+    norm_tokens = [exe_stem, *(str(arg).lower() for arg in argv[1:])]
+    for entry in blocked:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        tokens = [tok.lower() for tok in entry.split()]
+        if len(tokens) == 1:
+            tok = tokens[0]
+            if exe_stem == tok or exe_name == tok:
+                return entry
+            clean_tok = tok.lstrip("-/")
+            if clean_tok in {"set-executionpolicy", "encodedcommand", "enc"} and any(
+                part.lstrip("-/") == clean_tok or (clean_tok == "encodedcommand" and part.lstrip("-/").startswith("enc") and "encodedcommand".startswith(part.lstrip("-/")))
+                for part in norm_tokens[1:]
+            ):
+                return entry
+            if exe_stem in {"powershell", "pwsh"} and any(clean_tok in part for part in norm_tokens[1:]):
+                return entry
+        elif len(norm_tokens) >= len(tokens) and norm_tokens[:len(tokens)] == tokens:
+            return entry
+    return None
+
+
+def _get_process_orchestrator(state_db: Path):
+    from lbe_system.integration import _ensure_lbe_import_path
+    _ensure_lbe_import_path()
+    from lbe_guard_inspector.runtime.tool_orchestration import (
+        GovernedToolOrchestrator,
+        ToolAccessClass,
+        ToolRegistry,
+        ToolRiskClass,
+        ToolSpec,
+    )
+
+    resolved = state_db.resolve()
+    with _ORCHESTRATOR_LOCK:
+        cached = _ORCHESTRATORS.get(resolved)
+        if cached is not None:
+            return cached
+
+        def dispatch(request):
+            handler = _PENDING_HANDLERS.get(request.operation_id)
+            if handler is None:
+                raise RuntimeError(f"missing bound handler for operation {request.operation_id}")
+            return handler(request)
+
+        registry = ToolRegistry()
+        for tool_id, capability, req_args, opt_args, access_cls, risk_cls, timeout in (
+            ("workspace.inspect", "inspect", ("argv", "timeout_seconds"), (), ToolAccessClass.READ, ToolRiskClass.LOW, float(MAX_TIMEOUT_SECONDS)),
+            ("workspace.modify", "modify", ("argv", "timeout_seconds"), (), ToolAccessClass.WRITE, ToolRiskClass.MEDIUM, float(MAX_TIMEOUT_SECONDS)),
+            ("desktop.action", "inspect", ("action",), ("params",), ToolAccessClass.READ, ToolRiskClass.MEDIUM, 60.0),
+            ("desktop.action.modify", "modify", ("action",), ("params",), ToolAccessClass.WRITE, ToolRiskClass.MEDIUM, 60.0),
+            ("browser.action", "inspect", ("action",), ("params",), ToolAccessClass.READ, ToolRiskClass.MEDIUM, 60.0),
+            ("browser.action.modify", "modify", ("action",), ("params",), ToolAccessClass.WRITE, ToolRiskClass.MEDIUM, 60.0),
+            ("image.generate", "modify", ("provider", "model"), ("destination",), ToolAccessClass.WRITE, ToolRiskClass.MEDIUM, 180.0),
+            ("image.deliver", "modify", ("destination",), ("format",), ToolAccessClass.WRITE, ToolRiskClass.MEDIUM, 60.0),
+        ):
+            registry.register(
+                ToolSpec(
+                    tool_id=tool_id,
+                    capability=capability,
+                    required_arguments=req_args,
+                    optional_arguments=opt_args,
+                    access_class=access_cls,
+                    risk_class=risk_cls,
+                    timeout_seconds=timeout,
+                    preconditions=("registered BirdEye runtime or control-plane boundary",),
+                    expected_evidence=("operation receipt",),
+                    failure_modes=("policy denial", "authorization required", "execution failure"),
+                ),
+                dispatch,
+            )
+        orchestrator = GovernedToolOrchestrator(registry=registry, state_db=resolved)
+        _ORCHESTRATORS[resolved] = orchestrator
+        return orchestrator
+
+
 def _authority_inputs(
     config_path: Path,
     workspace: Workspace,
@@ -747,7 +969,8 @@ def _authority_inputs(
         runtime_policy="development" if writable else "audit",
     ))
     normalized = (Path(argv[0]).stem.lower(), *argv[1:])
-    dangerous, _ = _is_dangerous_command(normalized)
+    dangerous, dangerous_reason = _is_dangerous_command(normalized)
+    blocked_rule = _governance_blocked_rule(config_path, argv)
     # Reject explicit external paths before dispatch. This does not sandbox
     # code executed inside a trusted write-enabled workspace.
     external_path = False
@@ -760,6 +983,24 @@ def _authority_inputs(
                     external_path = True
             except (OSError, ValueError, RuntimeError):
                 external_path = True
+    shell_wrapper = _is_shell_wrapper(normalized)
+    # Honor owner-authorized write_allowed workspaces (or an active system access lease)
+    # for non-obfuscated PowerShell commands while preserving read_only wrapper blocks.
+    powershell_authorized = (
+        normalized[0] in {"powershell", "pwsh"}
+        and (writable or _access_lease_open(config_path))
+    )
+    forbidden_reasons: list[str] = []
+    if blocked_rule:
+        forbidden_reasons.append(f"governance.blocked_commands ({blocked_rule})")
+    if dangerous:
+        forbidden_reasons.append(f"dangerous-command ({dangerous_reason or 'policy'})")
+    if external_path:
+        forbidden_reasons.append("workspace-boundary (external path)")
+    if shell_wrapper and not powershell_authorized:
+        forbidden_reasons.append("shell-wrapper-disallowed")
+    if permission not in ("read_only", "audit_only", "write_allowed"):
+        forbidden_reasons.append(f"invalid-permission ({permission})")
     return {
         "workspace": current,
         "probe": probe,
@@ -768,12 +1009,9 @@ def _authority_inputs(
         "writable": writable,
         "dangerous": dangerous,
         "external_path": external_path,
-        "explicitly_forbidden": bool(
-            dangerous
-            or external_path
-            or _is_shell_wrapper(normalized)
-            or permission not in ("read_only", "audit_only", "write_allowed")
-        ),
+        "blocked_rule": blocked_rule,
+        "forbidden_rule": "; ".join(forbidden_reasons) if forbidden_reasons else None,
+        "explicitly_forbidden": bool(forbidden_reasons),
         "intent_scope_conflict": bool(
             not probe and capability in ("inspect", "search", "read_only")
         ),
@@ -790,6 +1028,7 @@ def _governed_execute(
     task_id: str | None = None,
     capability: str | None = None,
     operation_id: str | None = None,
+    approval_granted: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Authorize and execute one workspace command through the LBE clone.
 
@@ -802,20 +1041,16 @@ def _governed_execute(
     from lbe_system.integration import _ensure_lbe_import_path
     _ensure_lbe_import_path()
     from lbe_guard_inspector.runtime.tool_orchestration import (
-        GovernedToolOrchestrator,
-        ToolAccessClass,
         ToolExecutionContext,
         ToolExecutionResult,
-        ToolRegistry,
         ToolRequest,
-        ToolRiskClass,
         ToolReceiptStatus,
-        ToolSpec,
     )
 
     inputs = _authority_inputs(config_path, workspace, argv, capability=capability)
     required = inputs["required"]
     tool_id = f"workspace.{required}"
+    op_id = operation_id or f"ws-{uuid.uuid4().hex}"
     gate: dict[str, Any] = {
         "authority": "embedded-lbe",
         "decision": None,
@@ -826,6 +1061,7 @@ def _governed_execute(
         "reason": None,
         "dispatch": "governed-tool-orchestrator",
         "tool_id": tool_id,
+        "operation_id": op_id,
         "receipt_id": None,
         "status": None,
         "error_code": None,
@@ -855,42 +1091,34 @@ def _governed_execute(
             ),
         )
 
-    registry = ToolRegistry()
-    registry.register(
-        ToolSpec(
-            tool_id=tool_id,
-            capability=required,
-            required_arguments=("argv", "timeout_seconds"),
-            access_class=ToolAccessClass.WRITE if required == "modify" else ToolAccessClass.READ,
-            risk_class=ToolRiskClass.MEDIUM if required == "modify" else ToolRiskClass.LOW,
-            timeout_seconds=float(min(max(timeout_seconds, 1), MAX_TIMEOUT_SECONDS)),
-            preconditions=("registered workspace root", "shell=false", "cwd is the workspace root"),
-            expected_evidence=("argv", "exit code"),
-            failure_modes=("process timeout", "process spawn failure"),
-        ),
-        handler,
-    )
-    orchestrator = GovernedToolOrchestrator(
-        registry=registry,
-        state_db=Path(__file__).resolve().parent / "state" / "lbe_mutation_ledger.sqlite3",
-    )
-    receipt = orchestrator.invoke(
-        ToolRequest(
-            operation_id=operation_id or f"ws-{uuid.uuid4().hex}",
-            tool_id=tool_id,
-            arguments={"argv": list(argv), "timeout_seconds": timeout_seconds},
-            context=ToolExecutionContext(
-                mode_decision=inputs["mode"],
-                workspace_id=inputs["workspace"].name,
-                workspace_root=inputs["workspace"].path,
-                configured_root_id=inputs["workspace"].name,
-                explicitly_forbidden=inputs["explicitly_forbidden"],
-                intent_scope_conflict=inputs["intent_scope_conflict"],
-                destructive=inputs["dangerous"],
-                task_id=task_id,
-            ),
-        )
-    )
+    orchestrator = _get_process_orchestrator(Path(__file__).resolve().parent / "state" / "lbe_mutation_ledger.sqlite3")
+    owner_approved = has_owner_approval(op_id, config_path)
+    effective_approval = bool(approval_granted or owner_approved)
+    _PENDING_HANDLERS[op_id] = handler
+    try:
+        with _ORCHESTRATOR_LOCK:
+            receipt = orchestrator.invoke(
+                ToolRequest(
+                    operation_id=op_id,
+                    tool_id=tool_id,
+                    arguments={"argv": list(argv), "timeout_seconds": timeout_seconds},
+                    context=ToolExecutionContext(
+                        mode_decision=inputs["mode"],
+                        workspace_id=inputs["workspace"].name,
+                        workspace_root=inputs["workspace"].path,
+                        configured_root_id=inputs["workspace"].name,
+                        explicitly_forbidden=inputs["explicitly_forbidden"],
+                        intent_scope_conflict=inputs["intent_scope_conflict"],
+                        destructive=inputs["dangerous"],
+                        task_id=task_id,
+                        approval_granted=effective_approval,
+                    ),
+                )
+            )
+    finally:
+        _PENDING_HANDLERS.pop(op_id, None)
+    if owner_approved and receipt.status is ToolReceiptStatus.EXECUTED:
+        _consume_owner_approval(op_id, config_path)
 
     verdict = (
         receipt.authorization.verdict.value
@@ -910,10 +1138,175 @@ def _governed_execute(
                     classification="LBE_" + verdict, error=gate["reason"],
                     receipt_id=receipt.receipt_id)
     if receipt.status is not ToolReceiptStatus.EXECUTED:
+        rule_name = inputs.get("forbidden_rule") or (
+            "lbe-capability-escalation" if verdict == "ESCALATE" else "lbe-authorization-policy"
+        )
+        failure_kind = "authorization-prerequisite" if verdict == "ESCALATE" else "policy-denial"
+        expected = (
+            f"write_allowed permission or Control Center owner approval for operation_id={op_id}"
+            if verdict == "ESCALATE"
+            else f"permitted non-destructive command within workspace '{gate['workspace']}'"
+        )
+        found = (
+            f"permission={inputs['workspace'].permission}, capability={required}, approval_granted={approval_granted}"
+            if verdict == "ESCALATE"
+            else f"argv={list(argv)}, permission={inputs['workspace'].permission}"
+        )
         raise BridgeError(
-            f"LBE {verdict}: {gate['reason']} (receipt {receipt.receipt_id})"
+            f"LBE {verdict} [{failure_kind}] ({rule_name}): {gate['reason']} | "
+            f"expected {expected}; found {found} (receipt {receipt.receipt_id}, operation {op_id})",
+            details={
+                "decision": verdict,
+                "failure_kind": failure_kind,
+                "rule": rule_name,
+                "expected": expected,
+                "found": found,
+                "receipt_id": receipt.receipt_id,
+                "operation_id": op_id,
+                "error_code": receipt.error_code,
+            },
         )
     return gate, payload
+
+
+def governed_tool_invoke(
+    config_path: Path,
+    *,
+    tool_id: str,
+    capability: str,
+    arguments: dict[str, Any],
+    runner: Any,
+    workspace_id: str = "birdeye-control-plane",
+    workspace_root: Path | None = None,
+    operation_id: str | None = None,
+    task_id: str | None = None,
+    approval_granted: bool = False,
+    explicitly_forbidden: bool = False,
+    forbidden_rule: str | None = None,
+    destructive: bool = False,
+    expected_rule_hint: str | None = None,
+    found_hint: str | None = None,
+) -> tuple[dict[str, Any], Any]:
+    """Govern non-workspace tool surfaces (desktop, browser, images) through LBE."""
+    from lbe_system.integration import _ensure_lbe_import_path
+    _ensure_lbe_import_path()
+    from lbe_guard_inspector.runtime.mode_controller import ModeRequest, resolve_mode
+    from lbe_guard_inspector.runtime.tool_orchestration import (
+        ToolExecutionContext,
+        ToolExecutionResult,
+        ToolRequest,
+        ToolReceiptStatus,
+    )
+
+    root = (workspace_root or Path(__file__).resolve().parent).resolve()
+    writable = capability == "modify" and not explicitly_forbidden
+    mode = resolve_mode(ModeRequest(
+        intent="inspect_workspace" if capability == "inspect" else "modify",
+        permission="write_allowed" if writable else "read_only",
+        workspace_root=str(root),
+        runtime_policy="development" if writable else "audit",
+    ))
+    op_id = operation_id or f"{tool_id.replace('.', '-')}-{uuid.uuid4().hex}"
+    gate: dict[str, Any] = {
+        "authority": "embedded-lbe",
+        "decision": None,
+        "workspace": workspace_id,
+        "mode": mode.mode,
+        "capability": capability,
+        "mutation": capability == "modify",
+        "reason": None,
+        "dispatch": "governed-tool-orchestrator",
+        "tool_id": tool_id,
+        "operation_id": op_id,
+        "receipt_id": None,
+        "status": None,
+        "error_code": None,
+    }
+    payload_box: dict[str, Any] = {}
+
+    def handler(request: ToolRequest) -> ToolExecutionResult:
+        out = runner(gate)
+        payload_box["result"] = out
+        return ToolExecutionResult(
+            output={"tool_id": request.tool_id, "ok": bool(out.get("ok", True)) if isinstance(out, dict) else True},
+            evidence=(
+                {
+                    "ref": f"{tool_id}:{request.operation_id}",
+                    "source_type": "runtime",
+                    "verified": True,
+                    "tool_id": request.tool_id,
+                    "metadata": {"operation_id": request.operation_id, "workspace": workspace_id},
+                },
+            ),
+        )
+
+    orchestrator = _get_process_orchestrator(Path(__file__).resolve().parent / "state" / "lbe_mutation_ledger.sqlite3")
+    owner_approved = has_owner_approval(op_id, config_path)
+    effective_approval = bool(approval_granted or owner_approved)
+    _PENDING_HANDLERS[op_id] = handler
+    try:
+        with _ORCHESTRATOR_LOCK:
+            receipt = orchestrator.invoke(
+                ToolRequest(
+                    operation_id=op_id,
+                    tool_id=tool_id,
+                    arguments=dict(arguments),
+                    context=ToolExecutionContext(
+                        mode_decision=mode,
+                        workspace_id=workspace_id,
+                        workspace_root=root,
+                        configured_root_id=workspace_id,
+                        explicitly_forbidden=explicitly_forbidden,
+                        destructive=destructive,
+                        task_id=task_id,
+                        approval_granted=effective_approval,
+                    ),
+                )
+            )
+    finally:
+        _PENDING_HANDLERS.pop(op_id, None)
+    if owner_approved and receipt.status is ToolReceiptStatus.EXECUTED:
+        _consume_owner_approval(op_id, config_path)
+
+    verdict = (
+        receipt.authorization.verdict.value
+        if receipt.authorization is not None
+        else receipt.status.value
+    )
+    gate["decision"] = verdict
+    gate["reason"] = receipt.error_message or (
+        receipt.authorization.rationale if receipt.authorization is not None else None
+    )
+    gate["receipt_id"] = receipt.receipt_id
+    gate["status"] = receipt.status.value
+    gate["error_code"] = receipt.error_code
+    _append_journal(config_path, workspace=workspace_id, task_id=task_id,
+                    argv=(tool_id, capability), exit_code=None, duration=0,
+                    head_before=None, head_after=None,
+                    classification="LBE_" + verdict, error=gate["reason"],
+                    receipt_id=receipt.receipt_id)
+    if receipt.status is not ToolReceiptStatus.EXECUTED:
+        rule_name = forbidden_rule or (
+            "lbe-capability-escalation" if verdict == "ESCALATE" else "lbe-authorization-policy"
+        )
+        failure_kind = "authorization-prerequisite" if verdict == "ESCALATE" else "policy-denial"
+        expected = expected_rule_hint or f"permitted {tool_id} operation within authorized BirdEye boundary"
+        found = found_hint or f"tool={tool_id}, forbidden={explicitly_forbidden}"
+        raise BridgeError(
+            f"LBE {verdict} [{failure_kind}] ({rule_name}): {gate['reason']} | "
+            f"expected {expected}; found {found} (receipt {receipt.receipt_id}, operation {op_id})",
+            details={
+                "decision": verdict,
+                "failure_kind": failure_kind,
+                "rule": rule_name,
+                "expected": expected,
+                "found": found,
+                "receipt_id": receipt.receipt_id,
+                "operation_id": op_id,
+                "error_code": receipt.error_code,
+            },
+        )
+    return gate, payload_box.get("result")
 
 def _record_circuit_result(config_path: Path, gate: dict[str, Any], result: dict[str, Any]) -> None:
     failure_class = _failure_class(result)
@@ -1113,6 +1506,7 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
         task_id=request.task_id,
         capability=request.capability,
         operation_id=request.request_id,
+        approval_granted=request.approval_granted,
     )
     result["authority"] = gate
     result["reconciliation"] = {
@@ -1136,6 +1530,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
     stopped_at: int | None = None
     history: Any = None
 
+    seq_prefix = request.request_id or f"seq-{uuid.uuid4().hex}"
     for index, step in enumerate(request.commands, start=1):
         allowed, reason = _command_allowed(step.argv, workspace_path)
         if not allowed:
@@ -1168,7 +1563,8 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
             timeout_seconds=step.timeout_seconds,
             task_id=request.task_id,
             capability=request.capability,
-            operation_id=f"{request.request_id or 'seq'}-{index}",
+            operation_id=f"{seq_prefix}-{index}",
+            approval_granted=request.approval_granted,
         )
         step_result["index"] = index
         step_result["step_id"] = step.step_id

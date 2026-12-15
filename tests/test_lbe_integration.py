@@ -137,19 +137,39 @@ def test_lbe_evidence_search_uses_birdeye_index_callback(
     ]
 
 
-def test_lbe_tools_are_registered_and_unconfigured_roots_fail_closed(
+def test_single_lbe_tool_is_registered_and_unconfigured_roots_fail_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import mcp_server
 
-    assert mcp_server.validate_tool_arguments("lbe_status", {}) == []
-    status_receipt = mcp_server.invoke("lbe_status", {})
+    names = {definition["name"] for definition in mcp_server._TOOL_DEFINITIONS}
+    assert "lbe" in names
+    assert not {name for name in names if name.startswith("lbe_")}
+    assert mcp_server.validate_tool_arguments("lbe", {"operation": "status"}) == []
+    assert mcp_server.validate_tool_arguments("lbe", {})
+    assert mcp_server.validate_tool_arguments("lbe", {"operation": "unknown"})
+    assert mcp_server.validate_tool_arguments(
+        "lbe", {"operation": "status", "surprise": True}
+    )
+
+    status_receipt = mcp_server.invoke("lbe", {"operation": "status"})
     assert status_receipt["ok"] is True
     assert status_receipt["transport"]["oracle_fallback"] is False
-    assert mcp_server.validate_tool_arguments(
-        "lbe_memory_search",
-        {"query": "history", "validation_status": "unknown"},
+
+    with pytest.raises(GovernanceError, match="operation must be one of"):
+        integration.invoke("unknown", {})
+    with pytest.raises(GovernanceError, match="does not accept"):
+        integration.invoke("status", {"query": "x"})
+    with pytest.raises(GovernanceError, match="requires: workspace"):
+        integration.invoke("profile", {})
+    with pytest.raises(ValueError, match="validation_status must be"):
+        integration.invoke("memory", {"query": "history", "validation_status": "unknown"})
+
+    memory_receipt = integration.invoke(
+        "memory", {"query": "task-completion:tui-task-turn", "validation_status": "unverified"}
     )
+    assert len(memory_receipt["records"]) == 3
+    assert memory_receipt["historical_only"] is True
 
     monkeypatch.setattr(
         integration,
@@ -157,7 +177,7 @@ def test_lbe_tools_are_registered_and_unconfigured_roots_fail_closed(
         lambda: Context(config={}, governance={}, roots=()),
     )
     with pytest.raises(GovernanceError, match="not configured"):
-        integration.lbe_workspace_profile("missing")
+        integration.invoke("profile", {"workspace": "missing"})
 
 
 def test_control_center_diagnostics_surfaces_local_lbe_status(
@@ -165,8 +185,11 @@ def test_control_center_diagnostics_surfaces_local_lbe_status(
 ) -> None:
     import control_center_modules
 
-    def fake_invoke(tool: str, _params: dict[str, object]) -> dict[str, object]:
-        if tool == "lbe_status":
+    seen: list[tuple[str, dict[str, object]]] = []
+
+    def fake_invoke(tool: str, params: dict[str, object]) -> dict[str, object]:
+        seen.append((tool, dict(params)))
+        if tool == "lbe":
             return {
                 "ok": True,
                 "memory_archive": {"memory_records": 16},
@@ -186,5 +209,6 @@ def test_control_center_diagnostics_surfaces_local_lbe_status(
 
     diagnostics = control_center_modules._read_diagnostics_state()
 
+    assert ("lbe", {"operation": "status"}) in seen
     assert diagnostics["lbe"]["ok"] is True
     assert diagnostics["lbe"]["memory_archive"]["memory_records"] == 16

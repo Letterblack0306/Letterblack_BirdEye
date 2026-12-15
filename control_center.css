@@ -65,7 +65,7 @@ textarea.field{resize:vertical;min-height:80px;font-family:var(--mono);font-size
 .launcher-compact .inline-icon{display:inline-flex}
 .launcher-compact svg{width:16px;height:16px}
 .app-cards .network-node{min-height:65px;width:205px;max-width:21vw;padding:12px 13px;gap:11px}
-.app-cards .capability-network{height:550px;overflow:hidden}
+.app-cards .capability-network{min-height:550px;height:550px;overflow:hidden}
 .app-cards .network-node:hover{transform:translate(-50%,-50%) scale(1.04);border-color:#a8c5bf;box-shadow:0 13px 35px #0008,inset 0 1px #ffffff20}
 .app-cards .network-node:active{transform:translate(-50%,-50%) scale(.98)}
 .network-node .card-labels{min-width:0}

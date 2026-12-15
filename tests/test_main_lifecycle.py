@@ -97,7 +97,7 @@ async def exercise(base, root, phase):
         async with ClientSession(*streams[:2]) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
-            assert {"skills", "workspace_run", "memory_recall", "lbe_guard_run"} <= names
+            assert {"skills", "workspace_run", "memory_recall", "lbe"} <= names
             async def call(name, **args):
                 return _payload(await session.call_tool(name, args))
             if phase == "empty":
