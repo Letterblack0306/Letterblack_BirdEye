@@ -400,4 +400,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   outline:2px solid var(--focus);
   outline-offset:2px;
 }
+.panel-actions [data-icon]{display:inline-flex;align-items:center;justify-content:center}
+.panel-minimize,.panel-close{border-color:var(--line-strong);background:var(--panel2);color:var(--text)}
+.panel-foot,.panel-kicker,.app-cards .network-node .card-labels small{font-size:11px}
+.app-cards .detail-panel{border-color:var(--line-strong);background:linear-gradient(155deg,var(--panel2),var(--panel))}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

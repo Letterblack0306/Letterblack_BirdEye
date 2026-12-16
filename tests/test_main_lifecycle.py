@@ -34,7 +34,18 @@ def stage(root):
             assert src.read_bytes() == dest.read_bytes()
     for name, data in (("config", {"schema_version": 2, "roots": [], "ssh_targets": []}),
                        ("eye_workspace", {"roots": []}), ("eye_memory", {"root": None}),
-                       ("eye_skills", {"root": None})):
+                       ("eye_skills", {"root": None}),
+                       ("governance", {
+                           "allowed_read_paths": ["."],
+                           "allowed_commands": [
+                               ["python", "--version"], ["python", "-c"], ["python", "-m", "pytest"],
+                               ["git", "status"], ["git", "diff"], ["git", "log"],
+                           ],
+                           "mutation_commands": [["git", "add"], ["git", "commit"]],
+                           "blocked_commands": ["cmd /c", "bash -c", "sh -c"],
+                           "require_clean_base_hash": True,
+                           "store_only_verified_repairs": True,
+                       })):
         (root / "config" / (name + ".json")).write_text(json.dumps(data))
 
 

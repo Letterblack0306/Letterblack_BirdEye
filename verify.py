@@ -35,7 +35,7 @@ TOP = {"agent.py", "http_mcp_server.py", "verify.py", "README.md", "AGENTS.md",
        ".gitignore", ".env.example", "pytest.ini"}
 CONFIG = {"config.json", "eye_workspace.json", "eye_memory.json", "eye_skills.json",
           "governance.json", "birdeye_projection_config.json", "managed_child_ports.json"}
-LOCAL = {"state", "eye_Databa", ".venv", ".pytest_cache", ".git", ".skills",
+LOCAL = {"state", "eye_Databa", "systems", ".venv", ".pytest_cache", ".git", ".skills",
          "archive", "authority", "lbe_system/source/state",
          "lbe_system/source/lbe_guard_inspector.egg-info", "lbe_system/source/build",
          "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/node_modules",
@@ -60,8 +60,13 @@ def inventory(root, installed):
     prefix = "current/" if installed else ""
     if installed:
         for p in root.parent.iterdir():
-            if p.name not in {"current", "state", ".venv", INSTALLED, ".previous-dfbbcb6"}:
+            if p.name in {"current", "state", ".venv", INSTALLED}:
+                continue
+            if p.is_symlink() or not p.is_dir():
                 raise ValueError(f"Unassigned installation path: {p.name}")
+            # Other physical sibling directories are outside the release.
+            # Report them without traversing, registering or indexing them.
+            print(f"Unmanaged sibling directory excluded: {p.name!r}", file=sys.stderr)
         for name in ("state", ".venv", "current"):
             if not (root.parent / name).is_dir():
                 raise ValueError(f"Missing installation directory: {name}")

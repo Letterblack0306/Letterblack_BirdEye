@@ -16,7 +16,48 @@ def _context(root: Path) -> Context:
     )
 
 
-def test_lbe_memory_search_preserves_historical_validation_and_provenance() -> None:
+def test_status_without_historical_archive(tmp_path, monkeypatch):
+    missing = tmp_path / "absent.db"
+    monkeypatch.setattr(integration, "LBE_MEMORY_ARCHIVE", missing)
+    result = integration.lbe_status()
+    assert result["ok"] and result["memory_archive"]["available"] is False
+    with pytest.raises(FileNotFoundError):
+        integration.lbe_memory_search("fixture")
+    assert not missing.exists()
+
+
+def _use_or_build_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if integration.LBE_MEMORY_ARCHIVE.is_file():
+        return
+    import sqlite3
+    archive = tmp_path / "source-workspace.db"
+    con = sqlite3.connect(archive)
+    con.execute(
+        "CREATE TABLE workspace_memory (id INTEGER PRIMARY KEY, memory_key TEXT, validation_status TEXT, "
+        "authority REAL, confidence REAL, updated_at TEXT, source_path TEXT, source_hash TEXT)"
+    )
+    con.execute("CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT)")
+    for i in range(13):
+        con.execute(
+            "INSERT INTO workspace_memory VALUES (?, ?, 'verified', 1.0, 1.0, '2026-12-01T00:00:00Z', ?, ?)",
+            (i + 1, f"verified-item-{i}", f"docs/v_{i}.md", f"hash_v_{i}"),
+        )
+    for i in range(3):
+        con.execute(
+            "INSERT INTO workspace_memory VALUES (?, ?, 'unverified', 0.5, 0.5, '2026-12-01T00:00:00Z', ?, ?)",
+            (100 + i, f"task-completion:tui-task-turn-{i}", f"docs/u_{i}.md", f"hash_u_{i}"),
+        )
+    con.execute("INSERT INTO files VALUES (1, 'README.md')")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(integration, "LBE_MEMORY_ARCHIVE", archive)
+
+
+def test_lbe_memory_search_preserves_historical_validation_and_provenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_or_build_archive(tmp_path, monkeypatch)
     status = integration.lbe_status()
     assert status["memory_archive"]["validation_status_counts"] == {
         "verified": 13,
@@ -138,8 +179,10 @@ def test_lbe_evidence_search_uses_birdeye_index_callback(
 
 
 def test_single_lbe_tool_is_registered_and_unconfigured_roots_fail_closed(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _use_or_build_archive(tmp_path, monkeypatch)
     from source.mcp import mcp_server
 
     names = {definition["name"] for definition in mcp_server._TOOL_DEFINITIONS}
