@@ -1,0 +1,47 @@
+{
+  "roots": [
+    {
+      "id": "main",
+      "path": "systems/main",
+      "machine": "Letterblack",
+      "remote_id": "main",
+      "class": "workspace",
+      "permission": "write_allowed",
+      "enabled": true,
+      "index": false,
+      "git": false
+    },
+    {
+      "id": "mini",
+      "path": "systems/mini",
+      "machine": "LetterBlack_Min",
+      "remote_id": "mini",
+      "class": "workspace",
+      "permission": "write_allowed",
+      "enabled": true,
+      "index": false,
+      "git": false
+    },
+    {
+      "id": "agents-memory-tool-v6-integration",
+      "path": "C:\\Agents-Memory-Tool-v6-integration",
+      "class": "workspace",
+      "enabled": true,
+      "index": true,
+      "hash": "sha256",
+      "git": true,
+      "permission": "write_allowed"
+    },
+    {
+      "id": "brew-rebuild",
+      "path": "D:\\Developement\\_Brew_V02\\Brew_Rebuild",
+      "class": "workspace",
+      "enabled": true,
+      "index": true,
+      "hash": "sha256",
+      "git": true,
+      "machine": "LetterBlack_Min",
+      "permission": "write_allowed"
+    }
+  ]
+}

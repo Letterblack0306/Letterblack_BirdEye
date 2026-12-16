@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import birdeye_watcher
-import mcp_server
+from source.indexing import birdeye_watcher
+from source.mcp import mcp_server
 
 
 def test_lazy_reconcile_runs_once_per_root(monkeypatch):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import mcp_server
+from source.mcp import mcp_server
 
 
 def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

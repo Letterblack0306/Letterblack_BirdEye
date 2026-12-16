@@ -126,7 +126,7 @@ def test_search_freshness_refreshes_changed_indexed_file(tmp_path, monkeypatch):
     assert row["sha256"] == item["sha256"]
 
 def test_retired_legacy_search_uses_projection_only(tmp_path, monkeypatch):
-    import eye_query
+    from source.indexing import eye_query
 
     _use_database(tmp_path, monkeypatch)
     context = _context(tmp_path)
@@ -156,3 +156,123 @@ def test_retired_legacy_search_uses_projection_only(tmp_path, monkeypatch):
     assert result["result_count"] == 1
     assert result["results"][0]["path"] == "demo/cloud.txt"
     assert "canonical cloud search needle" in result["results"][0]["snippet"]
+
+
+def test_excluded_root_search_uses_live_filesystem_without_index(tmp_path, monkeypatch):
+    _use_database(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    proj = workspace / "proj"
+    proj.mkdir()
+    (proj / "app.py").write_text("def run():\n    return 'project_needle_alpha'\n", encoding="utf-8")
+    nm = workspace / "node_modules" / "pkg"
+    nm.mkdir(parents=True)
+    (nm / "ignored.js").write_text("project_needle_alpha", encoding="utf-8")
+
+    context = agent.Context(
+        config={"max_file_bytes": 5_000_000},
+        governance={},
+        roots=(agent.KnowledgeRoot("demo", workspace.resolve(), "workspace", enabled=True, index_enabled=False),),
+    )
+
+    result = agent.search_workspace(context, "project_needle_alpha")
+
+    assert result["search_completed"] is True
+    assert result["search_mode"] == "live"
+    assert result["live_fallback_roots"] == ["demo"]
+    assert result["result_count"] == 1
+    assert result["results"][0]["path"] == "demo/proj/app.py"
+    assert result["results"][0]["version_status"] == "live"
+    assert result["results"][0]["evidence_class"] == "LIVE_FILE_VERIFIED"
+    assert result["results"][0]["line"] == 2
+
+
+def test_retired_legacy_without_query_db_still_searches_excluded_root_live(tmp_path, monkeypatch):
+    _use_database(tmp_path, monkeypatch)
+    monkeypatch.delenv("BIRDEYE_EYE_DATA_DIR", raising=False)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "notes.md").write_text("excluded root live search needle", encoding="utf-8")
+    context = agent.Context(
+        config={"max_file_bytes": 5_000_000},
+        governance={},
+        roots=(agent.KnowledgeRoot("demo", workspace.resolve(), "workspace", enabled=True, index_enabled=False),),
+    )
+    monkeypatch.setattr(agent, "legacy_storage_retired", lambda: True)
+
+    result = agent.search_workspace(context, "excluded root live search needle")
+
+    assert result["search_completed"] is True
+    assert result["search_mode"] == "live"
+    assert result["result_count"] == 1
+    assert result["results"][0]["path"] == "demo/notes.md"
+
+
+def test_hybrid_search_combines_indexed_and_excluded_roots(tmp_path, monkeypatch):
+    _use_database(tmp_path, monkeypatch)
+    indexed_dir = tmp_path / "indexed_ws"
+    live_dir = tmp_path / "live_ws"
+    indexed_dir.mkdir()
+    live_dir.mkdir()
+    (live_dir / "live.py").write_text("shared_hybrid_token = True\n", encoding="utf-8")
+
+    connection = agent.open_database()
+    connection.execute(
+        """
+        INSERT INTO files(
+            root,path,physical_path,size,modified_ns,sha256,content,hash_status,error,
+            first_seen_at,last_seen_at,last_seen_run
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            "idx",
+            "idx/indexed.py",
+            str(indexed_dir / "indexed.py"),
+            32,
+            1,
+            "b" * 64,
+            "shared_hybrid_token = False",
+            "cached",
+            None,
+            agent.utc_now(),
+            agent.utc_now(),
+            "run-1",
+        ),
+    )
+    connection.commit()
+    connection.close()
+
+    context = agent.Context(
+        config={"max_file_bytes": 5_000_000},
+        governance={},
+        roots=(
+            agent.KnowledgeRoot("idx", indexed_dir.resolve(), "workspace", enabled=True, index_enabled=True),
+            agent.KnowledgeRoot("live", live_dir.resolve(), "workspace", enabled=True, index_enabled=False),
+        ),
+    )
+
+    result = agent.search_workspace(context, "shared_hybrid_token")
+
+    assert result["search_completed"] is True
+    assert result["search_mode"] == "hybrid"
+    assert result["indexed_roots"] == ["idx"]
+    assert result["live_fallback_roots"] == ["live"]
+    assert {item["path"] for item in result["results"]} == {"idx/indexed.py", "live/live.py"}
+
+
+def test_disabled_root_is_not_searched_by_live_fallback(tmp_path, monkeypatch):
+    _use_database(tmp_path, monkeypatch)
+    workspace = tmp_path / "disabled_ws"
+    workspace.mkdir()
+    (workspace / "secret.py").write_text("disabled_root_needle", encoding="utf-8")
+    context = agent.Context(
+        config={"max_file_bytes": 5_000_000},
+        governance={},
+        roots=(agent.KnowledgeRoot("off", workspace.resolve(), "workspace", enabled=False, index_enabled=False),),
+    )
+
+    result = agent.search_workspace(context, "disabled_root_needle")
+
+    assert result["search_completed"] is True
+    assert result["result_count"] == 0
+    assert result["outcome"] == "scope_empty"

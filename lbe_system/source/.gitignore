@@ -40,6 +40,10 @@ repair-package/
 # === Generated Runtime State ===
 state/
 memory/
+!lbe_guard_inspector/memory/
+lbe_guard_inspector/memory/*
+!lbe_guard_inspector/memory/*.py
+!lbe_guard_inspector/memory/memory_schema.sql
 lbe_guard_inspector/__pycache__/
 
 # === Logs ===

@@ -22,9 +22,9 @@ except ImportError:  # pragma: no cover - fallback is exercised only without PyY
     yaml = None
 
 ROOT = Path(__file__).resolve().parent
-STATE_DIR = ROOT / "state"
-CONFIG_PATH = ROOT / "config.json"
-GOVERNANCE_PATH = ROOT / "governance.json"
+STATE_DIR = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(ROOT / "state")))
+CONFIG_PATH = ROOT / "config" / "config.json"
+GOVERNANCE_PATH = ROOT / "config" / "governance.json"
 DATABASE_PATH = STATE_DIR / "workspace.db"
 PROGRESS_PATH = STATE_DIR / "trace_progress.json"
 SUMMARY_PATH = STATE_DIR / "workspace_trace.json"
@@ -334,10 +334,10 @@ class Context:
     @classmethod
     def load(cls) -> "Context":
         config = load_json(CONFIG_PATH)
-        eyes_is_production_config = CONFIG_PATH.resolve() == (ROOT / "config.json").resolve()
+        eyes_is_production_config = CONFIG_PATH.resolve() == (ROOT / "config" / "config.json").resolve()
         if eyes_is_production_config and os.environ.get("BIRDEYE_EYES_ACTIVE", "1").strip().lower() not in {"0", "false", "no"}:
             try:
-                from eye import load_config as load_eye_config
+                from source.indexing.eye import load_config as load_eye_config
                 config = load_eye_config()
             except (ImportError, OSError, ValueError, RuntimeError):
                 config = load_json(CONFIG_PATH)
@@ -1313,6 +1313,72 @@ def _classify_source(path: str) -> tuple[str, int]:
     return ("source", 0)
 
 
+_LIVE_SEARCH_SKIP_DIRS = frozenset({
+    ".git", "node_modules", ".pnpm", ".venv", "__pycache__",
+    ".pytest_cache", "dist", "build", "target", "coverage",
+})
+
+
+def _iter_live_search_files(
+    ctx: Context,
+    root: KnowledgeRoot,
+    *,
+    normalized_prefix: str,
+    allowed_extensions: set[str],
+) -> Iterable[tuple[Path, str, str]]:
+    """Yield (physical_path, relative_path, virtual_path) for live workspace search."""
+    if not root.enabled or not root.path.is_dir():
+        return
+    forbidden = list(ctx.governance.get("forbidden_globs", []))
+    allowed = list(ctx.governance.get("allowed_read_paths", ["."]))
+    exclusions = list(root.exclusions)
+    exclusion_globs = [f"{item}/**" for item in exclusions]
+    exclusion_names = {item.strip("/").lower() for item in exclusions if "/" not in item and "*" not in item}
+
+    scan_roots: list[tuple[Path, str]] = [(root.path, "")]
+    if root.root_class == "memory":
+        scan_roots.extend((source.path, f"sources/{source.name}") for source in root.sources)
+
+    for scan_root, virtual_prefix in scan_roots:
+        if not scan_root.is_dir():
+            continue
+        walk_root = scan_root
+        if normalized_prefix and not virtual_prefix:
+            candidate_dir = scan_root / normalized_prefix
+            if candidate_dir.is_dir():
+                walk_root = candidate_dir
+        for parent, dirs, files in os.walk(walk_root):
+            dirs[:] = sorted(
+                d for d in dirs
+                if d.lower() not in _LIVE_SEARCH_SKIP_DIRS and d.lower() not in exclusion_names
+            )
+            parent_path = Path(parent)
+            for filename in sorted(files):
+                path = parent_path / filename
+                try:
+                    if not path.is_file():
+                        continue
+                    relative_path = path.relative_to(scan_root).as_posix()
+                except (OSError, PermissionError, ValueError):
+                    continue
+                if path.suffix.lower() not in allowed_extensions:
+                    continue
+                relative = f"{virtual_prefix}/{relative_path}" if virtual_prefix else relative_path
+                virtual = f"{root.name}/{relative}"
+                if normalized_prefix and f"/{normalized_prefix}/" not in f"/{virtual}/":
+                    continue
+                if (
+                    matches_any(virtual, forbidden)
+                    or matches_any(relative, forbidden)
+                    or matches_any(relative, exclusions)
+                    or matches_any(relative, exclusion_globs)
+                ):
+                    continue
+                if not path_allowed(relative, allowed):
+                    continue
+                yield path, relative, virtual
+
+
 def search_workspace(
     ctx: Context,
     query: str,
@@ -1361,101 +1427,44 @@ def search_workspace(
     started = time.monotonic()
     connection = None
     try:
+        db_available = False
         if legacy_storage_retired():
-            query_path = STATE_DIR.parent / "eye_Databa" / "eye_workspace_query_01.db"
-            if not query_path.exists():
-                raise GovernanceError(
-                    "EYES query projection is unavailable and legacy storage is retired"
-                )
-            from eye_query import connect_query, initialize_workspace_query
-            connection = connect_query("workspace")
-            initialize_workspace_query(connection)
+            query_path = Path(os.environ.get("BIRDEYE_EYE_DATA_DIR", str(STATE_DIR.parent / "eye_Databa"))) / "eye_workspace_query_01.db"
+            if query_path.exists():
+                from source.indexing.eye_query import connect_query, initialize_workspace_query
+                connection = connect_query("workspace")
+                initialize_workspace_query(connection)
+                db_available = True
         else:
             connection = open_database()
-        scanned = skipped = serial = 0
+            db_available = True
+
+        scanned = skipped = serial = files_considered = 0
         candidates: list[tuple[int, int, dict[str, Any]]] = []
+        snippet_contents: dict[tuple[str, str], str] = {}
 
-        sql = "SELECT root,path,physical_path,size,modified_ns,sha256,content,hash_status,last_seen_at FROM files"
-        parameters: list[Any] = []
-        conditions: list[str] = []
-        if not selected_roots:
-            conditions.append("1 = 0")
-        else:
-            marks = ",".join("?" for _ in selected_roots)
-            conditions.append(f"root IN ({marks})")
-            parameters.extend(sorted(selected_roots))
-        if normalized_prefix:
-            conditions.append("path LIKE ?")
-            parameters.append(f"%/{normalized_prefix}/%")
-        if conditions:
-            sql += " WHERE " + " AND ".join(conditions)
-
-        count_sql = "SELECT COUNT(*) FROM files"
-        count_params: list[Any] = []
-        count_conditions: list[str] = []
-        if not selected_roots:
-            count_conditions.append("1 = 0")
-        else:
-            marks = ",".join("?" for _ in selected_roots)
-            count_conditions.append(f"root IN ({marks})")
-            count_params.extend(sorted(selected_roots))
-        if normalized_prefix:
-            count_conditions.append("path LIKE ?")
-            count_params.append(f"%/{normalized_prefix}/%")
-        if count_conditions:
-            count_sql += " WHERE " + " AND ".join(count_conditions)
-        files_considered = connection.execute(count_sql, count_params).fetchone()[0]
-
-        for row in connection.execute(sql, parameters):
-            virtual = str(row["path"])
-            physical = Path(str(row["physical_path"]))
-            size = int(row["size"])
-            if Path(virtual).suffix.lower() not in allowed_extensions:
-                continue
-            scanned += 1
+        def consider_candidate(
+            *,
+            root_name: str,
+            virtual: str,
+            physical: Path,
+            size: int,
+            content: str,
+            row_sha256: str | None,
+            version_status: str,
+            content_status: str,
+            observed_at: str | None,
+        ) -> None:
+            nonlocal serial
             virtual_lower = virtual.lower()
             filename_matches = sum(term in virtual_lower for term in terms)
             exact_path = query_lower in virtual_lower
-            content = row["content"] or ""
-            content_lower = ""
-            version_status = "indexed"
-            observed_at = row["last_seen_at"]
-            row_sha256 = row["sha256"]
-            content_status = "cached" if row["content"] is not None else "not_cached"
-            if verify_freshness and size <= max_bytes:
-                try:
-                    stat = physical.stat()
-                    if (
-                        row["content"] is None
-                        or int(stat.st_size) != size
-                        or int(stat.st_mtime_ns) != int(row["modified_ns"])
-                    ):
-                        raw_data = physical.read_bytes()
-                        content = raw_data.decode("utf-8", errors="ignore")
-                        refreshed_hash = hashlib.sha256(raw_data).hexdigest()
-                        connection.execute(
-                            "UPDATE files SET size=?, modified_ns=?, sha256=?, content=?, hash_status=?, last_seen_at=? WHERE root=? AND path=?",
-                            (len(raw_data), int(stat.st_mtime_ns), refreshed_hash, content, "refreshed", utc_now(), row["root"], virtual),
-                        )
-                        connection.commit()
-                        size = len(raw_data)
-                        row_sha256 = refreshed_hash
-                        content_status = "cached"
-                        version_status = "refreshed"
-                        observed_at = utc_now()
-                    else:
-                        row_sha256 = row["sha256"]
-                        version_status = "verified"
-                        observed_at = utc_now()
-                    content_lower = content.lower()
-                except (OSError, PermissionError):
-                    skipped += 1
             content_lower = str(content).lower()
             exact_content = bool(content_lower) and query_lower in content_lower
             content_matches = sum(term in content_lower for term in terms)
             matched = max(filename_matches, content_matches)
             if not exact_path and not exact_content and matched < required:
-                continue
+                return
 
             score = (500 if exact_path else 0) + (400 if exact_content else 0)
             score += filename_matches * 60 + content_matches * 35
@@ -1468,43 +1477,32 @@ def search_workspace(
                 if marker in virtual_lower:
                     score -= 25
 
-            snippet = ""
-            line_number = None
-
-            root = root_by_name.get(str(row["root"]))
+            root = root_by_name.get(root_name)
             metadata_parse_status = "not_applicable"
             gallery_metadata: dict[str, Any] = {}
 
-            # Source classification for noise deprioritization.
             classification, penalty = _classify_source(virtual)
             if root is not None and root.root_class == "knowledge":
-                # GPT-Knowledge material is methodology / decision guidance, not
-                # workspace source. Tag it explicitly so knowledge can never
-                # masquerade as evidence about the active project.
                 classification = "knowledge"
             elif root is not None and root.root_class == "reference":
                 metadata_parse_status, gallery_metadata = reference_metadata(physical, content)
-                # Bundled YAML support files are indexed as raw evidence, but only
-                # gallery records participate in reference-pattern retrieval.
                 if metadata_parse_status == "parsed" and not gallery_metadata.get("record_type"):
-                    continue
+                    return
                 declared_source_class = gallery_metadata.get("source_class")
                 if isinstance(declared_source_class, str) and declared_source_class.strip():
                     classification = declared_source_class
 
-            # Compute penalized score once; used for display, heap, and ordering
             penalized_score = int(score) - penalty
-
             item = {
-                "root": str(row["root"]),
+                "root": root_name,
                 "path": virtual,
                 "score": penalized_score,
                 "size": size,
-                "line": line_number,
-                "snippet": snippet,
+                "line": None,
+                "snippet": "",
                 "sha256": row_sha256,
                 "version_status": version_status,
-                "evidence_class": "LIVE_FILE_VERIFIED" if version_status in {"verified", "refreshed"} else "INDEXED_SNAPSHOT",
+                "evidence_class": "LIVE_FILE_VERIFIED" if version_status in {"verified", "refreshed", "live"} else "INDEXED_SNAPSHOT",
                 "observed_at": observed_at,
                 "content_status": content_status,
                 "matched_terms": matched,
@@ -1519,8 +1517,144 @@ def search_workspace(
             limit = max_results * 4
             if len(candidates) < limit:
                 heapq.heappush(candidates, entry)
+                snippet_contents[(root_name, virtual)] = content
             elif penalized_score > candidates[0][0]:
-                heapq.heapreplace(candidates, entry)
+                evicted = heapq.heapreplace(candidates, entry)
+                snippet_contents.pop((evicted[2]["root"], evicted[2]["path"]), None)
+                snippet_contents[(root_name, virtual)] = content
+
+        indexed_roots_with_rows: set[str] = set()
+        if db_available and connection is not None and selected_roots:
+            enabled_indexed_candidates = sorted(
+                name for name in selected_roots
+                if (root_by_name.get(name) is None or (root_by_name[name].enabled and root_by_name[name].index_enabled))
+            )
+            if enabled_indexed_candidates:
+                marks = ",".join("?" for _ in enabled_indexed_candidates)
+                indexed_roots_with_rows = {
+                    str(r[0])
+                    for r in connection.execute(
+                        f"SELECT DISTINCT root FROM files WHERE root IN ({marks})",
+                        enabled_indexed_candidates,
+                    )
+                }
+
+        db_search_roots = sorted(indexed_roots_with_rows)
+        live_search_roots = sorted(
+            name for name in selected_roots
+            if name not in indexed_roots_with_rows
+            and (root_by_name.get(name) is None or root_by_name[name].enabled)
+        )
+
+        if db_available and connection is not None and db_search_roots:
+            sql = "SELECT root,path,physical_path,size,modified_ns,sha256,content,hash_status,last_seen_at FROM files"
+            parameters: list[Any] = []
+            marks = ",".join("?" for _ in db_search_roots)
+            conditions: list[str] = [f"root IN ({marks})"]
+            parameters.extend(db_search_roots)
+            if normalized_prefix:
+                conditions.append("path LIKE ?")
+                parameters.append(f"%/{normalized_prefix}/%")
+            sql += " WHERE " + " AND ".join(conditions)
+
+            count_sql = f"SELECT COUNT(*) FROM files WHERE {' AND '.join(conditions)}"
+            files_considered += int(connection.execute(count_sql, parameters).fetchone()[0])
+
+            for row in connection.execute(sql, parameters):
+                virtual = str(row["path"])
+                physical = Path(str(row["physical_path"]))
+                size = int(row["size"])
+                if Path(virtual).suffix.lower() not in allowed_extensions:
+                    continue
+                scanned += 1
+                content = row["content"] or ""
+                version_status = "indexed"
+                observed_at = row["last_seen_at"]
+                row_sha256 = row["sha256"]
+                content_status = "cached" if row["content"] is not None else "not_cached"
+                if verify_freshness and size <= max_bytes:
+                    try:
+                        stat = physical.stat()
+                        if (
+                            row["content"] is None
+                            or int(stat.st_size) != size
+                            or int(stat.st_mtime_ns) != int(row["modified_ns"])
+                        ):
+                            raw_data = physical.read_bytes()
+                            content = raw_data.decode("utf-8", errors="ignore")
+                            refreshed_hash = hashlib.sha256(raw_data).hexdigest()
+                            connection.execute(
+                                "UPDATE files SET size=?, modified_ns=?, sha256=?, content=?, hash_status=?, last_seen_at=? WHERE root=? AND path=?",
+                                (len(raw_data), int(stat.st_mtime_ns), refreshed_hash, content, "refreshed", utc_now(), row["root"], virtual),
+                            )
+                            connection.commit()
+                            size = len(raw_data)
+                            row_sha256 = refreshed_hash
+                            content_status = "cached"
+                            version_status = "refreshed"
+                            observed_at = utc_now()
+                        else:
+                            row_sha256 = row["sha256"]
+                            version_status = "verified"
+                            observed_at = utc_now()
+                    except (OSError, PermissionError):
+                        skipped += 1
+                consider_candidate(
+                    root_name=str(row["root"]),
+                    virtual=virtual,
+                    physical=physical,
+                    size=size,
+                    content=str(content),
+                    row_sha256=row_sha256,
+                    version_status=version_status,
+                    content_status=content_status,
+                    observed_at=observed_at,
+                )
+
+        # Unindexed or index-excluded roots must never block workspace search.
+        live_searched_used: list[str] = []
+        for root_name in live_search_roots:
+            root_obj = root_by_name.get(root_name)
+            if root_obj is None or not root_obj.enabled or not root_obj.path.is_dir():
+                continue
+            live_searched_used.append(root_name)
+            for physical, _relative, virtual in _iter_live_search_files(
+                ctx,
+                root_obj,
+                normalized_prefix=normalized_prefix,
+                allowed_extensions=allowed_extensions,
+            ):
+                files_considered += 1
+                try:
+                    stat = physical.stat()
+                    size = int(stat.st_size)
+                except (OSError, PermissionError):
+                    skipped += 1
+                    continue
+                scanned += 1
+                content = ""
+                file_sha256: str | None = None
+                content_status = "not_cached"
+                if size <= max_bytes:
+                    try:
+                        raw_data = physical.read_bytes()
+                        content = raw_data.decode("utf-8", errors="ignore")
+                        file_sha256 = hashlib.sha256(raw_data).hexdigest()
+                        content_status = "live"
+                    except (OSError, PermissionError):
+                        skipped += 1
+                        continue
+                consider_candidate(
+                    root_name=root_name,
+                    virtual=virtual,
+                    physical=physical,
+                    size=size,
+                    content=content,
+                    row_sha256=file_sha256,
+                    version_status="live",
+                    content_status=content_status,
+                    observed_at=utc_now(),
+                )
 
         ordered = [
             entry[2] for entry in sorted(
@@ -1541,11 +1675,7 @@ def search_workspace(
 
         # Build snippets only for ranked, deduplicated results.
         for item in results:
-            cached = connection.execute(
-                "SELECT content FROM files WHERE root=? AND path=?",
-                (item["root"], item["path"]),
-            ).fetchone()
-            content = (cached["content"] or "") if cached else ""
+            content = snippet_contents.get((item["root"], item["path"]), "")
             snippet = ""
             line_number = None
             if content:
@@ -1582,9 +1712,19 @@ def search_workspace(
             cls = candidate.get("source_class", "source")
             class_counts[cls] = class_counts.get(cls, 0) + 1
 
+        if db_search_roots and live_searched_used:
+            search_mode = "hybrid"
+        elif live_searched_used:
+            search_mode = "live"
+        else:
+            search_mode = "indexed"
+
         output = {
             "query": query,
             "search_completed": True,
+            "search_mode": search_mode,
+            "indexed_roots": db_search_roots,
+            "live_fallback_roots": live_searched_used,
             "outcome": outcome,
             "message": message,
             "result_count": len(results),
@@ -1610,6 +1750,7 @@ def search_workspace(
                 "path_prefix": normalized_prefix or None,
                 "verify_freshness": bool(verify_freshness),
                 "files_considered": files_considered,
+                "search_mode": search_mode,
             },
             "execution": {
                 "files_searched": scanned,
@@ -1764,6 +1905,306 @@ def database_status() -> dict[str, Any]:
         connection.close()
 
 
+def _parse_bool_flag(raw: str) -> bool:
+    val = str(raw).strip().lower()
+    if val in ("true", "1", "yes", "on"):
+        return True
+    if val in ("false", "0", "no", "off"):
+        return False
+    raise argparse.ArgumentTypeError(f"Expected boolean value, got {raw!r}")
+
+
+def _config_revision() -> str:
+    from source.control import control_center_api as api
+    return api.root_revision(CONFIG_PATH.read_bytes())
+
+
+def _print_result(result: dict[str, Any]) -> None:
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    if not result.get("ok", True):
+        raise SystemExit(1)
+
+
+def _run_config_command(args: argparse.Namespace) -> None:
+    from source.adapters import linear_gateway as lg
+    from source.control import control_center_api as api
+    from source.control import control_center_modules as mod
+    from source.core.project_ledger import ProjectLedger
+
+    action = args.config_action
+    if action == "show":
+        cfg = api.read_config()
+        gov = mod._read_governance_state()
+        lin_status = lg.invoke("linear_status", {})
+        lin_policy: dict[str, Any] = {"allow_write": False, "team_id": ""}
+        if lg.POLICY.is_file():
+            try:
+                loaded = json.loads(lg._decode_text_bytes(lg.POLICY.read_bytes()))
+                if isinstance(loaded, dict):
+                    lin_policy = {"allow_write": bool(loaded.get("allow_write")), "team_id": str(loaded.get("team_id") or "")}
+            except (OSError, ValueError):
+                pass
+        connections = [
+            {
+                "id": t.get("id"), "host": t.get("host"), "port": t.get("port"),
+                "user": t.get("user"), "expected_hostname": t.get("expected_hostname"),
+                "default_workspace": t.get("default_workspace"),
+                "birdeye_root": t.get("birdeye_root"),
+                "identity_configured": bool(t.get("identity_file")),
+            }
+            for t in cfg.get("ssh_targets", [])
+        ]
+        _print_result({
+            "ok": True,
+            "revision": _config_revision(),
+            "roots": cfg.get("roots", []),
+            "connections": connections,
+            "governance": gov.get("governance", {}),
+            "governance_revision": gov.get("revision"),
+            "linear": {**lin_status, "policy": lin_policy, "policy_path": str(lg.POLICY)},
+        })
+        return
+
+    if action == "add-root":
+        payload: dict[str, Any] = {
+            "action": "add_root", "id": args.id, "path": args.path,
+            "class": args.root_class, "index": not args.no_index,
+            "revision": _config_revision(),
+        }
+        if args.permission is not None:
+            payload["permission"] = args.permission
+        if args.git is not None:
+            payload["git"] = args.git
+        if args.machine is not None:
+            payload["machine"] = args.machine
+        res = api.update_registry(payload)
+        if res.get("ok") and args.reindex:
+            res["reindex"] = trace_workspace(Context.load())
+        _print_result(res)
+        return
+
+    if action == "update-root":
+        patch: dict[str, Any] = {}
+        if args.path is not None:
+            patch["path"] = args.path
+        if args.enabled is not None:
+            patch["enabled"] = args.enabled
+        if args.index is not None:
+            patch["index"] = args.index
+        if args.git is not None:
+            patch["git"] = args.git
+        if args.clear_exclusions:
+            patch["exclusions"] = []
+        elif args.exclude is not None:
+            patch["exclusions"] = list(args.exclude)
+        if not patch:
+            _print_result({"ok": False, "error": "Provide at least one field to update"})
+            return
+        res = api.update_root({"id": args.id, "patch": patch, "revision": _config_revision()})
+        if res.get("ok") and args.reindex:
+            res["reindex"] = trace_workspace(Context.load())
+        _print_result(res)
+        return
+
+    if action == "remove-root":
+        _print_result(api.update_registry({"action": "remove_root", "id": args.id, "revision": _config_revision()}))
+        return
+
+    if action == "add-connection":
+        _print_result(api.update_registry({
+            "action": "add_connection", "id": args.id, "host": args.host,
+            "expected_hostname": args.expected_hostname, "user": args.user,
+            "port": args.port, "identity_file": args.identity_file,
+            "workspace": args.workspace,
+            **({"birdeye_root": args.birdeye_root} if args.birdeye_root else {}),
+            "revision": _config_revision(),
+        }))
+        return
+
+    if action == "remove-connection":
+        _print_result(api.update_registry({"action": "remove_connection", "id": args.id, "revision": _config_revision()}))
+        return
+
+    if action == "set-governance":
+        gov = mod._read_governance_state()
+        patch = {}
+        if args.require_clean_base_hash is not None:
+            patch["require_clean_base_hash"] = args.require_clean_base_hash
+        if args.store_only_verified_repairs is not None:
+            patch["store_only_verified_repairs"] = args.store_only_verified_repairs
+        if args.allow_read_path is not None:
+            patch["allowed_read_paths"] = list(args.allow_read_path)
+        if args.allow_command_json is not None:
+            try:
+                patch["allowed_commands"] = json.loads(args.allow_command_json)
+            except ValueError as exc:
+                _print_result({"ok": False, "error": f"Invalid JSON for --allow-command-json: {exc}"})
+                return
+        if not patch:
+            _print_result({"ok": False, "error": "Provide at least one governance field to update"})
+            return
+        _print_result(mod._validate_and_save_governance({"revision": gov["revision"], "patch": patch}))
+        return
+
+    if action == "linear-status":
+        _print_result(lg.invoke("linear_status", {}))
+        return
+
+    if action == "linear-set-key":
+        try:
+            if args.stdin:
+                lg.save_key_secret(sys.stdin.read())
+            elif args.env:
+                lg.save_key_secret(os.environ.get(args.env, ""))
+            else:
+                lg.save_key_interactive()
+        except (ValueError, RuntimeError, OSError) as exc:
+            _print_result({"ok": False, "error": str(exc)})
+            return
+        _print_result(lg.invoke("linear_status", {}))
+        return
+
+    if action == "linear-clear-key":
+        _print_result(mod._mutate_integrations({"action": "clear_linear_key"}))
+        return
+
+    if action == "linear-policy":
+        _print_result(mod._mutate_integrations({
+            "action": "update_linear_policy",
+            "allow_write": args.allow_write,
+            "team_id": args.team_id,
+        }))
+        return
+
+    ledger = ProjectLedger(STATE_DIR)
+    if action == "ledger":
+        _print_result(ledger.status(task_id=args.task_id))
+        return
+    if action == "ledger-record":
+        _print_result(ledger.record_task(
+            task_id=args.task_id, title=args.title, workspace=args.workspace,
+            owner=args.owner, intent=args.intent, requirements=args.requirement or None,
+        ))
+        return
+    if action == "ledger-owe":
+        _print_result(ledger.owe(task_id=args.task_id, area=args.area, description=args.description))
+        return
+    if action == "ledger-resolve":
+        evidence = None
+        if args.evidence_json:
+            try:
+                evidence = json.loads(args.evidence_json)
+            except ValueError as exc:
+                _print_result({"ok": False, "error": f"Invalid JSON for --evidence-json: {exc}"})
+                return
+        _print_result(ledger.resolve_owed(owed_id=args.owed_id, evidence=evidence))
+        return
+    if action == "ledger-complete":
+        _print_result(ledger.complete_task(task_id=args.task_id, summary=args.summary, target=args.target))
+        return
+    if action == "publication-gate":
+        _print_result(ledger.publication_gate(target=args.target))
+        return
+
+    _print_result({"ok": False, "error": f"Unsupported config action: {action}"})
+
+
+def _register_config_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    cfg_parser = sub.add_parser("config", help="Inspect and update BirdEye configuration, integrations, and project ledger")
+    cfg_sub = cfg_parser.add_subparsers(dest="config_action", required=True)
+
+    cfg_sub.add_parser("show", help="Show configured roots, SSH connections, governance, and Linear status")
+
+    p_add_root = cfg_sub.add_parser("add-root", help="Register a workspace, reference, knowledge, memory, or data root")
+    p_add_root.add_argument("--id", required=True)
+    p_add_root.add_argument("--path", required=True)
+    p_add_root.add_argument("--class", dest="root_class", required=True, choices=["workspace", "reference", "knowledge", "memory", "data"])
+    p_add_root.add_argument("--permission", choices=["read_only", "write_allowed"])
+    p_add_root.add_argument("--no-index", action="store_true")
+    p_add_root.add_argument("--git", dest="git", action="store_true", default=None)
+    p_add_root.add_argument("--no-git", dest="git", action="store_false")
+    p_add_root.add_argument("--machine")
+    p_add_root.add_argument("--reindex", action="store_true")
+
+    p_upd_root = cfg_sub.add_parser("update-root", help="Update an existing root configuration")
+    p_upd_root.add_argument("--id", required=True)
+    p_upd_root.add_argument("--path")
+    p_upd_root.add_argument("--enable", dest="enabled", action="store_true", default=None)
+    p_upd_root.add_argument("--disable", dest="enabled", action="store_false")
+    p_upd_root.add_argument("--index", dest="index", action="store_true", default=None)
+    p_upd_root.add_argument("--no-index", dest="index", action="store_false")
+    p_upd_root.add_argument("--git", dest="git", action="store_true", default=None)
+    p_upd_root.add_argument("--no-git", dest="git", action="store_false")
+    p_upd_root.add_argument("--exclude", action="append")
+    p_upd_root.add_argument("--clear-exclusions", action="store_true")
+    p_upd_root.add_argument("--reindex", action="store_true")
+
+    p_rm_root = cfg_sub.add_parser("remove-root", help="Unregister a root (files on disk are untouched)")
+    p_rm_root.add_argument("--id", required=True)
+
+    p_add_conn = cfg_sub.add_parser("add-connection", help="Register an SSH target connection")
+    p_add_conn.add_argument("--id", required=True)
+    p_add_conn.add_argument("--host", required=True)
+    p_add_conn.add_argument("--expected-hostname", required=True)
+    p_add_conn.add_argument("--user", required=True)
+    p_add_conn.add_argument("--port", type=int, default=22)
+    p_add_conn.add_argument("--identity-file", required=True)
+    p_add_conn.add_argument("--workspace", required=True)
+    p_add_conn.add_argument("--birdeye-root")
+
+    p_rm_conn = cfg_sub.add_parser("remove-connection", help="Remove a registered SSH target connection")
+    p_rm_conn.add_argument("--id", required=True)
+
+    p_gov = cfg_sub.add_parser("set-governance", help="Update BirdEye governance policy")
+    p_gov.add_argument("--require-clean-base-hash", type=_parse_bool_flag)
+    p_gov.add_argument("--store-only-verified-repairs", type=_parse_bool_flag)
+    p_gov.add_argument("--allow-read-path", action="append")
+    p_gov.add_argument("--allow-command-json")
+
+    cfg_sub.add_parser("linear-status", help="Inspect shared Linear DPAPI connection status")
+
+    p_lin_key = cfg_sub.add_parser("linear-set-key", help="Store Linear API key in Windows DPAPI (hidden prompt, --stdin, or --env)")
+    src_group = p_lin_key.add_mutually_exclusive_group()
+    src_group.add_argument("--stdin", action="store_true")
+    src_group.add_argument("--env")
+
+    cfg_sub.add_parser("linear-clear-key", help="Remove stored Linear DPAPI key")
+
+    p_lin_pol = cfg_sub.add_parser("linear-policy", help="Update Linear write policy and team UUID")
+    p_lin_pol.add_argument("--allow-write", type=_parse_bool_flag, required=True)
+    p_lin_pol.add_argument("--team-id", default="")
+
+    p_ledger = cfg_sub.add_parser("ledger", help="Inspect project ledger tasks, owed items, and publication gate")
+    p_ledger.add_argument("--task-id")
+
+    p_lrec = cfg_sub.add_parser("ledger-record", help="Register or update a task in ProjectLedger")
+    p_lrec.add_argument("--task-id")
+    p_lrec.add_argument("--title", required=True)
+    p_lrec.add_argument("--workspace")
+    p_lrec.add_argument("--owner")
+    p_lrec.add_argument("--intent")
+    p_lrec.add_argument("--requirement", action="append")
+
+    p_lowe = cfg_sub.add_parser("ledger-owe", help="Record an owed verification/repair item on a task")
+    p_lowe.add_argument("--task-id", required=True)
+    p_lowe.add_argument("--area", required=True)
+    p_lowe.add_argument("--description", required=True)
+
+    p_lres = cfg_sub.add_parser("ledger-resolve", help="Resolve an open owed item")
+    p_lres.add_argument("--owed-id", required=True)
+    p_lres.add_argument("--evidence-json")
+
+    p_lcomp = cfg_sub.add_parser("ledger-complete", help="Verify receipts and mark a task completed")
+    p_lcomp.add_argument("--task-id", required=True)
+    p_lcomp.add_argument("--summary")
+    p_lcomp.add_argument("--target", default="workspace")
+
+    p_gate = cfg_sub.add_parser("publication-gate", help="Evaluate ProjectLedger publication readiness")
+    p_gate.add_argument("--target", default="release")
+
+    cfg_parser.set_defaults(func=_run_config_command)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="BirdEye workspace index and search tools")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1810,6 +2251,8 @@ def main() -> None:
             path_prefix=a.path_prefix, verify_freshness=a.verify_freshness,
         ), indent=2, ensure_ascii=False))
     p.set_defaults(func=run_search)
+
+    _register_config_parser(sub)
 
     args = parser.parse_args()
     try:

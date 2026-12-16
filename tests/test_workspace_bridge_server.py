@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from workspace_bridge_server import TransportError, make_handler, serve
+from source.workspace.workspace_bridge_server import TransportError, make_handler, serve
 
 
 def _config(tmp_path: Path) -> Path:
@@ -94,7 +94,7 @@ def test_diagnostic_executes_fixed_workspace_operation(tmp_path, monkeypatch):
             "stderr": "",
         }
 
-    monkeypatch.setattr("workspace_bridge_server.execute", fake_execute)
+    monkeypatch.setattr("source.workspace.workspace_bridge_server.execute", fake_execute)
     handler = make_handler(config_path=config, token="secret")
     status, payload = _request(
         handler,

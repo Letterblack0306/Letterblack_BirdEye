@@ -1,0 +1,3573 @@
+{
+  "entries": {
+    ".env.example": {
+      "owner": "root",
+      "sha256": "be03c24cc1435992c88ea5d6925b46268f05ea2fd7c09c8730a0d563a4301300",
+      "type": "file"
+    },
+    ".gitignore": {
+      "owner": "root",
+      "sha256": "84f2999973fd6182ea2c3d86213fa3139513699d3fe191d5f516d6eac025197b",
+      "type": "file"
+    },
+    ".vscode": {
+      "owner": ".vscode",
+      "type": "directory"
+    },
+    ".vscode/launch.json": {
+      "owner": ".vscode",
+      "sha256": "7ac320ac90aae1ad04d0bb8b755679e0fac6f1fced053187da22bda184a9631b",
+      "type": "file"
+    },
+    ".vscode/settings.json": {
+      "owner": ".vscode",
+      "sha256": "2fbcc1b9cf4d2842726d2bf03d5464f7f00936f0887b46953cd3edeed880ca78",
+      "type": "file"
+    },
+    "AGENTS.md": {
+      "owner": "root",
+      "sha256": "34b3fec2806183df842cffff1f62c0b9e8fbe2b9daef4d5e23eeee027834a293",
+      "type": "file"
+    },
+    "Plan": {
+      "owner": "Plan",
+      "type": "directory"
+    },
+    "Plan/01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION.md": {
+      "owner": "Plan",
+      "sha256": "6dbdf1d84c499d8ecc6835c15dba6db73d53f6090bdfd7e0592d9ce5dc183ba7",
+      "type": "file"
+    },
+    "Plan/02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT.md": {
+      "owner": "Plan",
+      "sha256": "7a6d96d4744bf75f8b4371146e0bdd1fc2ee8cf602fd113e2fba043016a9c04f",
+      "type": "file"
+    },
+    "Plan/BIRDEYE_CONSOLIDATED_CODEX_INSTRUCTIONS.md": {
+      "owner": "Plan",
+      "sha256": "ac836d9da4e1bde4bce39bb6da344d0b829bb4e7355dee8bca7718a7a9610395",
+      "type": "file"
+    },
+    "Plan/BIRDEYE_IMPLEMENTATION.md": {
+      "owner": "Plan",
+      "sha256": "c26db0b7da02a1f72a4510ea31c1a8314cbcb554e3f09ad5e4ec7f8912b8c61e",
+      "type": "file"
+    },
+    "README.md": {
+      "owner": "root",
+      "sha256": "ec73ab6d642cd2abbc522b9a0502e6a3d973d946b42228aa027839c4bb2255ce",
+      "type": "file"
+    },
+    "agent.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "contextlib",
+        "dataclasses",
+        "datetime",
+        "fcntl",
+        "fnmatch",
+        "hashlib",
+        "heapq",
+        "json",
+        "msvcrt",
+        "os",
+        "pathlib",
+        "re",
+        "source.indexing.eye",
+        "source.indexing.eye_query",
+        "sqlite3",
+        "sys",
+        "time",
+        "typing",
+        "uuid",
+        "yaml"
+      ],
+      "owner": "root",
+      "sha256": "284a1168ed2fa9300ed2d120198cb456d047a254b441157fd4c93e865d069dae",
+      "type": "file"
+    },
+    "bridge": {
+      "owner": "bridge",
+      "type": "directory"
+    },
+    "bridge/README.md": {
+      "owner": "bridge",
+      "sha256": "6070fec46a3b200215b1b8e3f439d3f7aa19ef77fe9e1cc514164f9708331657",
+      "type": "file"
+    },
+    "bridge/activity_evidence.py": {
+      "owner": "bridge",
+      "sha256": "3c2c97e8f2c326aa4823f9af608886dbe199708df54bb2412b3c43658e5f79f2",
+      "type": "file"
+    },
+    "bridge/birdeye_request_bridge.py": {
+      "owner": "bridge",
+      "sha256": "d397e8bb30ea7186f7e6b28b41622af27891fa0fe12941773f36ae80be4a23cf",
+      "type": "file"
+    },
+    "bridge/bridge.config.example.json": {
+      "owner": "bridge",
+      "sha256": "55449c413fff11cf5237d7b3212ebce4273ef49607821eb8554dce349ca26093",
+      "type": "file"
+    },
+    "bridge/local_mini_package": {
+      "owner": "bridge",
+      "type": "directory"
+    },
+    "bridge/local_mini_package/README.md": {
+      "owner": "bridge",
+      "sha256": "39425ba45696f86cbe4e00940ad72fe6ab5fcbd38a4425228a488ef21159d31a",
+      "type": "file"
+    },
+    "bridge/local_mini_package/apply-local.ps1": {
+      "owner": "bridge",
+      "sha256": "30bc9fbe1a60f70873f9394c941cb1df6a7c7bd50ecc800f65d4aae2fd7cf407",
+      "type": "file"
+    },
+    "bridge/local_mini_package/bridge_config.example.json": {
+      "owner": "bridge",
+      "sha256": "dc1d6cf273527e7289e407ec6fc67868ac58d4fce4a41c2c77b63f3667833d17",
+      "type": "file"
+    },
+    "bridge/local_mini_package/local_bridge_v2.py": {
+      "owner": "bridge",
+      "sha256": "1ab7f33016a5ff0f8d1dbe0f5a0539760c0855a8ed44408a1560254839dca55d",
+      "type": "file"
+    },
+    "bridge/local_mini_package/mini_local_mcp_v2.py": {
+      "owner": "bridge",
+      "sha256": "9a57e2025b894d23fa19b225718b066142b900e34820655c282a352b8c76c181",
+      "type": "file"
+    },
+    "bridge/local_mini_package/verify-local.ps1": {
+      "owner": "bridge",
+      "sha256": "ae6914d6619fc4b0a02550b006c8668a7e9ca0c033a4c14b1cbcd49bba15c0f2",
+      "type": "file"
+    },
+    "browser_relay": {
+      "owner": "browser_relay",
+      "type": "directory"
+    },
+    "browser_relay/README.md": {
+      "owner": "browser_relay",
+      "sha256": "595d258d780a24bb167e5e3920f8a679205d2524b8237de414c353079a0f957d",
+      "type": "file"
+    },
+    "browser_relay/browser_commands.py": {
+      "owner": "browser_relay",
+      "sha256": "650dcde5bb78da4b92aa756302931b08a85e85b6d955da08db76997bb2e1b138",
+      "type": "file"
+    },
+    "browser_relay/extension": {
+      "owner": "browser_relay",
+      "type": "directory"
+    },
+    "browser_relay/extension/agent_visuals.js": {
+      "owner": "browser_relay",
+      "sha256": "b994bb71e3852ad05ad465f3ab073a994d1ed5426507b71031301bce7b5179fe",
+      "type": "file"
+    },
+    "browser_relay/extension/browser_heartbeat.js": {
+      "owner": "browser_relay",
+      "sha256": "40a0d3e516a712a2598ff575ece855cde7880dd2a047baa6e4a5989603167d67",
+      "type": "file"
+    },
+    "browser_relay/extension/browser_tools.js": {
+      "owner": "browser_relay",
+      "sha256": "c80f2a07876f4702eee1343920f1be5391a8459088ec3af946cc22161c6366b2",
+      "type": "file"
+    },
+    "browser_relay/extension/content.js": {
+      "owner": "browser_relay",
+      "sha256": "db9920b9218e367a6af478145c197d32183c001a785a6db2d6a9b63b345789f1",
+      "type": "file"
+    },
+    "browser_relay/extension/manifest.json": {
+      "owner": "browser_relay",
+      "sha256": "9814b9f8b3fb132fc0543a163dc3b5e59e7b22e053c9a909bd7c5d1cc503a495",
+      "type": "file"
+    },
+    "browser_relay/extension/service_worker.js": {
+      "owner": "browser_relay",
+      "sha256": "7e26230d2dd34379ecf9b79b3352d6e5e1a6d1c30cd43863c19b831ba48e0312",
+      "type": "file"
+    },
+    "browser_relay/install_background_relay.ps1": {
+      "owner": "browser_relay",
+      "sha256": "1aafb31a4f2e140975ffc80303ce16debf8c647c962bf805f27e0fb3dc2286ce",
+      "type": "file"
+    },
+    "browser_relay/install_browser_relay.ps1": {
+      "owner": "browser_relay",
+      "sha256": "a8c458bbc184c8fe93bebc19f4034a94ab3d37f96b83a5651d87cf05f975f3b4",
+      "type": "file"
+    },
+    "browser_relay/server.py": {
+      "owner": "browser_relay",
+      "sha256": "02bcbc8208d08087b9c46560bfc4c1041300efae685bb6a9800ecb4899e2a1f7",
+      "type": "file"
+    },
+    "config": {
+      "owner": "config",
+      "type": "directory"
+    },
+    "config/birdeye_projection_config.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "config/config.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "config/eye_memory.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "config/eye_skills.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "config/eye_workspace.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "config/governance.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "config/managed_child_ports.json": {
+      "owner": "config",
+      "type": "file",
+      "verification": "local JSON object"
+    },
+    "docs": {
+      "owner": "docs",
+      "type": "directory"
+    },
+    "docs/ARCHITECTURE_CONTRACT.md": {
+      "owner": "docs",
+      "sha256": "d0514b71f36e4eccc2b6cd2ffc3b447069740bf81788708b0c17bf79934cb314",
+      "type": "file"
+    },
+    "docs/AUTHENTICATED_REMOTE_TRANSPORT.md": {
+      "owner": "docs",
+      "sha256": "f6e0d87d75e2b09aa2180b057796a51055b0820ad28284ee72c823506ab821e0",
+      "type": "file"
+    },
+    "docs/BIRDEYE_HYBRID_INDEX_VECTOR_RETRIEVAL_PLAN.md": {
+      "owner": "docs",
+      "sha256": "b0762b08a2dbdd2ca3074e723d46dcc8fe1090d3aa85c6898f744b5bcdaa5571",
+      "type": "file"
+    },
+    "docs/BIRDEYE_WATCH.md": {
+      "owner": "docs",
+      "sha256": "ffb69bb1e0565fbe4d09699b66275cf0d0589c31c4d7b1a28cb2233b4a7a7a8b",
+      "type": "file"
+    },
+    "docs/CURRENT_STATUS.md": {
+      "owner": "docs",
+      "sha256": "c1a1b585c835661f5fd287e62e96dae8652c9599081d6156170e33cad77a70d6",
+      "type": "file"
+    },
+    "docs/EXECUTION_ROUTE_MAP.md": {
+      "owner": "docs",
+      "sha256": "faa6349544639d23a27708cbea7a0ac11dfd93708bcdd1979f0a71e849179beb",
+      "type": "file"
+    },
+    "docs/EYES_REPLAY_PROJECTION_CONTRACT.md": {
+      "owner": "docs",
+      "sha256": "6be1d1b4fdf81da9d668cf6edd7e0f45d789cab27f6f28d493c2d7520e6912df",
+      "type": "file"
+    },
+    "docs/GOVERNANCE_RULE_ROUTING.md": {
+      "owner": "docs",
+      "sha256": "7c42cf322b4f1c2854e5b325ce51241e370d4a5cff62708644b17ca710464330",
+      "type": "file"
+    },
+    "docs/LOCAL_COMPLETION_STATUS.md": {
+      "owner": "docs",
+      "sha256": "21c8526812cd11180dc7d08aac499a69ddc29051158b46c285ff6e28a0c2a189",
+      "type": "file"
+    },
+    "docs/ORIGINAL_PLAN_RECONCILIATION.md": {
+      "owner": "docs",
+      "sha256": "db15e159f01db028b50d7e94029e8a5de710fbb34590340ec8d1b2cb4a531cb3",
+      "type": "file"
+    },
+    "docs/README.md": {
+      "owner": "docs",
+      "sha256": "4d28b5494bf68670d08146e7d1c654dd5afd5edbb9c7e7bd57afebeb3e3a5a8b",
+      "type": "file"
+    },
+    "docs/RECOVERED_WORKSPACE_MANIFEST_20261207.md": {
+      "owner": "docs",
+      "sha256": "76089fb315ef599af458345fc4bed255a2d8f2bf13f2824c76bbe4b0de9ed384",
+      "type": "file"
+    },
+    "docs/REPOSITORY_GUIDE.md": {
+      "owner": "docs",
+      "sha256": "273a5d2327489c3364e34f0ab86802f692399267a8f2134bcfb89cb4355eff6e",
+      "type": "file"
+    },
+    "docs/SHARED_EVALUATION_CONTRACT.md": {
+      "owner": "docs",
+      "sha256": "a95215d25881546f27811581df74990d54aeae8fc58aa7f43de3f59216b8c579",
+      "type": "file"
+    },
+    "docs/SYSTEM_ACCESS_TUNNEL_SETUP.md": {
+      "owner": "docs",
+      "sha256": "4d1b2c1505f570cbc5de1135915e48c69ab8a537332d854a483489ad5b698f69",
+      "type": "file"
+    },
+    "docs/browser-tools.md": {
+      "owner": "docs",
+      "sha256": "b014d75273f09c588fce4cab5df30b7b8fa69057e55e6c54f46af76caece412a",
+      "type": "file"
+    },
+    "http_mcp_server.py": {
+      "imports": [
+        "__future__",
+        "asyncio",
+        "contextlib",
+        "hmac",
+        "json",
+        "mcp.server.lowlevel",
+        "mcp.server.streamable_http_manager",
+        "mcp.types",
+        "os",
+        "socket",
+        "source.adapters",
+        "source.control",
+        "source.indexing",
+        "source.mcp",
+        "starlette.applications",
+        "starlette.responses",
+        "starlette.routing",
+        "sys",
+        "typing",
+        "uvicorn"
+      ],
+      "owner": "root",
+      "sha256": "fbf169dae20ab6979a3fedc36fd03bf31cb35dccad42f13a7d94da815b892236",
+      "type": "file"
+    },
+    "lbe_system": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/README.md": {
+      "owner": "lbe_system",
+      "sha256": "1a846c6035e1cba82eca44c9cdb46286668a0b7bd4bb2b0fe40ec530536dc26b",
+      "type": "file"
+    },
+    "lbe_system/__init__.py": {
+      "owner": "lbe_system",
+      "sha256": "4df384103e2d32ac2f0c0323e4f332a3fecc200585a6a858f928cdb13f965ad5",
+      "type": "file"
+    },
+    "lbe_system/integration.py": {
+      "owner": "lbe_system",
+      "sha256": "7e3929928e2520944dd3579b81f98c292a1a926b985853ecd88b8ce1a2d9afb1",
+      "type": "file"
+    },
+    "lbe_system/source": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source-manifest.json": {
+      "owner": "lbe_system",
+      "sha256": "44e20e75960af3f6b7cf03737f82f88da397cc9184a20dad37eb2c57f265913c",
+      "type": "file"
+    },
+    "lbe_system/source-reference": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source-reference/mini-governance": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source-reference/mini-governance/implementation-gates.json": {
+      "owner": "lbe_system",
+      "sha256": "a684b5b288fc5353342061f5c5ee7485126642757ea90b69bdef371a6107e170",
+      "type": "file"
+    },
+    "lbe_system/source-reference/mini-governance/workspace-lock.json": {
+      "owner": "lbe_system",
+      "sha256": "874fe1900359debedf4cd408eb29323980539ca8f207ef5fb5adf26c603fc7eb",
+      "type": "file"
+    },
+    "lbe_system/source/.githooks": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/.githooks/pre-commit": {
+      "owner": "lbe_system",
+      "sha256": "cbf92e6dfc6c6d227934198217ca641f5ed6218eec8ecf9f926a743a3ceb171c",
+      "type": "file"
+    },
+    "lbe_system/source/.githooks/pre-push": {
+      "owner": "lbe_system",
+      "sha256": "89d6fd5f028fb91f32a47636d4764e08916625ee45659014e1c0fcd5e884f0e6",
+      "type": "file"
+    },
+    "lbe_system/source/.github": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/.github/workflows": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/.github/workflows/ci.yml": {
+      "owner": "lbe_system",
+      "sha256": "7fd96eac867f87078da2b47a0f6d7418614346e439322fedc4c58df214469f1d",
+      "type": "file"
+    },
+    "lbe_system/source/.github/workflows/publish-python-runtime.yml": {
+      "owner": "lbe_system",
+      "sha256": "a2b7f43f874d053f076d8fd5a7e5fea4f223700968ae50ac07dfa9c688442281",
+      "type": "file"
+    },
+    "lbe_system/source/.gitignore": {
+      "owner": "lbe_system",
+      "sha256": "09277d9cb518998ff4c51269f768f63f773ae4b3ede7e8bf52238d4d43f3cde9",
+      "type": "file"
+    },
+    "lbe_system/source/BASELINE_VALIDATION.md": {
+      "owner": "lbe_system",
+      "sha256": "12108752306fd7af416edeb8aa63db97af0bfe9e6c7810fef37f8fe8d0df5270",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Command palette.svg": {
+      "owner": "lbe_system",
+      "sha256": "ce615478f12816f442c15c6dcc1cba7f72969456ee3df34d7c93e0cab40c7fcc",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Connection and catalog.svg": {
+      "owner": "lbe_system",
+      "sha256": "6adfcdf60e96ce3bcb0f89d4c7c12932803841944ca2c66aa05f0e3b486baba0",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Console • disconnected.svg": {
+      "owner": "lbe_system",
+      "sha256": "1b51dce4b749b70903bb97a1c5d29c0256c3c38214f856a515d381376dd066a7",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Context inspector.svg": {
+      "owner": "lbe_system",
+      "sha256": "e7355aad43b861b7ff208d0d768fdd885394a908b80da4f9b9b537b666765bc7",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Git inspector.svg": {
+      "owner": "lbe_system",
+      "sha256": "643804e3821a1ee3599813bf376ad1b289974ea792bab41d5cb8590313794062",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Session switcher.svg": {
+      "owner": "lbe_system",
+      "sha256": "43780d2af03428fdfa695a05f61d71ca1a330d3243f0071bc980ab0c2a5bb984",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Settings and shortcuts.svg": {
+      "owner": "lbe_system",
+      "sha256": "5b814e9bd0704d47b91026f70f3a12e3fccca29e599abe5c577891f1e07d843f",
+      "type": "file"
+    },
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface/Stop all confirmation.svg": {
+      "owner": "lbe_system",
+      "sha256": "39d37c29a35e76d86b9ad904d8a971a1c0e1329e42683c950d35c48998af2174",
+      "type": "file"
+    },
+    "lbe_system/source/LBE_AGENT_WALL.pdf": {
+      "owner": "lbe_system",
+      "sha256": "430744442e268d08bc842818b31a4035469d9a45c0c98e84d6e388221a6f70f7",
+      "type": "file"
+    },
+    "lbe_system/source/MANIFEST.in": {
+      "owner": "lbe_system",
+      "sha256": "0cdede505ddca5d32384f7cb6ee4dfd7fdd3d8d8f85e193dceccf9ed38eabcaa",
+      "type": "file"
+    },
+    "lbe_system/source/MANIFEST.json": {
+      "owner": "lbe_system",
+      "sha256": "f0fd636aaf3dd4f68d76dac03e6ae40cfc5723a9a180802c10c449269e6a64d8",
+      "type": "file"
+    },
+    "lbe_system/source/MIGRATION.md": {
+      "owner": "lbe_system",
+      "sha256": "7fc7c956ee9a5a175fd489b7208e33c7c79719c529b2c8920345aaa4404876b1",
+      "type": "file"
+    },
+    "lbe_system/source/PROJECT_INDEX.md": {
+      "owner": "lbe_system",
+      "sha256": "d715fcafec6938b9c031e5dc141dd8f5c94195aa76af21cff082c13bae7a1127",
+      "type": "file"
+    },
+    "lbe_system/source/README.md": {
+      "owner": "lbe_system",
+      "sha256": "6d2ee1d4f1b5933ac1d635933aba134bbed17f7a20fe5e4faff8c4bb4771c6ec",
+      "type": "file"
+    },
+    "lbe_system/source/agent.py": {
+      "owner": "lbe_system",
+      "sha256": "3215c9ac7c9eabd5a5cdae1ccad98e3e3083068d7528946fa4bca68b91e627ad",
+      "type": "file"
+    },
+    "lbe_system/source/audit_controller.py": {
+      "owner": "lbe_system",
+      "sha256": "7a6f87724c5fb8d37ed4f59f716ceb51015e4d63a92f4ba7a843b1cebc28fbfc",
+      "type": "file"
+    },
+    "lbe_system/source/backup.ps1": {
+      "owner": "lbe_system",
+      "sha256": "ba541b55f8bd4063c7291fed64243c561eea4b806912f4eaea0880cc158706d0",
+      "type": "file"
+    },
+    "lbe_system/source/config.example.json": {
+      "owner": "lbe_system",
+      "sha256": "0a766a4e33d953ac51596067777d44ea23d75797e4d2def51f8c01a9733f83ab",
+      "type": "file"
+    },
+    "lbe_system/source/docs": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/docs/ACCEPTANCE_README.md": {
+      "owner": "lbe_system",
+      "sha256": "68d17cef6b5536dcfbe48dec98b0f159aff5076caa6676c480df06552cf8423d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/AGENT_AGENCY_LBE_AUTHORITY_SEPARATION.md": {
+      "owner": "lbe_system",
+      "sha256": "9293463c0db3b31b4c13603d02d711aa31ba3a8c8892272ee64acedc35bf2241",
+      "type": "file"
+    },
+    "lbe_system/source/docs/AGENT_EVALUATIONS_README.md": {
+      "owner": "lbe_system",
+      "sha256": "f8aab6ab9991e970589a3bf6854ab5404e62fefed2689cec64526cfe9e3029cd",
+      "type": "file"
+    },
+    "lbe_system/source/docs/AGENT_IMPLEMENTATION_EXECUTION_GUIDE.md": {
+      "owner": "lbe_system",
+      "sha256": "62bd882581d0910b637f82dc624be35a1f19e381dbeda2538a5506fae8532cbd",
+      "type": "file"
+    },
+    "lbe_system/source/docs/AGENT_LIFECYCLE_PHASES.md": {
+      "owner": "lbe_system",
+      "sha256": "2299d5ca7a9ea109366050237486ce9c4c99cb98c5e1f5726d7492382f6e4ead",
+      "type": "file"
+    },
+    "lbe_system/source/docs/AUDIT_FINDING_REVIEW_REGISTER.md": {
+      "owner": "lbe_system",
+      "sha256": "12668f264fc780a3e07c351736c4db46392e407f866bbaf454a5701c15ed8681",
+      "type": "file"
+    },
+    "lbe_system/source/docs/AUTHORITY_OWNERSHIP_INSPECTOR_CONTRACT.md": {
+      "owner": "lbe_system",
+      "sha256": "45b9df59e77b4f87c21a6932db29dce5da6386b59ebcd739cae44970f0dc5ec5",
+      "type": "file"
+    },
+    "lbe_system/source/docs/C0_RUNTIME_POLICY_COMPOSITION_ROADMAP.md": {
+      "owner": "lbe_system",
+      "sha256": "432c535fbb77308cbc8ecc8285893e0485e1b2c55e9833d696f1ad2205afaf92",
+      "type": "file"
+    },
+    "lbe_system/source/docs/C1_TASK_COMPLETION_POLICY_ROADMAP.md": {
+      "owner": "lbe_system",
+      "sha256": "f351b90580f934b61ed792586019f8014f6afc46f0f40ebae985a10e409035ba",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CLINE_CORE_REUSE_BOUNDARY_AUDIT_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "e5137af1b30306863637530808a23348f9557b7099e56a43e24a6df5a955d015",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CLINE_CORE_REUSE_BOUNDARY_AUDIT_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "08439588af3eaeadca0c70585b80142c374ec8b984923f96b50109eaca3560d2",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CLI_CONTROL_PLANE_PROVIDER_BOUNDARY.md": {
+      "owner": "lbe_system",
+      "sha256": "100be2dc9cfe5514633a2c7dcbeac3aa6f2af74f4f8315c874f6fbb344697c66",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CLI_NORMAL_PATH_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "ed4acf03a48720756ef6e772d108fa66597162c4cd26a29ecc6040993853006b",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CLI_NORMAL_PATH_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "d8b9fde4447040cbe395779152494e88f1d148afbe2733fca7a36fbe47a41f01",
+      "type": "file"
+    },
+    "lbe_system/source/docs/COMPLETE_LBE_AGENT_RUNTIME_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "e22c36c59b8b8f55129543947b0da3271e4743708bec394690a3a6d034117b1d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/COMPLETE_LBE_TUI_IMPLEMENTATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "07bfb63720e684eb6c8994972f37b4b4e87cf6d75c39f92383a0a895be72be2c",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CONTRACTS_README.md": {
+      "owner": "lbe_system",
+      "sha256": "48128c63a7411cfef1ec5e5a4d8c44b5d8e110d973b9f3130161ef27fced58ac",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CURRENT_AGENT_EXECUTION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "e645f64fb2ef9294277742cb8f61f4f039479df1173bae62df6f92f69a77be72",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CURRENT_IMPLEMENTATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "f041b9979f908f0e176b9aaa283cb67f6bf663883f30d4ca3a6eb8f5a7a63ff7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/CURRENT_STATUS.md": {
+      "owner": "lbe_system",
+      "sha256": "4139defcbd54c8107087833c16476b82d66c73697ceae80a233a4c51f65cf0a9",
+      "type": "file"
+    },
+    "lbe_system/source/docs/DOCTRINE_TO_PROVIDER_CONTEXT_BRIDGE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "152658601ed4bfced7f086f2690494374c9440d869cd1626d6bc2e3e9ce59916",
+      "type": "file"
+    },
+    "lbe_system/source/docs/DOCUMENT_INTENT_MANIFEST.md": {
+      "owner": "lbe_system",
+      "sha256": "70ae551d053953b46254a36eb0844b9ded09ec87b50b1239003e83a02f99560c",
+      "type": "file"
+    },
+    "lbe_system/source/docs/EXAMPLE_evidence_package.example.json": {
+      "owner": "lbe_system",
+      "sha256": "c5da5599fb04fa689cf4a02712e0313db8957cf635cb2afd1460603144c108dc",
+      "type": "file"
+    },
+    "lbe_system/source/docs/EXAMPLE_guard_request.example.json": {
+      "owner": "lbe_system",
+      "sha256": "24c6e641872addf94f3ef14719aaf31808767a400c0921427239792d807d05fd",
+      "type": "file"
+    },
+    "lbe_system/source/docs/EXAMPLE_guard_result.example.json": {
+      "owner": "lbe_system",
+      "sha256": "637e2612c37868184b850fb77d1cba05633737f45ac6b41ed7a606332874d9bf",
+      "type": "file"
+    },
+    "lbe_system/source/docs/FIRST_RUN_LIVE_SESSION_ENTRY_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "3b5905121274146fb9af4073593f1980c5906d9bfeed4426325219ed6a13f98f",
+      "type": "file"
+    },
+    "lbe_system/source/docs/GOVERNED_EXTERNAL_CAPABILITY_REGISTRATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "4a30cc811cfb7a88aec13d00435822daf1e6baf697487c224d9d8fb1473debfe",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_AGENT_EVALUATION_1785460319869_yl0hf.json": {
+      "owner": "lbe_system",
+      "sha256": "4d06ad8d78ae02443309bce7e493da1272c62c53c37ad0454562f0e91308323e",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_AGENT_EVALUATION_1785460319869_yl0hf.messages.json": {
+      "owner": "lbe_system",
+      "sha256": "475a71d6fb52249e3e8603cf1be0b604a2adae323e860b0dfce16aba6979b0b7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_AGENT_EVALUATION_1785461332072_pt9mp.json": {
+      "owner": "lbe_system",
+      "sha256": "308c315119f3f6f8ecd07d85f2b6688a32984dc8f0db24c43e8abb9c700d310a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_AGENT_EVALUATION_1785461332072_pt9mp.messages.json": {
+      "owner": "lbe_system",
+      "sha256": "97da3704c6407429a1563dab8d9d3d6f457dad4eea3c34f743d66b24207b7291",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_CLINE_AGENTRUNTIME_INTEROP_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "009c04cd341d20889e7cbc0f03bf283ca0147f38b8a31633070360ec62b62a1b",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_CLINE_AGENTRUNTIME_INTEROP_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "b4711c7ed040f9a1f35ac3791c0b4b9071de72c529fa13dc2e2422ef265933fc",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_CLINE_DEPENDENCY_SECURITY_RESOLUTION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "0b5884fb5a96e86751942530eed56598eb8f03696ef230a044e4538a7b0155fb",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_CLINE_GOVERNED_NODE_STDIO_IMPLEMENTATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "38ba88f262716d8ae8c987d40f49cf28b47accfb8f69a342c8ad4864f8f947a7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_CLINE_GOVERNED_NODE_STDIO_IMPLEMENTATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "f40323f9c5c85b1cc55ee895ed997acdd684f54a00d65215ba6ee6af9b8e048d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_CLINE_PROVIDER_CONTINUATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "903f55cae39f392124114c922ef15d002365524db49a07b69eb7acae219ed75d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_LBE_RUNTIME_ROADMAP_RECONCILIATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "ecb7a99c0a234ebd2ceed64253f0620155500bbce77e651ffbdcf9590b4994ad",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_R3_RUNTIME_REASONING_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "45a82a44a2d2f1ae527ac6f2fda0451452b01b96bc2483518fee64a11f9b4e73",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_R4_CHECKPOINT_RESUME_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "df9bcd915693ae2b77abd6fd3b14e80ff14bac5d21399ef825acc802d985d1db",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_R5_BOUNDED_RECOVERY_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "727fc77477d2e243e5db140b37b58549ea09b20b29b3c8eb7a2c50b761e16f9d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_R7_INSTALLED_END_TO_END_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "a9684f9c3774547542d1a60966432183354dc019dfc4d39c51f5506a54584591",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_R7_REPAIR_IMPLEMENTATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "36a1874307e425c7a91a383e97ca3a815440a40dbaadbe38b05d6ab2fad23e64",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_R7_REPAIR_INVESTIGATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "3e71eed7f16627c0167809b90f4ea43c2f0daa0087b2662c7f973e1b80004c5a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_RELOCATION_RECEIPT_2026-08-25.md": {
+      "owner": "lbe_system",
+      "sha256": "30f6df44f2153f74061d446d6c551b20197ae7133cf891593746260608bae942",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_LEGACY_post_fix_acceptance_plan.json": {
+      "owner": "lbe_system",
+      "sha256": "a1d1c399b9fb6502617943ea7c93a2aef2221bfcf5b4753230bef41f9fea152a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_PHASE12_END_TO_END_PROOF.md": {
+      "owner": "lbe_system",
+      "sha256": "5cb43d0c2906db6c02f2bd9e1b849b46aae9534a5b29489c50778a891de7d516",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_PHASE_13_CALLBACK_VERTICAL_SLICE.md": {
+      "owner": "lbe_system",
+      "sha256": "e6f28cbf35fea7ad84395908ff63635ef02f4d4ab701e112443b1173f811b168",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_README.md": {
+      "owner": "lbe_system",
+      "sha256": "a9d0b366354bc146e0dc49ebeff321844b55875feb1854f698fcbee6e0b9b6dc",
+      "type": "file"
+    },
+    "lbe_system/source/docs/HISTORY_VALIDATION_2026-07-25.md": {
+      "owner": "lbe_system",
+      "sha256": "abe0e00d2663b0a46b39094bb214b4c1364cf307b4d0e72be44c51fb540f46ee",
+      "type": "file"
+    },
+    "lbe_system/source/docs/IMPLEMENTATION_PLAN.md": {
+      "owner": "lbe_system",
+      "sha256": "030301fcbf87b5b364f0146379efcb2e5786ed91e0da6ea1ad85445ecdc7f4c3",
+      "type": "file"
+    },
+    "lbe_system/source/docs/INSTALLED_CAPABILITY_REGISTRY_DISCOVERY_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "04ca0b72d3576f3612a4d168f22ea891e0fae7faa6c465af487941717bea5d88",
+      "type": "file"
+    },
+    "lbe_system/source/docs/INSTALLED_PACKAGE_END_TO_END_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "e7da02ccd91a00f9b18af2ddbf143c45388feff41bed0d4fa0714086c4b3e699",
+      "type": "file"
+    },
+    "lbe_system/source/docs/INSTALLED_PTY_CONPTY_AND_FINAL_PRODUCT_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "c729ff0709bfc7759b9eec5c0e6a662c1354117b1c4dd0f2ba9ea10224170394",
+      "type": "file"
+    },
+    "lbe_system/source/docs/INSTALLED_PTY_CONPTY_AND_FINAL_PRODUCT_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "558ca4dd25cbcf202ddcaf6304bd5321efa5c0d9fc1390f2b4d5ff1e1fb4699f",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_AGENT_CONVERSATION_CONTINUATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "7cdad0f48f07f8ad47cedc5ebd46fcb0251be6089d68fb3c404cf27df7233f2d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_AGENT_LIFECYCLE.md": {
+      "owner": "lbe_system",
+      "sha256": "aa292595085b5eccab0d4fc1ffd8fdf902fe0215775f0c422563d735b0735bba",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_CLINE_DEPENDENCY_SECURITY_RESOLUTION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "4c4b0edb357b9c59b4da6c3dfb3fbc000dbc613753f44c5457016e8136097b5e",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_CLINE_GOVERNED_NODE_STDIO_ARCHITECTURE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "235f893de6bd01568410a9415e63fd844a2e9526f7da3e6be42800262d27a80d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_CLINE_PROVIDER_CONTINUATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "9b9f98575b0eff092ea7257d9f197d4172a12b96beaebc1f8db0abb05b35edd9",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_INTERFACE_CONTROL_EVIDENCE_SURFACES_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "caab97981145b41ae0dae9ef90ad23be3b53cb78a3409b3a7789880e2926df6f",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_INTERFACE_PRODUCT_SURFACE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "28492ebfc7f642da2cdffcdebbc647afae1c51b08abb2b606643cf0a6929077c",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_LIVE_PROVIDER_CONVERSATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "2058238d525a9979f94b8eaf6c1d3a374038c7c0c6be7cc23dca7217bf50ffcf",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_PRODUCT_INTEGRATION_MACHINE_CHECK.md": {
+      "owner": "lbe_system",
+      "sha256": "52bdd04ab4c4f318261380b5e0da1462d614acdb49b35968ef79837857b8b222",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_RUNTIME_ROADMAP_RECONCILIATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "f273a2d1d4dffc23267aa8b879d28adee46d51a22bd53b4c5a188a93bf19b63d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LBE_RUNTIME_VISION_DOCTRINE_DRIVEN_ENGINEERING.md": {
+      "owner": "lbe_system",
+      "sha256": "99a37ca09188238e13d01c2cb11f6baac68af2419d01242261a1c91c17813e36",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_01_VISION.md": {
+      "owner": "lbe_system",
+      "sha256": "4382350e6e9cff927b5bb61487e74dba0d5e71c6767a7f3be755dcacf00f7a37",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_02_ARCHITECTURE.md": {
+      "owner": "lbe_system",
+      "sha256": "57ae2463fcacdacf2863463680b896549aad5dce142f435ac9030f7880f5ff82",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_03_RUNTIME_PIPELINE.md": {
+      "owner": "lbe_system",
+      "sha256": "79dbd887a4506237e4e443b87af3d66345001368ee41452945a9cf22559c6bdd",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_04_PROJECT_DETECTOR.md": {
+      "owner": "lbe_system",
+      "sha256": "a4974ad13ecc55114d93eaec3088bb24e1aa7b3c3e9f86cf57037ba53c5eb0af",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_05_TOOL_REGISTRY.md": {
+      "owner": "lbe_system",
+      "sha256": "b257427105b901699ea8d39ad8ce0592cd8e75ab4e5f02433c23be6e1f53f29d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_06_GUARD_SELECTOR.md": {
+      "owner": "lbe_system",
+      "sha256": "1bd5353c5f585a9d14cf123c6ede24cd8d329437dbe29e95852721586233cb98",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_07_RULES_AND_GUARDS.md": {
+      "owner": "lbe_system",
+      "sha256": "5fd436ae547f758e2ba811065996ff22d66d65a4ec229fe3056c6067f5488c44",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_08_LBE_GALLERY.md": {
+      "owner": "lbe_system",
+      "sha256": "f283d0378bb2743239108aad8bb021f2c070d6959e8fcd7343f11ef3edddc85c",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_09_RETRIEVAL_AND_INSPECTION.md": {
+      "owner": "lbe_system",
+      "sha256": "2a71aabee2b38aec5d4aa90d924d2dc846b4f7916ef5a685a84e5013681c79af",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_10_WORKSPACE_INSPECTION.md": {
+      "owner": "lbe_system",
+      "sha256": "e2a87c680c334339be9ad15e5b8e2eafe8e0b1bb2ba44af83ee720b2fb0a5796",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_11_VALIDATION_AND_VERDICTS.md": {
+      "owner": "lbe_system",
+      "sha256": "6028a6eff5c9b4c927b3d3c5ebca46b0279d53644c8de2829c975fd68ea3cc25",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_12_GOVERNANCE.md": {
+      "owner": "lbe_system",
+      "sha256": "d459aff9f3c8ada602ead342914ea14a8a5bf03dafd3e08b0ecdd3a58a07d2d4",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_13_REASONING_LAYER.md": {
+      "owner": "lbe_system",
+      "sha256": "a8de506f2c698714e836848909f5c644b34bee3b05ded34931efca1b5304fee7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_14_MEMORY_AND_CHECKPOINTS.md": {
+      "owner": "lbe_system",
+      "sha256": "1bf905d3ae1f06ee8237d887dce9fa569f3b43347773eb05fe8062cc9ff7d570",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_15_EXECUTION_MODES.md": {
+      "owner": "lbe_system",
+      "sha256": "f6b5ee1ae79c6f7d94e727678bdffa1c92f1d1da19fbd4bc661dfb47c3f3dc38",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_16_ROADMAP.md": {
+      "owner": "lbe_system",
+      "sha256": "e3e862e57885da42b5a0c3976c51b4c117649d2891dfaa99ad1e33a42cd0c918",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_17_ACCEPTANCE_CRITERIA.md": {
+      "owner": "lbe_system",
+      "sha256": "92b3f2f68d3b60a273509a75c15879ec64c6ad9dd67a18925446752b253a3bdc",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_18_WORKED_EXAMPLES.md": {
+      "owner": "lbe_system",
+      "sha256": "54d12970f81dafba64e4fcad1db47e60621f137c08578f069916193a942b57b7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_19_IMPLEMENTATION_VERTICAL_SLICE.md": {
+      "owner": "lbe_system",
+      "sha256": "ed57106d637eadebc58c5069a9b025583001936c1ffe87ebd069bd1476391d55",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_20_MIGRATION_FROM_OLD_BLUEPRINT.md": {
+      "owner": "lbe_system",
+      "sha256": "2fde2d7ff1d6d82af7f6368c39d756bec994b95751be94237cfec6f398e43f9d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LEGACY_ACCEPTANCE_README.md": {
+      "owner": "lbe_system",
+      "sha256": "c8243dc6612f78fab5c22beb345996164f7eb9b845321510885955e1ec6efe09",
+      "type": "file"
+    },
+    "lbe_system/source/docs/LLM_REASONING_LAYER_ROADMAP.md": {
+      "owner": "lbe_system",
+      "sha256": "48e9a7494a06916acec4d93298a1ee6602412737fa56b04ab67332ae1fd00908",
+      "type": "file"
+    },
+    "lbe_system/source/docs/MANDATORY_GOVERNED_AGENT_MUTATION_DISPATCH_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "ddd8bbf9c52234aead7706d9adf625a8526cfb4b3cf998a0b731c17c130614d3",
+      "type": "file"
+    },
+    "lbe_system/source/docs/P16_CANCELLATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "b11e47f6923e152d53fa70c448f454c33330653619625aceee40a0e27bc0dfb4",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PARENT_CONTINUATION_AND_DEEP_CORRELATION_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "06ed531ad29cd03318b0086eb564317ebfe37c2b6776dc9a2f7cda6252ab458d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PARENT_CONTINUATION_AND_DEEP_CORRELATION_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "65176780b9fd95c798c618356a6bfa236a262a07b7019ef221234a8a01566100",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PRIORITY_MODULE_REGISTRY.md": {
+      "owner": "lbe_system",
+      "sha256": "dab33ec200acbdf2211d070d0d5eec55f8f8680f75339ee528134e25fe55829a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PROJECT_INTENT_LEDGER.md": {
+      "owner": "lbe_system",
+      "sha256": "426580d78bc92978ae7c9b9779afdff944f8780e693dd5a0b6cefb8fb3cf230c",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PUBLICATION_EXECUTION_AUTHORIZATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "3b1b08623618d02da0eb7315c324165f99d0aef3bf6745165ec228843ef3d557",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PUBLICATION_PRECHECK_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "a4e625135023f25c58f694812b689018711d844572ab5a41627c658802afb156",
+      "type": "file"
+    },
+    "lbe_system/source/docs/PUBLICATION_VERSION_2_0_3_PREPARATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "2bcca179710d1c7d2c1d9ae45ce78331caef99bf5bd44f0f87695791e6720c20",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R3_RUNTIME_REASONING_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "d1c9ed6333a555cecf7602a894ba89d2cfdf14a9ef3b48c6d94231abb075b65e",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R4_CHECKPOINT_RESUME_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "f510184c6fa5d80e7861b04328608a01a60a2075b53ef22c0db16144d1029f39",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R5_BOUNDED_RECOVERY_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "3251df4cd6b4dfd62de21212b0e921f9d1a139fb1615088cf978b0155dafbaac",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6A_PROVIDER_ABSTRACTION_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "80ba98c68ffa5dcea130c43f9ed78a3e392a68f3bd9ea618c4f35c56e0c0712a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6A_PROVIDER_ABSTRACTION_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "b500359d13425b457c096fb34045fff80056301b5774a7c015d206ca7d9e5fec",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6B_TYPED_MODE_POLICY_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "2779780da775d1926ff3a5d212ae3136dfbca2e0c700290078bfc45197c660eb",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6B_TYPED_MODE_POLICY_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "6a6900359a91b571bfc17949a68f38eec189f2f31d025286191ce0cbf6f0bd66",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6C_PERMISSION_AUTHORIZATION_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "be4fcd84f2c015a7ae113fe0c33a4b473c1fc1920710848b014e3d22558b4eb6",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6C_PERMISSION_AUTHORIZATION_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "926e14bed6960543f9c2a823c7772dd5f87f61a4f7603cbe67f23c0938d23216",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6D_CONTEXT_ASSEMBLY_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "666e989ebf3e504d9ecce4885106dba156575ed19ee4bcbf7a71a3aa21fa16d8",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6D_CONTEXT_ASSEMBLY_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "cad683d5680745dc73a8475d797f6d35d7124477eee55c0b6f618426e2129d5a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6E_GOVERNED_TOOL_ORCHESTRATION_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "4b1598dd18cdf0ca0e6260510f2ea8c91d313aa3aa887f84f068c2dc3c5682e6",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6E_GOVERNED_TOOL_ORCHESTRATION_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "5736655d3a5ba39d32ea13dc5e365477a3111da4f73a914898dfea40037a3384",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6F_COMPLETION_VALIDATION_ACCEPTANCE_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "1aea8b7053dfd6c20b336f549b84f903d1b6370f0a1ed89970a4b5f9bed71699",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R6F_COMPLETION_VALIDATION_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "19b12ae31218ee04d64ff5faf80b8380399867758d61904313d7e5dbd3295cde",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R7_INSTALLED_END_TO_END_ACCEPTANCE_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "a09220642409823d34f5f723729d4dcb1df93f25c1fd70fd30112a7234055b56",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R7_OBSERVABLE13_DEPENDENCY_PROVISIONING_REPAIR_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "a4f8c0e9bb035db77ecf4a864b3915564885118f431a15d8a5114691abc6a2d2",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R7_REPAIR_IMPLEMENTATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "d4f42b128b14be0c91290630216bf88a37d0a1c8163bde756d7c5195c7e8cac7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/R7_REPAIR_INVESTIGATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "1d5980d81b96e6de9cc571125a6848bf775cfe4b5c9f3b681426a43445550d6d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/README.md": {
+      "owner": "lbe_system",
+      "sha256": "43550f3a9e2574e576b6e1cf1e497df6cb1371688e544bf717b03e8a29d95713",
+      "type": "file"
+    },
+    "lbe_system/source/docs/RECOVERY_COMPLETION_PROMOTION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "a5a642c1a9b6043d291ba9ef8cf94abe386f0f5c173ed9852f2d4a406ac18a89",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_AGENT_REASONING_TRANSPORT_BOUNDARY.md": {
+      "owner": "lbe_system",
+      "sha256": "5a75c4e3612453d723374bf91a601a62916323c7ee4468000c91e8abec4f18ac",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_CLI_AGENT_REFERENCE_REVIEW_2026-08-21.md": {
+      "owner": "lbe_system",
+      "sha256": "afbcb8f23904a63bec39c18c5b5788f183d8270aee10bf83063c28751e7bdd57",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_COMPLETION_CONTRACT_RESEARCH_EVIDENCE.md": {
+      "owner": "lbe_system",
+      "sha256": "91877c492d862e01a1cbe21b9bb026dda9e76eb63dca187441a1591167f911ef",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_MANIFEST.json": {
+      "owner": "lbe_system",
+      "sha256": "85ff809a64e581caac4cfa3873b6b314b72bb214125273effa372f1348bc7e5a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_MODE_POLICY_PRODUCTION_WIRING_EVIDENCE.md": {
+      "owner": "lbe_system",
+      "sha256": "681e4f990f30e10b50059aa484a090c98ad13abb7b6921129edbf383efabc328",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_README.md": {
+      "owner": "lbe_system",
+      "sha256": "e06c7b7be9bb9cc8bf306468cec9cc04c758a5b849124006b22fedf97d393696",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_UI_lbe_architecture_registry.html": {
+      "owner": "lbe_system",
+      "sha256": "46becd7571fae56ddefd0ed7b3948ea812151a5bd43ed2e93d99f361d6992a9e",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_UI_lbe_docs_node_map.html": {
+      "owner": "lbe_system",
+      "sha256": "633bc5be726f3416a95d77a30daab1336e10bf86ad9345a732908a910ede6fed",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_UI_lbe_landing_animated.html": {
+      "owner": "lbe_system",
+      "sha256": "eb16c7366cc77a20a34db0d5f108aeddfd3946fda220f0d39520624dd77e15b7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_UI_lbe_product_surface.html": {
+      "owner": "lbe_system",
+      "sha256": "23d97de6277c3eb9ba2e54b1cfb9f0d1c6d362c40b29eba35251e4541f478eed",
+      "type": "file"
+    },
+    "lbe_system/source/docs/REFERENCE_UI_lbe_tui_research_preview.html": {
+      "owner": "lbe_system",
+      "sha256": "5a6970402cac106509508600a09426891e64f6ca581f81e1444164eba70d69b7",
+      "type": "file"
+    },
+    "lbe_system/source/docs/RELEASE_PACKAGE_CONTRACT_REPAIR_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "57dcce6b8034e4b313c8f45c928a1e4f5ea301e75af2fa55fb2800fcc9e10bbe",
+      "type": "file"
+    },
+    "lbe_system/source/docs/RELEASE_PACKAGE_READINESS_AUDIT_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "af35cc6757bd8665e208b64deb05023702a657b7d57069bd5eb2cb60384ee13d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/RESEARCH_CLINE_CORE_REUSE_BOUNDARY_MATRIX.md": {
+      "owner": "lbe_system",
+      "sha256": "68cfeccb4f9e50ef5bb2ae12c64cf41d017feaad9f0b7893f04db79a95794c11",
+      "type": "file"
+    },
+    "lbe_system/source/docs/SCHEMA_evidence_package.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "c1bb616828b0d4c5e52d47c3c0d12a6f55eb26c1cfc59716f11b82431e2a77f6",
+      "type": "file"
+    },
+    "lbe_system/source/docs/SCHEMA_guard_request.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "b5c9bf681bf31ecd6127677966c7262c04b78eb685b6b9ca26c121a539924d24",
+      "type": "file"
+    },
+    "lbe_system/source/docs/SCHEMA_guard_result.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "8c93464e823b6939e26c77a204daf1aea62b9274c20b4918a4c5cc3e600d9203",
+      "type": "file"
+    },
+    "lbe_system/source/docs/SCHEMA_rule_proposal.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "19365323c818b9745d15dc4fbf8f6c47ab9dddf71b9dddfaf36d561298d56232",
+      "type": "file"
+    },
+    "lbe_system/source/docs/SCHEMA_task_record.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "8646bdb841d033db1b9a8247893690d47b5e14168030f65c70fcbf575697ef1d",
+      "type": "file"
+    },
+    "lbe_system/source/docs/SESSION_APPLICATION_CONTRACT_UNIFICATION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "42dcf91d47b00bbc57aba41fe45ecdad80fa22c0604545bd8688e7e820432ec4",
+      "type": "file"
+    },
+    "lbe_system/source/docs/STAGE_0_BASELINE_FREEZE.md": {
+      "owner": "lbe_system",
+      "sha256": "9a467963f022782109af23a6e457cd9d64698e877d7dcb41fa5a725223da9362",
+      "type": "file"
+    },
+    "lbe_system/source/docs/STAGE_1_DOCUMENT_AUTHORITY_MAP.md": {
+      "owner": "lbe_system",
+      "sha256": "995c7ebe2f80755891f24b2cd2f0a818cd715f0579d62ed45f0d1ad465367b96",
+      "type": "file"
+    },
+    "lbe_system/source/docs/STAGE_2_FINAL_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "91bacd67fc144aff957e5c2c1a458a5e64cd472c848af266dc01d8bf6314c273",
+      "type": "file"
+    },
+    "lbe_system/source/docs/STAGE_3_GOVERNANCE_ALIGNMENT_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "790af3efb4a9feb4a23b30176bc50e9eb945bda35b55f10294c6dfe3dbaf2f8a",
+      "type": "file"
+    },
+    "lbe_system/source/docs/TERMINAL_WORKSPACE_FOUNDATION_GATE.md": {
+      "owner": "lbe_system",
+      "sha256": "21d636c4159fa1b36d05ccdadde9da720679f6f1140ce33c3e4610f72fbb1cf9",
+      "type": "file"
+    },
+    "lbe_system/source/docs/VALIDATED_WORKSPACE_MEMORY.md": {
+      "owner": "lbe_system",
+      "sha256": "0753b6283ead648f5bf38654ea1288be57b67197d0a6f1e7d91368553287acd4",
+      "type": "file"
+    },
+    "lbe_system/source/docs/WORKSPACE_AND_IMPLEMENTATION_PROGRESSION_LOCK.md": {
+      "owner": "lbe_system",
+      "sha256": "682b6fbc710baf14b615b5e78d8933f0ccb54f7c4f0e5031f3b4a2b7983c112c",
+      "type": "file"
+    },
+    "lbe_system/source/docs/WORKSPACE_HYGIENE_GOVERNED_DELETION_CHECKPOINT.md": {
+      "owner": "lbe_system",
+      "sha256": "addd7e53fa735a7039ab434920cc91d7252f8354e623a42cbbaf7b51617b8fa6",
+      "type": "file"
+    },
+    "lbe_system/source/docs/WORKSPACE_MODULAR_STRUCTURE_PLAN.md": {
+      "owner": "lbe_system",
+      "sha256": "dd7b5c6bfba24afe97220ccb011a917429ae3c0eaf4e9fc12bcd8944e1d89f04",
+      "type": "file"
+    },
+    "lbe_system/source/docs/WORKSPACE_PRESERVATION_BOUNDARY_MATRIX.md": {
+      "owner": "lbe_system",
+      "sha256": "11571b518cc89632c182b52a6b9a3d5f2362ad71750aeda55dab7edc58ec51c2",
+      "type": "file"
+    },
+    "lbe_system/source/docs/lbe_product_surface_spec.json": {
+      "owner": "lbe_system",
+      "sha256": "099e16124ff97c733050f460a1d27d209915fd33b7533def00790807adc279f1",
+      "type": "file"
+    },
+    "lbe_system/source/examples": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/examples/reference": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/examples/reference/README.md": {
+      "owner": "lbe_system",
+      "sha256": "1628181866986e7c42a8b2edfce0a5546f044d69a07a803a4754d2c31dd4c890",
+      "type": "file"
+    },
+    "lbe_system/source/examples/reference/planner_output.json": {
+      "owner": "lbe_system",
+      "sha256": "ded4e2d7146d838613716d40c7a93d76e3a29b4edec1b8658a6e7fa59991fe34",
+      "type": "file"
+    },
+    "lbe_system/source/examples/reference/rule_pack_cep.yaml": {
+      "owner": "lbe_system",
+      "sha256": "d69f84d8e8f2afa23842c570bf7d13412e16708a6b624717ef2c53f32476feca",
+      "type": "file"
+    },
+    "lbe_system/source/examples/reference/state_owner_authority_ownership.yaml": {
+      "owner": "lbe_system",
+      "sha256": "149a4de75866fb4cbececc41b30257ae781ed23d5154378ef1be6e89519d0d47",
+      "type": "file"
+    },
+    "lbe_system/source/examples/reference/tool_registry.yaml": {
+      "owner": "lbe_system",
+      "sha256": "9145ffc596ef14cb065cd05d0854ec2719126551e3e5684a024cb54051271563",
+      "type": "file"
+    },
+    "lbe_system/source/governance.json": {
+      "owner": "lbe_system",
+      "sha256": "3e43c5e651fae574a232ff423adc4d57f26921428a37c94865c348241f6216f6",
+      "type": "file"
+    },
+    "lbe_system/source/install.ps1": {
+      "owner": "lbe_system",
+      "sha256": "b706f4658ac99a2731ec7b561d2e3b0fdcd6464c62fecb381f98aaa19b05e4e8",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/lbe_guard_inspector/__init__.py": {
+      "owner": "lbe_system",
+      "sha256": "bc6a5ce55088dab10acfa4e43d35eff802d085bbd4a1ef5607cbf2b03ba43dc9",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/agent_integration.py": {
+      "owner": "lbe_system",
+      "sha256": "fee1dddf20155efd5cb5a283cb72b93fd2027b333c28f9a320ba6bbf8a38c0d5",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/authority_ownership.py": {
+      "owner": "lbe_system",
+      "sha256": "10469d07d997be0c48070c4c4800429882fa2549f2ebeb0a0888a88c1d84a73b",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/authority_ownership_evidence_extractor.py": {
+      "owner": "lbe_system",
+      "sha256": "b5e84334b63912fdce7ead331997d0095b46b8811ba9ebcf093c5b51f589e835",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/authority_ownership_inspector.py": {
+      "owner": "lbe_system",
+      "sha256": "69426dd7beb72f1c3fee67d9053490101ccecf475667978dafb54a4e481305da",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/behavior": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/lbe_guard_inspector/behavior/__init__.py": {
+      "owner": "lbe_system",
+      "sha256": "a816315e485b9948895b6d1f3f81a2285da009c164a33194894faedd86f73638",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/behavior/contracts.py": {
+      "owner": "lbe_system",
+      "sha256": "836c39bd38269f85714306e15ec14e784f5f6dc0202a255ec0a9c491ab070413",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/callback_vertical_slice.py": {
+      "owner": "lbe_system",
+      "sha256": "aae0c98213a244b2d77f630a694f08b0a9ebf587added2f2e56a6618788bce58",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/cli.py": {
+      "owner": "lbe_system",
+      "sha256": "fe00e36cea2aa56d5ff51057c9a6b7e89223d7002f1c49fcc1dd1a7253aff444",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/cline_reasoning_provider.py": {
+      "owner": "lbe_system",
+      "sha256": "c2c7560a25f7352b65f20b2f346c4619a739392b2ae9ae7ffe6b7626375aead8",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/coding_reasoning_provider.py": {
+      "owner": "lbe_system",
+      "sha256": "18cffd097a33410622c87cd851594d041601e01d3119176395d54df8cdefc672",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/config.py": {
+      "owner": "lbe_system",
+      "sha256": "0eb896942519823670b4690f46aa134e6ab8b56983e9ab956e1c0ac8a44b82ae",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/contracts.py": {
+      "owner": "lbe_system",
+      "sha256": "8f84717ad19ab6d83f1803e72cd41d507166c0b96456e1fd7d1bcc4133065d69",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/control_protocol.py": {
+      "owner": "lbe_system",
+      "sha256": "98b5ddbf90a80851e5ddf58acc2f98dc5ad0bc6341fddac43800bf0311c87348",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/credential_store.py": {
+      "owner": "lbe_system",
+      "sha256": "5cbefa149e52af753ba8a92c0ecbfa6f727637e2b7697e2bd161e6f0f9389fc8",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/evidence_service.py": {
+      "owner": "lbe_system",
+      "sha256": "864025b8e9baba8be328b4c5242922a7d8808087f9809a689409d8df454df9c8",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/explanation_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "6ccb598075ad42560bf75ff8efc3fd3eed8503f6d2b02aeea0d95395fa9c09fa",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/first_party_reasoning_provider.py": {
+      "owner": "lbe_system",
+      "sha256": "1beced58091bc198b2977343a1139812d439df7ba752157390c5866921bab957",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/guard_catalog.py": {
+      "owner": "lbe_system",
+      "sha256": "fbb373c11c7bedcca0608a7ec85ac8db2977fb189ad5d38242b1b9855ad949cd",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/guard_inspector.py": {
+      "owner": "lbe_system",
+      "sha256": "5f51db2cd13a5bdf4a978c0ca63e06bcf02b41d97682f0e2293dca6e3b6784ea",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/guard_runner.py": {
+      "owner": "lbe_system",
+      "sha256": "9336245d2573d68ff18b8e81ca112cc83abf51dc1492d9a4b5bef97a70a644c8",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/investigation_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "f7228e74c6eeba8eea66c33635fde14c054c3f728c0cb1b85392b89ee4a30bff",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/invocation_adapter.py": {
+      "owner": "lbe_system",
+      "sha256": "1fa5a0d0c6e09607708600fc5ff23d6aa0975fa0e0359b002a725adcfc7d7cdd",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/__init__.py": {
+      "owner": "lbe_system",
+      "sha256": "226a8d66a8cc1d58c95a7c373e5d69bf6fb04efb874403e4fa50b82fd324b43b",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/compaction.py": {
+      "owner": "lbe_system",
+      "sha256": "b4b17ea160d8d9bb3865d50f4e503519d27437b8f832e7d4298a65d0309d9f3f",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/completion_contracts.py": {
+      "owner": "lbe_system",
+      "sha256": "78515cc2f99e6e3d607f9cc7688a93c95a59b684f4ac97d4ed9738a2a91e2385",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/completion_evidence.py": {
+      "owner": "lbe_system",
+      "sha256": "edd787f3c3c08c2c27931c59a576397a75d3158d9a422125ba8180830a0a9c38",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/context.py": {
+      "owner": "lbe_system",
+      "sha256": "9182c00f9f6a87f40f37fe67b741721aafa74eedfb996735d337430697551714",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/integration.py": {
+      "owner": "lbe_system",
+      "sha256": "7e970606c4f10f8aa317413e4cdc2e7fbba0a28f194e92e4f2daf30c6e650ebf",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/memory_schema.sql": {
+      "owner": "lbe_system",
+      "sha256": "a1dd5b9b70aefa5b227bd5da2e52e7df8d726852c451256fcdfdd8fcd41c4689",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/models.py": {
+      "owner": "lbe_system",
+      "sha256": "6123ae4503c1deb3a1649f160e79891fda20dff26c5285c5498ca10bc2760922",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/operational_history.py": {
+      "owner": "lbe_system",
+      "sha256": "1e603d0716adecd7caaa3013ba2fbb475fc24db8ae1f597a6185fba262784c0e",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/promoter.py": {
+      "owner": "lbe_system",
+      "sha256": "7c8f25c47c62c96a06dc1c76a3146cffe1b24b19d0c3f179ed1fa24b94f1969d",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/memory/store.py": {
+      "owner": "lbe_system",
+      "sha256": "51b9b9b1548d02e7e75a19a72d9c7b7e414fb17b40d608ee89f13c1c413ddd59",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/module_registry": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/lbe_guard_inspector/module_registry/__init__.py": {
+      "owner": "lbe_system",
+      "sha256": "42e1ab1d613a9daa686445813c97aae98bbcdfed99dec505b985ce1af7885f04",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/module_registry/models.py": {
+      "owner": "lbe_system",
+      "sha256": "b2e3628b49ebac4d0323202f93d988dde6bfe995ceac0257b02dba5fbbf6d303",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/module_registry/store.py": {
+      "owner": "lbe_system",
+      "sha256": "b32a6fe1186daba9fe84f1e72e8d77ec79e9486f46e2dc7b05bfcc3f22ce8ac1",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/module_registry/watcher.py": {
+      "owner": "lbe_system",
+      "sha256": "fde582a39b4a948905167107c22054e5c42d174207ed5638033f4b1eab0bbf06",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/module_registry_vertical_slice.py": {
+      "owner": "lbe_system",
+      "sha256": "141b687d27446b8c6ab4371b5f8285fa408a5e2556a1d967e95c89a741b3ef45",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/openai_compatible_event_adapter.py": {
+      "owner": "lbe_system",
+      "sha256": "bef76bcc8d897ae614bdfee60a89c9fd5aec1d6a3208987d802ba32169a3b10f",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/persistent_turn_control.py": {
+      "owner": "lbe_system",
+      "sha256": "04563299fb774e3f3e8db69b71c0edab4aec2e4a0194a628a408f512fdc23685",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/product_entry.py": {
+      "owner": "lbe_system",
+      "sha256": "f0d7779723ff85847d01dcda677ba1f07a4c5d479c29fdbf4614a7874624916b",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/professional_capabilities.py": {
+      "owner": "lbe_system",
+      "sha256": "49df928cf5d229037e676aab22490a395661413fdefd529514d0e4108cef9e8e",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/professional_provider_events.py": {
+      "owner": "lbe_system",
+      "sha256": "d4bb1f9a0c00c3db83f3b9721c093de4480a4bee3fbea18bac71622f2a482251",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/professional_transcript.py": {
+      "owner": "lbe_system",
+      "sha256": "469a808c5701ae4025d73654c6dd13db0aa2344c435c712057ee24602080e831",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/project_profiler.py": {
+      "owner": "lbe_system",
+      "sha256": "d8d76635b6992d06434f39ba82340b5d698a73511ede588f665b5ef5ecad8cf7",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/project_snapshots.py": {
+      "owner": "lbe_system",
+      "sha256": "b0b7bb0acfca2d69ded14f17ad384c85d439cd8ff8fbb8f32e87dec92dd9564c",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/proposal_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "a294a3d602f382c2058f9982335e78ee57a58682eb7e91fced735fec588701e3",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/provider_capability_discovery.py": {
+      "owner": "lbe_system",
+      "sha256": "0db0d48afc1d3797feca871127e33ceed8ce60aea41a4e55e1cebfb54e96046b",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/provider_continuation.py": {
+      "owner": "lbe_system",
+      "sha256": "4b9f881d308949fc1e14ca042aeb052233544c6a9bcb46a72f5d302c8454a114",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/provider_event_history.py": {
+      "owner": "lbe_system",
+      "sha256": "689958a9c7c8fb16d210848e501152a8447a82738a40419b19b35a1acc0551df",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/provider_health.py": {
+      "owner": "lbe_system",
+      "sha256": "ebcd885729220c52720f4e8dcf7b91ddb70d1470a891fe20ee77312411b0dcec",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/provider_registry.py": {
+      "owner": "lbe_system",
+      "sha256": "a68fbfea7462923f743d391d069ecaaebf858c5ca0490c5e6855cc107d5f47bf",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/provider_turn_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "037f68ea9e805478c21b4d5342827d1a8e5ef95c9e3c7eb212a0d5454668cc0d",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/read_only_exports.py": {
+      "owner": "lbe_system",
+      "sha256": "117ae6a9f472790868772fb6b20562939dbcb3870b2fbacdf44391aba601d421",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/reasoning_config.py": {
+      "owner": "lbe_system",
+      "sha256": "1658e81da4b90545d170d06ec0def755c05e8926f897af7c0acccf08a338de9b",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/reasoning_contracts.py": {
+      "owner": "lbe_system",
+      "sha256": "96085eb176818de50802746bb848185c3624764fa0524b47183d7fadb3278698",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/reasoning_guard_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "ae98747e298a51dc906df589022527dd97c58fe86e72e71b7829c77dc596fd10",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/reasoning_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "ded1bd9d4956d696e7dad72a4d6cdd76166c8c3d7d45f754e3d990782ddf6604",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/reasoning_provider.py": {
+      "owner": "lbe_system",
+      "sha256": "7360376d90aaa2582b9d6beb15438147aa700584e1edc575314d6b518ed9632c",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/reasoning_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "e50fb56f7bc06ef806b99746679d7de26b63c8713474748894f29e777fce6a9e",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/recovery.py": {
+      "owner": "lbe_system",
+      "sha256": "9268e12135f38b6b46d42a7bde82e255bd88c9f44057ffbbb813fce711822f74",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/registry_inspection.py": {
+      "owner": "lbe_system",
+      "sha256": "bedb3a57687828c06c21226d89db82d111021676fb992fc70b9ec2d0718c4eea",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/request_controller.py": {
+      "owner": "lbe_system",
+      "sha256": "7ed163982072d536b36fb4a22c305e5bfc4a65bc6f029bfc7b41415c37c37aed",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/rule_gatekeeper.py": {
+      "owner": "lbe_system",
+      "sha256": "fd4029b84dc4f466dcc4bdbd8af103bbbd304605639fa908c21fa1528c5edc45",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/agent_guidance.py": {
+      "owner": "lbe_system",
+      "sha256": "2c807a2c9f80121655620d5a2674caa9115ae5a14c915a1b66fb2a9cd0a9f84f",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/authorization_resolver.py": {
+      "owner": "lbe_system",
+      "sha256": "03c59f78a922c933429926021f336b8553d2f87b9d633b06283944f46e4d1f09",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_stdio_bridge.py": {
+      "owner": "lbe_system",
+      "sha256": "92e0eff862579ea31ee2a62c320bc8b5f79ad9989eaea5f1c2521a4c89ea7257",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_stdio_protocol.py": {
+      "owner": "lbe_system",
+      "sha256": "3324b7fe1d11bf8046a4019d8743f87ddba390b2c94cdf3db7111d3585291d31",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_worker": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/package-lock.json": {
+      "owner": "lbe_system",
+      "sha256": "a2d36eac1e930a1fc567b5d98dbbe55e5b215ad289c1584a26825a62e36b2d93",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/package.json": {
+      "owner": "lbe_system",
+      "sha256": "603f031aa658d35f0e285b2b691b0298779bfb08b3bd7d9ed21deed9bdf9e42e",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/worker.mjs": {
+      "owner": "lbe_system",
+      "sha256": "d936b4a76287a25a3853fff4fd042aba41b7d572391bf90f33632b28eebe4881",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/completion_evidence_producers.py": {
+      "owner": "lbe_system",
+      "sha256": "493bfec290a02f2a483d6754f657d070d3c90d669fca65d2274e910676275752",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/completion_gate.py": {
+      "owner": "lbe_system",
+      "sha256": "40fa4ee65c49d7df487b19b42eca28eb862a59b44abd76202bdc030a511cf02c",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/completion_promotion.py": {
+      "owner": "lbe_system",
+      "sha256": "22f3e16a710ed570c9743f58f32bcd3ba310f1c94e2d4717c0b6540be8e6667b",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/completion_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "1a6bd4ce06bc569c44eb47ddf6d75c224d5180d75bb7e69e91fb1a451ffb3f6a",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/context_assembly.py": {
+      "owner": "lbe_system",
+      "sha256": "00f708819167fdc9e9181c356fb4d8f70c4c582bc53dab5427728cb746e79211",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/external_capabilities.py": {
+      "owner": "lbe_system",
+      "sha256": "41285a07f7f6a0f09a94a6fc87a46f4fe6733e5b0d2ae517647e75c4ba09c84a",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/governed_coding.py": {
+      "owner": "lbe_system",
+      "sha256": "deab1731b28428c3a7db46db4f0aa6608080d640bb3e3398093a03c6e7041be4",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/installed_capability_registry.py": {
+      "owner": "lbe_system",
+      "sha256": "186b8deb07751d03feb9ebcb852a4217e209e8cb00297620ca6b14421169f304",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/mode_controller.py": {
+      "owner": "lbe_system",
+      "sha256": "c80b5ef6bb560befdca2e3d69de038bad7d453797a4a037a0fa1e5a75eb58762",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/process_events.py": {
+      "owner": "lbe_system",
+      "sha256": "f2ddaf357e328878ba02871f7b1c41cba16899a0998a9c5e4a80c47072c38d01",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/task_completion_policy.py": {
+      "owner": "lbe_system",
+      "sha256": "b3268e7874180087c76645ce83734b26c1a9b83195dcb8ce49d1eb2302bd1703",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/tool_orchestration.py": {
+      "owner": "lbe_system",
+      "sha256": "20ead29767867920f2414a5d5ee7c81219fc90454829c5fffd689e698ae2e58e",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime/validation_command_policy.py": {
+      "owner": "lbe_system",
+      "sha256": "9f95056953ab1668075f3d5fe806a7e88c943a59b6f6d6cecae4c670c0353c56",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime_confirmation.py": {
+      "owner": "lbe_system",
+      "sha256": "6bc48cfc2ec0ef0abddf9aa3d36e9a46979cf06dfe555941872aa9d3a5eadcc4",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime_integration_profile.py": {
+      "owner": "lbe_system",
+      "sha256": "14b12c6c0917f069eece153aee9cc1ba203cdaa4fcb8c01ea99a18b70e10adc3",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/runtime_slice.py": {
+      "owner": "lbe_system",
+      "sha256": "d352f0a2ade7e600db9e5cef4e157ace1472d7cbeb54442a85584bd1852b10df",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/server.py": {
+      "owner": "lbe_system",
+      "sha256": "9809daf673d6747a61737a607c283e8cd22672e2987c7e61ef57298a560a5776",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/session_lifecycle.py": {
+      "owner": "lbe_system",
+      "sha256": "b80895bb1df7d3d6c439cf9d499d165cc9c793dacdf602a9704e4f26f78882d9",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/session_memory_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "79cffe7f7966d56698cdef2afd09e32fc797965f1e66c28e20bca3167701a34e",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/textual_tui.py": {
+      "owner": "lbe_system",
+      "sha256": "1b14ad8a97516657b94c5a77ac09484c5a9750018b07603afc11aafdb33ea760",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/user_state.py": {
+      "owner": "lbe_system",
+      "sha256": "019568d69c486a71d8f7a862c789c61c31a0225e6478e0de3894da95d9ffd8cb",
+      "type": "file"
+    },
+    "lbe_system/source/lbe_guard_inspector/workspace_identity.py": {
+      "owner": "lbe_system",
+      "sha256": "ddc7e6f0a5a93adf783505724b90de390b68a7b555d775cbfccc9f7b3d696248",
+      "type": "file"
+    },
+    "lbe_system/source/migrate_legacy_state.py": {
+      "owner": "lbe_system",
+      "sha256": "35eb4844b712990a2e8fdfeedeaba60f9aa37ca595a3d77cd6ddf73ff9064791",
+      "type": "file"
+    },
+    "lbe_system/source/pyproject.toml": {
+      "owner": "lbe_system",
+      "sha256": "a97f3f9fb9b339cb9a425ee252c76ae000407452dc7144d82a02192c5a4a9268",
+      "type": "file"
+    },
+    "lbe_system/source/reasoning-provider.example.json": {
+      "owner": "lbe_system",
+      "sha256": "47761efa1a5ceb9b473ebb50a61f88fdc850e55c88422db9e13f2e1b1dc8a2e1",
+      "type": "file"
+    },
+    "lbe_system/source/requirements.txt": {
+      "owner": "lbe_system",
+      "sha256": "7cec36767a68a1cd86c30690e5cce070466f2f7ae619f5b7a11434b13ae0bef7",
+      "type": "file"
+    },
+    "lbe_system/source/rules": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/rules/cep.py": {
+      "owner": "lbe_system",
+      "sha256": "c21a0e96139bc97e296c385921c3c0a30f618f165e4dacf550996ebebc002968",
+      "type": "file"
+    },
+    "lbe_system/source/rules/cep_callback.py": {
+      "owner": "lbe_system",
+      "sha256": "4bd709c363792d6d3524df08b3b8d56cb707f0919d7063d2394893c078411e71",
+      "type": "file"
+    },
+    "lbe_system/source/rules/generic.py": {
+      "owner": "lbe_system",
+      "sha256": "8e596e0d9728ec75619f6ce203a4ab2bb6fef01f7fd58f6a376412fd2cdee24b",
+      "type": "file"
+    },
+    "lbe_system/source/rules/module_registry.py": {
+      "owner": "lbe_system",
+      "sha256": "998028194a59bbcf91cb21bbeb48f9e2e364b8e235dc420f33776ab5406a1c09",
+      "type": "file"
+    },
+    "lbe_system/source/run-tests.ps1": {
+      "owner": "lbe_system",
+      "sha256": "2e8988a4ebb3d04d90323aaf12e70c714e3e2d7ade404d38ba03569bc8967875",
+      "type": "file"
+    },
+    "lbe_system/source/schemas": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/schemas/authority_ownership_evidence_package.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "a545ad203c5b6122d902235e3c3e1e04c4976524ca2b2f686ab8590bacf1f781",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/authority_ownership_request.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "1f478963b936bc192571d889eef4f0b4e65ce62ce9fd0a7f3deb48cc1ab7e107",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/authority_ownership_result.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "0abc2604b170f403b9fdf584056fea8513f090061df76cca2b018760cf4684ae",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/evidence_package.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "190e674bfb5b5eca2607d212ea6f4018a11fad8507bf7f8cb115c2bd0a64e45c",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/guard_request.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "eb312cef0a093becf5d3891c3e1dbb1a4249f11564bb008e0d25dacdd02cfec9",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/guard_result.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "2c67b4daaf8f290a0694a28ef7baeaa4aa25d9d0723a4a4c81f3bcdf7d462111",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/project_truth_projection.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "cd24d5bcb48d144696d388d1fc42f2f94a089b375c3c911f565c5e4c34fc6e5c",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/projection_error_envelope.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "93de35d136903cb361960b6e4cedf70d706f9abc6e6ca5ec6c3291544e6ea778",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/protected_checkpoint_eligibility.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "4eb0a65ffea30eb6accdc894d8e93d0f2961c8fe92fb3e50cbf9d683c3889d3b",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/provenance_projection.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "f81cc4e661626b2d9165a1af6f9229eeeecef83360540f998b628c31d3d901b0",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/reference": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/schemas/reference/lbe_agent_blueprint": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/schemas/reference/lbe_agent_blueprint/README.md": {
+      "owner": "lbe_system",
+      "sha256": "04499dc9b6d983acf85e3eab02d369a6babd0bab4daa7b1bad45d98e52abbd41",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/reference/lbe_agent_blueprint/project_profile.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "4ae0242cb2e7b1a30b62b5b69230ee7c2a8e10a65f0a83eb1bdd3ebff0c658a3",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/reference/lbe_agent_blueprint/tool.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "d9aaa71081d417391d1d47c843f7fd2c4c607b44ce43aed952625b384fe4f0ff",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/rule_proposal.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "d84dc713fb9a67847668978f86e1bb3086da255d264fbb724fb2027975ee97e3",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/rule_proposal_decision.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "a6e29e9baf72202c7afa0f06e39dc77daf01ab8e6ad33bdb41b6bd8c8eb3eb93",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/session_context_projection.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "890e031dbaf254153f1ef47e5d7b0f65f69c13a8c3546d77e267436cb478f966",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/task_record.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "4ba7afc9ed26bd4a6dfa4daf9ab3120ba81954cebba712ea2ea3d071ee61c3b4",
+      "type": "file"
+    },
+    "lbe_system/source/schemas/validation_projection.schema.json": {
+      "owner": "lbe_system",
+      "sha256": "eb15b05fc4834cdac6a8e70c3373e5f39e78682efb16b385c5c18ed6ec38f55a",
+      "type": "file"
+    },
+    "lbe_system/source/scripts": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/scripts/check-implementation-gate.py": {
+      "owner": "lbe_system",
+      "sha256": "3dee1ef9fe7235e36689145af6db25688d0bc2a59f9b8273b55cb3620a19271f",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/enable-workspace-lock.ps1": {
+      "owner": "lbe_system",
+      "sha256": "42e34c5f4789a20817d480a082d6c00087877c5f38aaa87fcd3dbc691f759766",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable10_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "278f930650799b902a67514a719d035f967fb2ba352a123848a078242c48da93",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable11_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "6cbee31dd94e33fc395c765919784b8c066dfb209d6037ac375fc8cc641a5d10",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable12_header_diagnostic.py": {
+      "owner": "lbe_system",
+      "sha256": "0819aaada55705d6dcc57fb8b5b33c9551ff26b74c67d0583a1d5b34d4585b56",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable12_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "4fe442754c9c81bd1833de2ee093ea7e6821a299929118936165fb62298fea27",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable13_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "e28bf6277b6b2ea58c4103f9fe90f21fb041dc422e118c535092f630e7af3df0",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable13_validation_pipeline.ps1": {
+      "owner": "lbe_system",
+      "sha256": "9ff7b4089c0eef6acd2897a78cc44b02546c4c2c1fb15a00476d0b8527253cb8",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable3_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "9522f54d17fc3f4d1dba066b2339b40229e835d5ca629c4a9f0b058292bcebf2",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable4_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "8cb705ca12278c9613aadbcc8fd51555ad17c11934c233bb0b78f6703906dddd",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable5_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "8d7d96b27ed6d236dbbe3b72dc31de2fecff98bfb3620410b30d0f6ef29fd94b",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable6_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "9f49b65d741874046b574ce5e1dc65e63286bf03464b806cf33b75449e4e6d32",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable7_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "84369127d719f3a786013211cbab44fcb1086ab8d50fb6010ed6b6d2f49034aa",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable8_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "7aaf490f544dafb2382b6c03c3bf621807ec1d8abd32396dc8640ed9abe9efc6",
+      "type": "file"
+    },
+    "lbe_system/source/scripts/r7_observable9_installed_probe.py": {
+      "owner": "lbe_system",
+      "sha256": "e23d634bfde67b720b10814dfb2fbfab3a1f6f19e98c3bcd38a0a9c09ac68ded",
+      "type": "file"
+    },
+    "lbe_system/source/server.py": {
+      "owner": "lbe_system",
+      "sha256": "e2a1c6b79ed7aa263e5170fb54c6ff439e7e2d9015970c15e98cf693255eb324",
+      "type": "file"
+    },
+    "lbe_system/source/start-evidence-endpoint.ps1": {
+      "owner": "lbe_system",
+      "sha256": "877322105929f02131f7144df287d01c62bd36a6df1932adbc68d9302daedcc6",
+      "type": "file"
+    },
+    "lbe_system/source/start.ps1": {
+      "owner": "lbe_system",
+      "sha256": "d751840c2f5f358889e844556df50b992339aded27dce767925cf091addf6e23",
+      "type": "file"
+    },
+    "lbe_system/source/tests": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/tests/test_agent_guidance.py": {
+      "owner": "lbe_system",
+      "sha256": "e8cd1b390375384df16bb18fa79cab5323dd593f3e5ac9e8881011777a079344",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_agent_integration.py": {
+      "owner": "lbe_system",
+      "sha256": "4d301f031f5e878c08ebcfea9021d42c86cef7c61815fd8218990ff20dff2a53",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_audit_controller.py": {
+      "owner": "lbe_system",
+      "sha256": "556308b42b988ea7355df32570caaf788ebdba94e4e28a54498878962d13f77b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_authority_ownership_contract.py": {
+      "owner": "lbe_system",
+      "sha256": "8f035f722195d51179736c81a48340810fd06aaf69d4ad671395d6114aeb2114",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_authority_ownership_evidence_extractor.py": {
+      "owner": "lbe_system",
+      "sha256": "2b9690b06c1ad46a8be6b77b23706344ac673760ebcb13a6eb312b86a74c587c",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_authority_ownership_inspector.py": {
+      "owner": "lbe_system",
+      "sha256": "674f19eddbb4a10418bd6d2d6b5d4e92de3d81c7873a682ff4bd37bc0ba3b798",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_authority_ownership_schemas.py": {
+      "owner": "lbe_system",
+      "sha256": "a48e99f5904af6227f4836b62aed5fc4908b4f238542146cb9ed79800e38e35e",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_authorization_resolver.py": {
+      "owner": "lbe_system",
+      "sha256": "f01de31d8dd7014ba8a6eda916bf88889165c2bd60f275cdab96bebe20ca337a",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_background_provider_turn_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "5ff086237aa9f585008436b00f49ceb4ea265496a75013a3eb95786705313465",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_behavior_contracts.py": {
+      "owner": "lbe_system",
+      "sha256": "83f043fccc8b44d9b995622762b54e945467299861a4e24b9efc440c62e0e782",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_birdeye_mcp_adapter.py": {
+      "owner": "lbe_system",
+      "sha256": "2077a5b7cabe14c0ff04172d0ea68b97b47a090fc1da1e4e31c7307b57e5dee8",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_callback_http_endpoint.py": {
+      "owner": "lbe_system",
+      "sha256": "f26c1f7ea99afc821261ff9d9ea9cd399e033485c8448bb8978d311fe89a6746",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_callback_vertical_slice.py": {
+      "owner": "lbe_system",
+      "sha256": "4e5dd300dc1d75cf04c0d1e7c3d4e4f33f9a8e21ff182d027c62b8ead4234871",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_callback_vertical_slice_end_to_end.py": {
+      "owner": "lbe_system",
+      "sha256": "1eecd56e712c6c36906b910d1fa3bf790830a39cdea6aa71533bd36163789a0e",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_cep_callback_guard.py": {
+      "owner": "lbe_system",
+      "sha256": "0fe6c588cee380e94b74bc11a01a7586652ff43b4707ac1bc2d4709ac795296b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_cep_guard.py": {
+      "owner": "lbe_system",
+      "sha256": "8fa4113b2208705c6c6eea9442e47a065a56fb2bb2f6e4fd042c1af410577a98",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_checkpoint_eligibility.py": {
+      "owner": "lbe_system",
+      "sha256": "5f00f74b3cd4243ebb12064c8074375f860b6376e51e31652f990b658b758e0b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_cli.py": {
+      "owner": "lbe_system",
+      "sha256": "271e6674dfd9b446aa85ca9d2c427d423e126bbe60ccdc7040fda94f19776216",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_cli_c4.py": {
+      "owner": "lbe_system",
+      "sha256": "683841f7991197a08fb8b0d17e7f54f33810421a109447e7bf30eafa1b1a1a8c",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_cline_stdio_bridge.py": {
+      "owner": "lbe_system",
+      "sha256": "768b138a1d869268759f78bee1464bc4e01cabaaba11f451c81ad7aaabec87d8",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_completion_contract_persistence.py": {
+      "owner": "lbe_system",
+      "sha256": "04f57f28d0e0a73e47fbf4a1c5c4503de1826775dfc18235934e8776b47d3efa",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_completion_evidence_persistence.py": {
+      "owner": "lbe_system",
+      "sha256": "77446decfacf19ca2b009f17fecc86ee5217ca22362713cbf6255d240b9fa2c1",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_completion_evidence_producers.py": {
+      "owner": "lbe_system",
+      "sha256": "f36c2773b24a4a8bd7033b2b67732e0a004d7ec273b8b02fdcbde9cc7308d758",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_completion_gate.py": {
+      "owner": "lbe_system",
+      "sha256": "dd21ef1319a3a0dc5d61845d35a25c9d70c45132d6747b260e6acd5876ddd2a4",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_context_assembly.py": {
+      "owner": "lbe_system",
+      "sha256": "916d2405623ac2586320cdd66f8bb1a9dce79a9315732c7a44da3d966b750b03",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_contracts.py": {
+      "owner": "lbe_system",
+      "sha256": "4d8ccf936272b1a0552681fea4ef2f634eb71fda334c9429330a3afef6e444a1",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_control_protocol.py": {
+      "owner": "lbe_system",
+      "sha256": "c44fb33daf64fb1a3dd26282a99e0fe78b3f46c7ad382106c8309b27f06fba31",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_end_to_end_proof.py": {
+      "owner": "lbe_system",
+      "sha256": "3d39b9c2ddf754d81e5f2b590a8ef3d5c0ffec9928260fe0df4c8cf39568de14",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_evidence_service.py": {
+      "owner": "lbe_system",
+      "sha256": "558a83c02f95378f9b869cc40598b961e84fd2a16678e81b3b4a55cc563f2957",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_explanation_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "b6e48b697eb7aa46eb24fa8d7970a3a70ec376cc52142df4c73beb14b1781c52",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_external_capabilities.py": {
+      "owner": "lbe_system",
+      "sha256": "47da7a00f4820c2da8ff5a859c3c55c91148666a67f03069a4646d39ee19a97c",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_first_party_reasoning_provider.py": {
+      "owner": "lbe_system",
+      "sha256": "47d1c086c1fb1fcc6dc26c7cfb587554c2af426be65d4eabe04802d76963fe06",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_generic_guard.py": {
+      "owner": "lbe_system",
+      "sha256": "6300112d6d74b3ecccb4513cf30d0a9e909d1a53500e5284d2374de5c1b1fbb0",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_governance_enforcement_and_limits.py": {
+      "owner": "lbe_system",
+      "sha256": "7b13280edc22bf5e9ff4f0bc251bb0e4e471b370b10bbf328ebb24e100ab6f5d",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_governed_coding.py": {
+      "owner": "lbe_system",
+      "sha256": "024c98c2781893a0eb0d35e7ad2c70d719163874535fb9e2cdb4b018f78ee272",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_guard_catalog.py": {
+      "owner": "lbe_system",
+      "sha256": "46dab6ce2842c86a21f2121214a937915d64eb3c8889dc8a91c29fbfb4a2639b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_guard_inspector.py": {
+      "owner": "lbe_system",
+      "sha256": "a66b1ede581d101e335d0561beb08fb82df1954eb10b1f8158d945ea44d63a06",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_guard_runner.py": {
+      "owner": "lbe_system",
+      "sha256": "4b14e1dca71217e5101c96e4bebbe813db21445f6736cf8e64d7ea5dbbb8df3b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_installed_capability_registry.py": {
+      "owner": "lbe_system",
+      "sha256": "143ecab9a5d2ea4f3a4ea7394ebdba45a8a9b39dcec7a1909dc7a275bfdfc33c",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_investigation_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "7d9eaa3a3e50cfcc4c6b66c2e05bcaeed4e25cd12aa0d1abbd33f7b225715315",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_invocation_adapter.py": {
+      "owner": "lbe_system",
+      "sha256": "b5af0f1db6815784bfa7a74183ba769a70f4f6dae160ee8478b6ffb469228746",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_local_evidence_server.py": {
+      "owner": "lbe_system",
+      "sha256": "00f72d9fd159dcbe8679f2c4f64ca837a864547ebd7607d57907ac709a0b16a7",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_memory_store.py": {
+      "owner": "lbe_system",
+      "sha256": "2c1881a57b075d549612d388edd1ce7aed8d4130d0bec062abeb9e8503e449b2",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_mode_controller.py": {
+      "owner": "lbe_system",
+      "sha256": "db5dcb479a4ce0e71cb514efe80439c0c72afe7ff7dc24c3f22a4a413585954b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_module_registry.py": {
+      "owner": "lbe_system",
+      "sha256": "333369fc0d19542aaad5108a0834aa2df433ed7215e62336d787186ac8aa3fa6",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_module_registry_guard_slice.py": {
+      "owner": "lbe_system",
+      "sha256": "8e04da75100a5bdf82468361b657331775c9717eca397f15d4f3602dd1ec310e",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_module_registry_profile_end_to_end.py": {
+      "owner": "lbe_system",
+      "sha256": "25ffaa634fd8870f0b2290a4815652668dcef66fe0d345c299351c89a17b6d3d",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_module_watcher.py": {
+      "owner": "lbe_system",
+      "sha256": "bfcca18a59837c18d4a822bb3323e1116784f2b268d111cc32e30f68cb70b007",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_openai_compatible_event_adapter.py": {
+      "owner": "lbe_system",
+      "sha256": "699633febb2fd7136f971e049cb37efbdbf9b02da63cea0b06cf6c986216d5eb",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_operational_history.py": {
+      "owner": "lbe_system",
+      "sha256": "2cb348abcd1e46b8418cecb438f3592c25bacefe356fac2ff6040ece389a80a1",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_persistent_turn_control.py": {
+      "owner": "lbe_system",
+      "sha256": "0a718f4e3187b8c6f7e3ac8da71770e63edc13ec3e98efbe1ebaced15bc58d2b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_process_events.py": {
+      "owner": "lbe_system",
+      "sha256": "303fca6db73b747597a59981b1df35466982b2f10394aa8edbaa4e440e0634fa",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_product_capabilities.py": {
+      "owner": "lbe_system",
+      "sha256": "a46b5bf077336687373b0a63bacedb55338896e4d1b636fbef17506abad9f1af",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_product_entry.py": {
+      "owner": "lbe_system",
+      "sha256": "311b8974ef6505f81095ea9b935517170d59d9b7c6a045400e937f3eb0e52718",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_professional_capabilities.py": {
+      "owner": "lbe_system",
+      "sha256": "abdff92e67556e597e077ed8a61730e716575917bab33b6019dea209698871f2",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_professional_provider_events.py": {
+      "owner": "lbe_system",
+      "sha256": "59fe8926db079960cb538b8b0b4e229ed173547e90ef8137c7905b4ff7164ee0",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_professional_transcript.py": {
+      "owner": "lbe_system",
+      "sha256": "44ce7f458f2a7443c5845ef4d7148f3610ac85c8f2a0f6e02ddf630ce52e429d",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_profile_driven_end_to_end.py": {
+      "owner": "lbe_system",
+      "sha256": "0b79ed2deb17801fb68476fad2d57f307a4a54559256f778f1209974a051a4cf",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_project_profiler.py": {
+      "owner": "lbe_system",
+      "sha256": "1be5b3219579bea98a9c46ad16e74c3857ef8f2595fb5ece7a533cdb22904cf3",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_proposal_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "82557f7910cfef095e92c2c73cd55962b57ac6056889d75fa4baaf78066b4d1c",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_provider_capability_discovery.py": {
+      "owner": "lbe_system",
+      "sha256": "c4ff0b5b40ee9be9fbb82a82d71de398212bfca4d4d540a9eeedc55e4269572b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_provider_continuation.py": {
+      "owner": "lbe_system",
+      "sha256": "f9a04b493346549b5db5a6edfdc0808b5cfdbe86c70e0a3f24791b289529b20b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_provider_event_history.py": {
+      "owner": "lbe_system",
+      "sha256": "84c365559cf3a8985a0f3573ac8ac897641bd837a60d7bb7840595f3fcf966fd",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_provider_health.py": {
+      "owner": "lbe_system",
+      "sha256": "ec41cd3fd8d3b1b38182598345794619337baa5efdad22835f4bea614bbd5f15",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_provider_registry.py": {
+      "owner": "lbe_system",
+      "sha256": "9529b7b84b064a5e161b6ab8f063249bb764361be572767011c9b235c1dfd6fd",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_provider_turn_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "2dc2830f3c318b03f213fb596e9eb93f5e2e534226cbbdc037cce3e8fc1ae700",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_read_only_exports.py": {
+      "owner": "lbe_system",
+      "sha256": "4c8a2f5010a12cca6e740c5bdb62d1da85ed965f0144156baf7da03d50302033",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_config.py": {
+      "owner": "lbe_system",
+      "sha256": "3544be435d6fe53523b28d88ac234498f8383d8613aa1d7d571291a1d402130d",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_guard_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "191789f97b730ab638351882401f3ce23d7649f4642f7992e63a0fc8df219e36",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_http_injection.py": {
+      "owner": "lbe_system",
+      "sha256": "9d6b7bc0b8da5f0af33f112455eeab81ede5bc683c97034a1974aa3cb9b388bc",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_planner.py": {
+      "owner": "lbe_system",
+      "sha256": "60fedbd06a42c92ef97c327d16fb6ed57fd3516f699205ad11320c3809bcfbd2",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_provider.py": {
+      "owner": "lbe_system",
+      "sha256": "89503426def6bfeda424af503f54adc7df8a25081419e447c70ea5b2ac09a7bb",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "cf56ad8272cf54462854a772dd7b600580deb907ff0c0ff41af9637a05156da6",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_reasoning_startup.py": {
+      "owner": "lbe_system",
+      "sha256": "32f28b94636066c39d94694544d764a3d1e311b7f41cea8a7fac4b22c81c0921",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_registry_first_inspection.py": {
+      "owner": "lbe_system",
+      "sha256": "ae2f60d1efa83252fb2782cf51568c40278f182f1f7b5f2575b458bd99c37aba",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_release_packaging.py": {
+      "owner": "lbe_system",
+      "sha256": "a73cf62372875e485d96a2fd565d3df30abc6d244683e9230dd2e4b5b2743a3b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_request_controller.py": {
+      "owner": "lbe_system",
+      "sha256": "02f29a4d18be3f8e6754b60ea1e055eda5fbb29b10a590af030e864f1b7d47d1",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_rule_gatekeeper.py": {
+      "owner": "lbe_system",
+      "sha256": "d2f8ab8cf394310a73f897406b3bfae5959ac3a813d827fa95f61ed104385a97",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_runtime_confirmation.py": {
+      "owner": "lbe_system",
+      "sha256": "ec35e1b4d425041f80b09b658709e1d52307442455981ccec0a11605dc1d3e16",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_runtime_http_wiring.py": {
+      "owner": "lbe_system",
+      "sha256": "7baf40e81218e5c3e19282592f70e7055d5512a2ac0927b17831f68ad6767c41",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_runtime_integration_profile.py": {
+      "owner": "lbe_system",
+      "sha256": "1df5141134726ff00be0254e938c7f5b1dae7d1032f96dbc8aa2dc6639e7f21a",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_runtime_recovery.py": {
+      "owner": "lbe_system",
+      "sha256": "0a94f66dc9e8018f135af202236b92cae41c268fbf1541e1306d99c4db2ff1eb",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_runtime_slice.py": {
+      "owner": "lbe_system",
+      "sha256": "be7b07fe57d2d5304391969796392b7496f9cfdafdd559660dc139aafa514f0b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_session_lifecycle.py": {
+      "owner": "lbe_system",
+      "sha256": "e1838a30ed176c0d1e512633417969494f23359d17397e43b1bec53ee2bda92b",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_session_memory_adapter.py": {
+      "owner": "lbe_system",
+      "sha256": "d22477bdfd2eef2ee2201fbac583c6206274f7c83ed6d950594cfe326138c3e7",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_session_memory_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "ed2372deb1ffe452b645411b522b8abfac67830656df3694ecb7a803569d1348",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_session_resume_runtime.py": {
+      "owner": "lbe_system",
+      "sha256": "f3b8c5d0bb8f3126ac4e9ef3b092ce00d9d0e1a2f009783acf00ddf8c12abe79",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_task_completion_policy.py": {
+      "owner": "lbe_system",
+      "sha256": "9c639f2617221ee598ba0e143985e346ceb80daea2570eed38b1836ac3f62810",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_tool_orchestration.py": {
+      "owner": "lbe_system",
+      "sha256": "6a4b2e9f41aabf1919c85fdf092921f76fabbec01debafb2a7c5f5e5e13f2ce2",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_user_state.py": {
+      "owner": "lbe_system",
+      "sha256": "9c659ed2a2890b1dcc61da92c854db087e7dc4cf770972cca39ac5a0fb72106a",
+      "type": "file"
+    },
+    "lbe_system/source/tests/test_workspace_memory.py": {
+      "owner": "lbe_system",
+      "sha256": "3694105952b64630ab9db40a6d236b5e254c696a3522337880d263a651a02ec5",
+      "type": "file"
+    },
+    "lbe_system/source/tools": {
+      "owner": "lbe_system",
+      "type": "directory"
+    },
+    "lbe_system/source/tools/lbe_product_integration.ps1": {
+      "owner": "lbe_system",
+      "sha256": "29303c5e2e83488bdc6a5d101b2e4690fa4f1ac6803bba966794ef7c6521f710",
+      "type": "file"
+    },
+    "lbe_system/source/tools/run_post_fix_acceptance.py": {
+      "owner": "lbe_system",
+      "sha256": "995f79b157f37d819593141924c706503630aadea1bf98aad5a4485e76d78afe",
+      "type": "file"
+    },
+    "lbe_system/source/trace.ps1": {
+      "owner": "lbe_system",
+      "sha256": "2346812dfdb87c62c5466de95eaa4e83e0ba7d94a20b085d12d0311326882bb3",
+      "type": "file"
+    },
+    "lbe_system/source/verify.ps1": {
+      "owner": "lbe_system",
+      "sha256": "6d8930c1caf4439694b84e943007ee6ab3c1106229410bbdc990b06b6e858c5a",
+      "type": "file"
+    },
+    "pytest.ini": {
+      "owner": "root",
+      "sha256": "82f44723b8e9514f29f0d985e6f3b697376a0467f732e1bdc8246586171467e9",
+      "type": "file"
+    },
+    "source": {
+      "owner": "source",
+      "type": "directory"
+    },
+    "source/adapters": {
+      "owner": "source/adapters",
+      "type": "directory"
+    },
+    "source/adapters/browser_mcp.py": {
+      "imports": [
+        "base64",
+        "hashlib",
+        "json",
+        "pathlib",
+        "source.adapters.browser_tool",
+        "sys"
+      ],
+      "owner": "source/adapters",
+      "sha256": "055870eddefeb73c1ca37982eaba564817370d7c647ca0ab669ba6c27296adad",
+      "type": "file"
+    },
+    "source/adapters/browser_tool.py": {
+      "imports": [
+        "argparse",
+        "base64",
+        "hashlib",
+        "json",
+        "pathlib",
+        "sys",
+        "time",
+        "urllib.error",
+        "urllib.parse",
+        "urllib.request",
+        "uuid"
+      ],
+      "owner": "source/adapters",
+      "sha256": "1f203d01f0e08f437ddbe507ccd2e2ab29fd45832a01ca1f46bbf2d5f3e081b0",
+      "type": "file"
+    },
+    "source/adapters/chatgpt_share_extractor.py": {
+      "imports": [
+        "__future__",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "tempfile",
+        "urllib.parse",
+        "urllib.request"
+      ],
+      "owner": "source/adapters",
+      "sha256": "e1750a7375802735c9d0f3d9bfb7d28d00cf2ff997261f06dc32b8a0990296ba",
+      "type": "file"
+    },
+    "source/adapters/desktop_adaptive.py": {
+      "imports": [
+        "PIL",
+        "__future__",
+        "hashlib",
+        "io",
+        "os",
+        "pathlib",
+        "re",
+        "time",
+        "uuid"
+      ],
+      "owner": "source/adapters",
+      "sha256": "df8d7c2fa4bb6a5f3fa606c3817bf30787535d851443d73b5058c1fd3cd37211",
+      "type": "file"
+    },
+    "source/adapters/desktop_surface.py": {
+      "imports": [
+        "PIL",
+        "__future__",
+        "argparse",
+        "base64",
+        "ctypes",
+        "hashlib",
+        "io",
+        "json",
+        "os",
+        "sys"
+      ],
+      "owner": "source/adapters",
+      "sha256": "f780cc8920b5c6b6fddf7d3f04b0c15861165cfee6e4dae6f3f549f985647209",
+      "type": "file"
+    },
+    "source/adapters/image_delivery.py": {
+      "imports": [
+        "__future__",
+        "base64",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "tempfile",
+        "typing",
+        "uuid"
+      ],
+      "owner": "source/adapters",
+      "sha256": "2e13fe5f9f2f1f6577e391df0da7bb28eb5ccdd3c34a8a7101cadd92f37d9571",
+      "type": "file"
+    },
+    "source/adapters/image_generation.py": {
+      "imports": [
+        "__future__",
+        "json",
+        "os",
+        "source.adapters.image_delivery",
+        "urllib.error",
+        "urllib.request"
+      ],
+      "owner": "source/adapters",
+      "sha256": "7cdb97c7222af8b12bdc0c5ef8c5c4a98713ce3e306c5325b56f33e180a195b7",
+      "type": "file"
+    },
+    "source/adapters/linear_gateway.py": {
+      "imports": [
+        "__future__",
+        "getpass",
+        "json",
+        "os",
+        "pathlib",
+        "urllib.error",
+        "urllib.request",
+        "win32crypt"
+      ],
+      "owner": "source/adapters",
+      "sha256": "2582ff3bdbfb5e3a571795234bad7381cd0136f82cb8d30c3dd51e34ecf24c12",
+      "type": "file"
+    },
+    "source/adapters/llm_gateway_bridge.py": {
+      "imports": [
+        "__future__",
+        "asyncio",
+        "httpx",
+        "json",
+        "os",
+        "pathlib",
+        "psutil",
+        "socket",
+        "sqlite3",
+        "starlette.requests",
+        "starlette.responses",
+        "subprocess",
+        "win32api",
+        "win32con",
+        "win32job"
+      ],
+      "owner": "source/adapters",
+      "sha256": "9b3899436239c77839ece5ffd16ed697dd1b9e2261d32666761399cb2be37977",
+      "type": "file"
+    },
+    "source/adapters/machine_ssh_target.py": {
+      "imports": [
+        "__future__",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "socket",
+        "subprocess",
+        "typing"
+      ],
+      "owner": "source/adapters",
+      "sha256": "55b3756ed255e0527e28132ee71964c96141daa2ade00a5e5455fbe7e5d69239",
+      "type": "file"
+    },
+    "source/adapters/remote_transport.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "datetime",
+        "hmac",
+        "json",
+        "os",
+        "pathlib",
+        "secrets",
+        "socket",
+        "subprocess",
+        "sys",
+        "threading",
+        "time"
+      ],
+      "owner": "source/adapters",
+      "sha256": "82c3ae63f7644968276ae0de39a404a20132a7ff01f6627bf85e6fd1dfaccdd0",
+      "type": "file"
+    },
+    "source/control": {
+      "owner": "source/control",
+      "type": "directory"
+    },
+    "source/control/app_gateway.py": {
+      "imports": [
+        "__future__",
+        "asyncio",
+        "atexit",
+        "dataclasses",
+        "httpx",
+        "os",
+        "pathlib",
+        "socket",
+        "source.control",
+        "source.control.control_center_api",
+        "starlette.requests",
+        "starlette.responses",
+        "starlette.websockets",
+        "subprocess",
+        "time",
+        "typing",
+        "websockets"
+      ],
+      "owner": "source/control",
+      "sha256": "67747b809a7d11f60d883d432b24e2e5a961a7ea9d131922154e66be1c0f7af2",
+      "type": "file"
+    },
+    "source/control/control_center_api.py": {
+      "imports": [
+        "__future__",
+        "asyncio",
+        "datetime",
+        "hashlib",
+        "hmac",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "socket",
+        "source.control",
+        "source.evidence.execution_evidence",
+        "source.mcp",
+        "starlette.responses",
+        "subprocess",
+        "tempfile",
+        "time",
+        "urllib.request"
+      ],
+      "owner": "source/control",
+      "sha256": "8d9ae06c987ef24457daa666622570b737370d68667d2cb2a445ba86b3d4617a",
+      "type": "file"
+    },
+    "source/control/control_center_modules.py": {
+      "imports": [
+        "__future__",
+        "agent",
+        "asyncio",
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "socket",
+        "source.adapters",
+        "source.control",
+        "source.core.project_ledger",
+        "source.mcp",
+        "source.workspace",
+        "starlette.responses",
+        "subprocess",
+        "sys",
+        "time",
+        "typing",
+        "urllib.parse"
+      ],
+      "owner": "source/control",
+      "sha256": "fe85780c3203488bc5290b56c4255a98b23d1eb3d509ada5ce0c98f8d30bda6b",
+      "type": "file"
+    },
+    "source/core": {
+      "owner": "source/core",
+      "type": "directory"
+    },
+    "source/core/loop_registry.py": {
+      "imports": [
+        "__future__",
+        "datetime",
+        "json",
+        "os",
+        "pathlib",
+        "threading",
+        "typing",
+        "uuid"
+      ],
+      "owner": "source/core",
+      "sha256": "869a4a67d90028766cdd314a6a5e50801f1ed020160da40445c848f021e910e4",
+      "type": "file"
+    },
+    "source/core/project_ledger.py": {
+      "imports": [
+        "__future__",
+        "contextlib",
+        "cryptography.exceptions",
+        "cryptography.hazmat.primitives.asymmetric.ed25519",
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "sqlite3",
+        "threading",
+        "typing",
+        "uuid",
+        "winreg"
+      ],
+      "owner": "source/core",
+      "sha256": "0c11eb8bdf9f82e37ab138c8ef1a85039ac5e616603764107a546ad7f072f49e",
+      "type": "file"
+    },
+    "source/evidence": {
+      "owner": "source/evidence",
+      "type": "directory"
+    },
+    "source/evidence/birdeye_activity_monitor.py": {
+      "imports": [
+        "ctypes",
+        "datetime",
+        "json",
+        "pathlib",
+        "tkinter"
+      ],
+      "owner": "source/evidence",
+      "sha256": "9306669576dae49793e8cc920274c161941a32b8a3cf5489e1370475ff76c534",
+      "type": "file"
+    },
+    "source/evidence/evaluation_contract.py": {
+      "imports": [
+        "__future__",
+        "hashlib",
+        "json",
+        "pathlib",
+        "typing"
+      ],
+      "owner": "source/evidence",
+      "sha256": "c985da9a0d01df115fc2e28b7a5f93670c383d3db19c2304bb5e2f910e7263f5",
+      "type": "file"
+    },
+    "source/evidence/execution_evidence.py": {
+      "imports": [
+        "__future__",
+        "dataclasses",
+        "datetime",
+        "hashlib",
+        "json",
+        "lbe_guard_inspector.runtime.completion_gate",
+        "os",
+        "pathlib",
+        "re",
+        "source.core.project_ledger",
+        "source.evidence.evaluation_contract",
+        "sqlite3",
+        "stat",
+        "subprocess",
+        "threading",
+        "time",
+        "typing",
+        "uuid"
+      ],
+      "owner": "source/evidence",
+      "sha256": "8b89077465a822337a18544abbe410b1a7ba486cd21a32a2d175b49a84e4c2f8",
+      "type": "file"
+    },
+    "source/indexing": {
+      "owner": "source/indexing",
+      "type": "directory"
+    },
+    "source/indexing/birdeye_projection.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "dataclasses",
+        "datetime",
+        "json",
+        "os",
+        "pathlib",
+        "subprocess",
+        "sys",
+        "typing"
+      ],
+      "owner": "source/indexing",
+      "sha256": "b20a2512f4983c071643b03c296274ba7777e4ecc70c6a1905733a0e00dafc94",
+      "type": "file"
+    },
+    "source/indexing/birdeye_watcher.py": {
+      "imports": [
+        "__future__",
+        "agent",
+        "argparse",
+        "fcntl",
+        "msvcrt",
+        "os",
+        "pathlib",
+        "source.indexing.eye_database",
+        "source.indexing.eye_query",
+        "sys",
+        "time",
+        "uuid",
+        "watchdog.events",
+        "watchdog.observers"
+      ],
+      "owner": "source/indexing",
+      "sha256": "a112af9f5006d2cbcede356ffc0fb59186a42ba202b1026a676863976724882e",
+      "type": "file"
+    },
+    "source/indexing/eye.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "json",
+        "pathlib",
+        "typing"
+      ],
+      "owner": "source/indexing",
+      "sha256": "714dd49963a7830a4808e86cf4900ca9d43880cb25dd8e2f7fcff93add73f80e",
+      "type": "file"
+    },
+    "source/indexing/eye_database.py": {
+      "imports": [
+        "__future__",
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "source.indexing.eye",
+        "sqlite3",
+        "typing"
+      ],
+      "owner": "source/indexing",
+      "sha256": "e3f6fcc4821ea5d5cade7d94998f7e536c1fedbedeca9ba6c207909db353c5e5",
+      "type": "file"
+    },
+    "source/indexing/eye_query.py": {
+      "imports": [
+        "__future__",
+        "agent",
+        "hashlib",
+        "json",
+        "pathlib",
+        "re",
+        "shutil",
+        "source.indexing",
+        "source.indexing.eye",
+        "sqlite3",
+        "typing"
+      ],
+      "owner": "source/indexing",
+      "sha256": "75213bd3ae2fc5af4601c0369be3a1a7c98d3a1c9f4f9f370831eeea3d727915",
+      "type": "file"
+    },
+    "source/indexing/migrate_to_eye_databases.py": {
+      "imports": [
+        "__future__",
+        "datetime",
+        "json",
+        "pathlib",
+        "sqlite3"
+      ],
+      "owner": "source/indexing",
+      "sha256": "116d33683d1e8ef8a4cd512899d48641aec2c52841e2122d8f60b222b0f62ab0",
+      "type": "file"
+    },
+    "source/indexing/oracle_index_sync.py": {
+      "imports": [
+        "__future__",
+        "base64",
+        "datetime",
+        "fnmatch",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "source.indexing.eye_database",
+        "source.indexing.eye_query",
+        "sqlite3",
+        "sys",
+        "threading",
+        "time"
+      ],
+      "owner": "source/indexing",
+      "sha256": "4328ba345b0046d2894a1d72d4d5e45855b545e80c30d7868c458896e226e370",
+      "type": "file"
+    },
+    "source/mcp": {
+      "owner": "source/mcp",
+      "type": "directory"
+    },
+    "source/mcp/loop_mcp_server.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "json",
+        "queue",
+        "source.core.loop_registry",
+        "source.mcp",
+        "sys",
+        "threading"
+      ],
+      "owner": "source/mcp",
+      "sha256": "b854ee5d4e11d1d444fe77eddb1dc1528ebd6c15ded61dd41b4ef231ee1d10ae",
+      "type": "file"
+    },
+    "source/mcp/mcp_server.py": {
+      "imports": [
+        "__future__",
+        "agent",
+        "argparse",
+        "base64",
+        "contextlib",
+        "datetime",
+        "fcntl",
+        "hashlib",
+        "json",
+        "lbe_system.integration",
+        "msvcrt",
+        "os",
+        "pathlib",
+        "queue",
+        "re",
+        "source.adapters.browser_mcp",
+        "source.adapters.chatgpt_share_extractor",
+        "source.adapters.desktop_adaptive",
+        "source.adapters.image_delivery",
+        "source.adapters.image_generation",
+        "source.adapters.linear_gateway",
+        "source.adapters.llm_gateway_bridge",
+        "source.adapters.machine_ssh_target",
+        "source.core.project_ledger",
+        "source.evidence.execution_evidence",
+        "source.indexing.birdeye_watcher",
+        "source.indexing.eye_database",
+        "source.indexing.eye_query",
+        "source.workspace.workspace_bridge",
+        "source.workspace.workspace_identity",
+        "sqlite3",
+        "sys",
+        "tempfile",
+        "threading",
+        "time",
+        "typing",
+        "uuid",
+        "yaml"
+      ],
+      "owner": "source/mcp",
+      "sha256": "8fa65d53c97fbb964211868dbbe36fea6649b2509ca21e882f20ce3b6dfb9e96",
+      "type": "file"
+    },
+    "source/workspace": {
+      "owner": "source/workspace",
+      "type": "directory"
+    },
+    "source/workspace/workspace_bridge.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "dataclasses",
+        "datetime",
+        "fnmatch",
+        "hashlib",
+        "json",
+        "lbe_guard_inspector.runtime.mode_controller",
+        "lbe_guard_inspector.runtime.tool_orchestration",
+        "lbe_system.integration",
+        "os",
+        "pathlib",
+        "psutil",
+        "re",
+        "socket",
+        "source.adapters",
+        "source.evidence.execution_evidence",
+        "subprocess",
+        "sys",
+        "tempfile",
+        "threading",
+        "time",
+        "typing",
+        "uuid",
+        "win32api",
+        "win32con",
+        "win32job",
+        "win32process"
+      ],
+      "owner": "source/workspace",
+      "sha256": "2bfa305607aa2682018bebcd9c37dd21766fe823a197f2a6f25e55e2bd6e8bfe",
+      "type": "file"
+    },
+    "source/workspace/workspace_bridge_server.py": {
+      "imports": [
+        "__future__",
+        "argparse",
+        "hmac",
+        "http.server",
+        "json",
+        "os",
+        "pathlib",
+        "source.workspace.workspace_bridge",
+        "typing"
+      ],
+      "owner": "source/workspace",
+      "sha256": "a6872f1c78a27ebb3372f67b27cea20c62d9ec2e2601cf536637393ea6d03b7f",
+      "type": "file"
+    },
+    "source/workspace/workspace_identity.py": {
+      "imports": [
+        "__future__",
+        "agent",
+        "dataclasses",
+        "datetime",
+        "pathlib",
+        "source.evidence.execution_evidence",
+        "subprocess",
+        "typing"
+      ],
+      "owner": "source/workspace",
+      "sha256": "23c291b87dd1ac16b95838932909c07055668f4a554b85196a284b0b2ec75ed7",
+      "type": "file"
+    },
+    "tests": {
+      "owner": "tests",
+      "type": "directory"
+    },
+    "tests/conftest.py": {
+      "owner": "tests",
+      "sha256": "fc56efa7883bbc0b945909035fbe2d1aea92fb83a80a99319abe384907bdb942",
+      "type": "file"
+    },
+    "tests/test_activity_evidence.py": {
+      "owner": "tests",
+      "sha256": "a607b7fde3e4ac426fe226f997718ffd7a7385aef398abb287ddd529efe0b822",
+      "type": "file"
+    },
+    "tests/test_app_gateway.py": {
+      "owner": "tests",
+      "sha256": "264935028f12016d2d0b2f0b584133d17bc571f784a410387a916d6e352b1e5e",
+      "type": "file"
+    },
+    "tests/test_birdeye_projection.py": {
+      "owner": "tests",
+      "sha256": "5baa0914b7e417604d6388ae5631684c0ba23bd8a43446c2027296ec4d675be7",
+      "type": "file"
+    },
+    "tests/test_birdeye_request_bridge.py": {
+      "owner": "tests",
+      "sha256": "1c7c0c4e507af1c46dae77b545a1f77b971bfc8c5b5f3f17adcec2203481dd25",
+      "type": "file"
+    },
+    "tests/test_bom_config_loaders.py": {
+      "owner": "tests",
+      "sha256": "e5b8285a7e7306a5f46435c8f3c08a305f28a7d156d7784f571bba23ec4d258c",
+      "type": "file"
+    },
+    "tests/test_bounded_inspect.py": {
+      "owner": "tests",
+      "sha256": "1694507963e85f3b3bde0cae8564c76165a53738117196ecdc680053739bed80",
+      "type": "file"
+    },
+    "tests/test_control_center.py": {
+      "owner": "tests",
+      "sha256": "fba9dc3c52cbf999d7dfe9af5aba06f6bdffcd964a14b2afafde79ad90cbc72d",
+      "type": "file"
+    },
+    "tests/test_control_center_configuration.py": {
+      "owner": "tests",
+      "sha256": "37a528fe15e784f3e1cf83936fcef468e6d843055d92f3c2e5459fa5609fd131",
+      "type": "file"
+    },
+    "tests/test_control_center_floating_git.py": {
+      "owner": "tests",
+      "sha256": "4848c652e1ebabc6069e8770a08cfc060dc1531e5eea2841be60ca211cf3077f",
+      "type": "file"
+    },
+    "tests/test_evaluation_contract.py": {
+      "owner": "tests",
+      "sha256": "74720ce146bd667d5e11f95ee203cb9b7f5859b273c64a3b5b0dcec940ae0c5a",
+      "type": "file"
+    },
+    "tests/test_execution_reconciliation.py": {
+      "owner": "tests",
+      "sha256": "136a46b960a6323020e54eb530b3748e8d752b4b935329ccc35cb596650326fe",
+      "type": "file"
+    },
+    "tests/test_eye_database_generation.py": {
+      "owner": "tests",
+      "sha256": "ccd71492f1c552f8640a37491c55351fb006be009529ee7acd19f37893327748",
+      "type": "file"
+    },
+    "tests/test_eye_query_bootstrap.py": {
+      "owner": "tests",
+      "sha256": "8b22fcff2079aa2c33287c18ddf6bf932a8a3f33eeffcfee91d9ed963dac848f",
+      "type": "file"
+    },
+    "tests/test_http_mcp_server.py": {
+      "owner": "tests",
+      "sha256": "bf172b2140371aceb89b2c7ceb11ebdec2de14a5098575a29b49da7168515f7e",
+      "type": "file"
+    },
+    "tests/test_indexed_search.py": {
+      "owner": "tests",
+      "sha256": "fedb5e11d168795143b4f2d9e99b9c3ecb781e66cf41221e41a20768316607a0",
+      "type": "file"
+    },
+    "tests/test_large_file_hash_coverage.py": {
+      "owner": "tests",
+      "sha256": "bbd2a0f87f47b71aab7bbab561fc494d07af0d21c7cbc78a4bb73ddc96abb681",
+      "type": "file"
+    },
+    "tests/test_lbe_integration.py": {
+      "owner": "tests",
+      "sha256": "fe38b493d6606533668069be186682aa35f68ae2e553994f7306a822528f5a2d",
+      "type": "file"
+    },
+    "tests/test_linear_gateway.py": {
+      "owner": "tests",
+      "sha256": "85ce168330efaa6fb4d998f824d88d2076e26ab3d1d74aca0d3ab13cf8ba7323",
+      "type": "file"
+    },
+    "tests/test_local_mini_package.py": {
+      "owner": "tests",
+      "sha256": "44e9f61da01d0dc28f4dce9d086ba1399a1ac1255c253fe05902e413acd34a6b",
+      "type": "file"
+    },
+    "tests/test_main_lifecycle.py": {
+      "owner": "tests",
+      "sha256": "a1809126969b41aad05141c9d40cd585df198648a6a3fde8be1705323ec7a240",
+      "type": "file"
+    },
+    "tests/test_mcp_lazy_reconciliation.py": {
+      "owner": "tests",
+      "sha256": "0bc00293eaeb0452f34cf1697d64087e7fa7f5961077c89b5c410598b39bd4e8",
+      "type": "file"
+    },
+    "tests/test_project_ledger.py": {
+      "owner": "tests",
+      "sha256": "9fe8b6f06e81e16d8c70b56f9760c5993b05f8c9f6ea3a47dfdf51b368f997eb",
+      "type": "file"
+    },
+    "tests/test_requirement_receipt_binding.py": {
+      "owner": "tests",
+      "sha256": "98c9eb411b498e53c82393f4167efb0495b4066d869cf3dcd72fda8ba5399c0d",
+      "type": "file"
+    },
+    "tests/test_root_registry.py": {
+      "owner": "tests",
+      "sha256": "5fa5b8c8c9c801c347ad9a1e81d9c8b31811577cb57e1b18ee1f6be594b346a3",
+      "type": "file"
+    },
+    "tests/test_scoped_reconciliation.py": {
+      "owner": "tests",
+      "sha256": "040a4265fab6e975c6bba1b6bbdc37744c2b3e6b54cc3429df4143cd1dc2ad8c",
+      "type": "file"
+    },
+    "tests/test_skills_catalog_regression.py": {
+      "owner": "tests",
+      "sha256": "2d65ae904ba5d97a81b62c7f19c45f89d87202c69683a983066209fb0c40f5b2",
+      "type": "file"
+    },
+    "tests/test_skills_tool.py": {
+      "owner": "tests",
+      "sha256": "3a9265007920ce8324d976234f1ad9e63fc77e15b4c006cc26b4dbc9f0ebc7bd",
+      "type": "file"
+    },
+    "tests/test_trace_lifecycle.py": {
+      "owner": "tests",
+      "sha256": "2a7f607544363976775b0af1878810acd97a00baa16281460683f4832d03089a",
+      "type": "file"
+    },
+    "tests/test_v12_completion_regressions.py": {
+      "owner": "tests",
+      "sha256": "51326e2a60ab78ebdd81c284c04bc723278da88ccf0daf15857e216c8013d5da",
+      "type": "file"
+    },
+    "tests/test_workspace_bridge.py": {
+      "owner": "tests",
+      "sha256": "3abbd1a170389720bc3f1826de7495dd9a05d10b75376494b918a24c6b6524d5",
+      "type": "file"
+    },
+    "tests/test_workspace_bridge_server.py": {
+      "owner": "tests",
+      "sha256": "0ac08497b0b7a6830c966c4e7818b2074a3d945ebaacc4c256de8932d4cb102a",
+      "type": "file"
+    },
+    "tests/test_workspace_identity.py": {
+      "owner": "tests",
+      "sha256": "257f2caf49a38634efa3903fabdd5fc6f253482c9afec2b34d7bd490bcd6a12f",
+      "type": "file"
+    },
+    "tests/test_workspace_run.py": {
+      "owner": "tests",
+      "sha256": "b46b07e1f5f06560994800d10d4dd763bd9b313974021e860d804dece8187499",
+      "type": "file"
+    },
+    "tools": {
+      "owner": "tools",
+      "type": "directory"
+    },
+    "tools/archive_eye_shards.py": {
+      "owner": "tools",
+      "sha256": "3e61d16ddda44a9d37dc4535445f2975146bd3077be35464658dab082d931c76",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control": {
+      "owner": "tools",
+      "type": "directory"
+    },
+    "tools/local-mini-remote-control/DEPLOYMENT_MANIFEST.json": {
+      "owner": "tools",
+      "sha256": "2435abccf36c9373255f1b916c6dae286348735a926652c25aae6bdc7dfb98be",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/README.md": {
+      "owner": "tools",
+      "sha256": "e018ba1b39d7c3e3fb4deb746eba9842e7e9de4d4400972a809651171a0764aa",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/install.ps1": {
+      "owner": "tools",
+      "sha256": "13c69aa61e090df2977641efabfebe73219d30d017c2d5dd3cbbc9704120a273",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/maintain_bridge.ps1": {
+      "owner": "tools",
+      "sha256": "001072890b4d3a9d6e8e8f357a3659af65ad028db81be432f6971f7403c47b8f",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/maintain_connector.ps1": {
+      "owner": "tools",
+      "sha256": "50095c5644bdd499510ef63ea69d9860a18af01c8cb310935ba28dc49aefe598",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/mini_local_mcp.py": {
+      "owner": "tools",
+      "sha256": "caa3a9e8b6c5c6b8cd3de32d14daed8b94cbf983ced7a5a644b2fd40f485ceba",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/refresh_connector.ps1": {
+      "owner": "tools",
+      "sha256": "416b03e7f95810bcc4ed4a0ac326cdd3e5bf2df18d41c46f6474fce1900628ed",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/remote_bridge": {
+      "owner": "tools",
+      "type": "directory"
+    },
+    "tools/local-mini-remote-control/remote_bridge/bridge_config.template.json": {
+      "owner": "tools",
+      "sha256": "16feb6ab60c60c68e64881fdc117aeb06ee4fdca747999f2e08b32c3fb75a7b8",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/remote_bridge/local_bridge.py": {
+      "owner": "tools",
+      "sha256": "85534356bcbebfd91a118e372c1c68b38f1bc2ab83374e8675412fa51bf85346",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/rollback.ps1": {
+      "owner": "tools",
+      "sha256": "86d3de07d96b2ad26efa7b897e906ae925e371ac8ba89aecca574b5d90fedae6",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/smoke_mcp.py": {
+      "owner": "tools",
+      "sha256": "a5c9f4afb1ad13402b94c95f5f48cecd1f49f72dddb7887868ef13927be6abf0",
+      "type": "file"
+    },
+    "tools/local-mini-remote-control/verify.ps1": {
+      "owner": "tools",
+      "sha256": "c02fe5653c6c40a4c671385d1da9a1be6ae7623f63ff5ccf59b5e15cfe953add",
+      "type": "file"
+    },
+    "tools/migrate_agent_skills.py": {
+      "owner": "tools",
+      "sha256": "13b4de740b01c0766014774dcb75386b6e6dfc36ecdeda7d1c7b8a9b5ef8829a",
+      "type": "file"
+    },
+    "tools/oracle-gateway": {
+      "owner": "tools",
+      "type": "directory"
+    },
+    "tools/oracle-gateway/maintain-reverse-tunnel.ps1": {
+      "owner": "tools",
+      "sha256": "66da4bbede31dfb6fb0e09ffae54a5995ac9cb0e05860ef5e16625cd118bdac2",
+      "type": "file"
+    },
+    "tools/reload_birdeye_http.py": {
+      "owner": "tools",
+      "sha256": "48135b2b19c2fc831cc8cea53b01b1c63ea4fc7df9b6fc72195c1fce110d1244",
+      "type": "file"
+    },
+    "tools/smoke_agent_skills_http.py": {
+      "owner": "tools",
+      "sha256": "bd37a161e575c5ef1bebf49f4a1d7b3a147335f4507a6ab0e0f01c9d47276927",
+      "type": "file"
+    },
+    "tools/smoke_birdeye_http.py": {
+      "owner": "tools",
+      "sha256": "e8500c8c5efe5f31f5287a47b209e4a05b15866fa78f6077079f9c28c48974f8",
+      "type": "file"
+    },
+    "ui": {
+      "owner": "ui",
+      "type": "directory"
+    },
+    "ui/control_center.css": {
+      "owner": "ui",
+      "sha256": "f531762502077211eac91e24e249569983e7210a1b087c3543e642c8ac8919e0",
+      "type": "file"
+    },
+    "ui/control_center.html": {
+      "owner": "ui",
+      "sha256": "6419633df20fb190cc19d2e0ae2f16d3215398487b4a6373883a23417a811559",
+      "type": "file"
+    },
+    "ui/control_center.js": {
+      "owner": "ui",
+      "sha256": "474e79d078b022fd685895e4daaef4c6bb0ddffa91cbdd931f9360a6a01abad8",
+      "type": "file"
+    },
+    "ui/control_modules": {
+      "owner": "ui",
+      "type": "directory"
+    },
+    "ui/control_modules/diagnostics.js": {
+      "owner": "ui",
+      "sha256": "12d44773a90d239c7b71000ca273275244463e34576b7391efb35fcbd913a281",
+      "type": "file"
+    },
+    "ui/control_modules/governance.js": {
+      "owner": "ui",
+      "sha256": "19ced61b954ab09fe8f47027c5079e0980854547a237eaf0ae6ff4c66f1e109a",
+      "type": "file"
+    },
+    "ui/control_modules/integrations.js": {
+      "owner": "ui",
+      "sha256": "f5fbe473b5091257ee4020dbdbcd817053333528aeafbc9460f18d58d7a1e3c2",
+      "type": "file"
+    },
+    "ui/control_modules/runtime.js": {
+      "owner": "ui",
+      "sha256": "d22441cbb67737b4a1b1c49383b7cddc66d51caa9d8fe2542c847ef56869527e",
+      "type": "file"
+    },
+    "ui/control_modules/tunnels.js": {
+      "owner": "ui",
+      "sha256": "9b46ccdfdfea1f2e730089cacbf7228e3887cbf91e021466167b74df189abd9f",
+      "type": "file"
+    },
+    "verify.py": {
+      "imports": [
+        "argparse",
+        "ast",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "sys"
+      ],
+      "owner": "root",
+      "sha256": "f9b8a88903c83ecd1da2f29b6bbe6077e22ee8b8078957a8edb33a9dcee0626a",
+      "type": "file"
+    }
+  },
+  "entrypoint": "python -m http_mcp_server",
+  "local_only": [
+    ".env",
+    ".git",
+    ".pytest_cache",
+    ".skills",
+    ".venv",
+    "archive",
+    "authority",
+    "bridge/bridge.config.json",
+    "browser_relay/state.json",
+    "eye_Databa",
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface (1).zip",
+    "lbe_system/source/Design_User/Letterblack LBE — Terminal Interface.zip",
+    "lbe_system/source/build",
+    "lbe_system/source/lbe_guard_inspector.egg-info",
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/node_modules",
+    "lbe_system/source/state",
+    "state"
+  ],
+  "product": "BirdEye V1.2",
+  "profile": "workspace",
+  "purpose_by_owner": {
+    ".vscode": "MAIN developer launch settings",
+    "Plan": "Historical planning references",
+    "bridge": "Machine bridge",
+    "browser_relay": "Browser extension and relay",
+    "config": "Host-owned configuration",
+    "docs": "Operating documentation",
+    "lbe_system": "Embedded BirdEye governance",
+    "root": "Launch, verify and orient",
+    "source": "BirdEye implementation",
+    "source/adapters": "Machine, browser, desktop, provider and transport adapters",
+    "source/control": "Control Center API and application gateway",
+    "source/core": "Ledger and workflow",
+    "source/evidence": "Evidence, evaluation and activity monitoring",
+    "source/indexing": "EYES, projections, watchers and migration",
+    "source/mcp": "MCP dispatch and loops",
+    "source/workspace": "Workspace identity, authorization and execution",
+    "tests": "BirdEye regressions",
+    "tools": "Maintenance and smoke checks",
+    "ui": "Control Center web assets"
+  },
+  "source_sha256": "c04d851b654495b8f647f1e36b4052c7337492a01257389e82db6b569ffba0b9",
+  "version": 1,
+  "working_directory": "."
+}

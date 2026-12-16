@@ -2,14 +2,22 @@
 
 ## MAIN checkout
 
-Edit the repository root. Start and verify through README.md. Use
-ARCHITECTURE_CONTRACT.md for architecture, docs/LOCAL_COMPLETION_STATUS.md
+Follow README.md and run `python -B verify.py` from the application root.
+Use WORKSPACE_MANIFEST.json on MAIN and ../INSTALLATION_MANIFEST.json on Oracle.
+Keep code under source/, UI assets under ui/, and host settings under config/.
+Review drift, test and update the manifest alongside intentional file changes.
+Never deploy local data or overwrite another host's settings. Use
+docs/ARCHITECTURE_CONTRACT.md for architecture, docs/LOCAL_COMPLETION_STATUS.md
 for local task state and handoffs, and tests/ for BirdEye regressions.
 The operational manifest, acceptance and template paths below belong to
 the separate operational-record workspace. Never import or run historical
 recovery copies to fill missing paths.
 
-## Read before acting
+## Separate operational-record workspace only
+
+The remaining instructions apply when working in that separate workspace.
+
+### Read before acting
 
 Every agent or CLI session must read:
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from workspace_bridge import (
+from source.workspace.workspace_bridge import (
     BridgeError,
     DiagnosticRequest,
     build_command,

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import mcp_server as bird
+from source.mcp import mcp_server as bird
 
 
 ROOT = Path(__file__).resolve().parents[1]

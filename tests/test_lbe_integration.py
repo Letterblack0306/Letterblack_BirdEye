@@ -140,7 +140,7 @@ def test_lbe_evidence_search_uses_birdeye_index_callback(
 def test_single_lbe_tool_is_registered_and_unconfigured_roots_fail_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import mcp_server
+    from source.mcp import mcp_server
 
     names = {definition["name"] for definition in mcp_server._TOOL_DEFINITIONS}
     assert "lbe" in names
@@ -183,7 +183,7 @@ def test_single_lbe_tool_is_registered_and_unconfigured_roots_fail_closed(
 def test_control_center_diagnostics_surfaces_local_lbe_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import control_center_modules
+    from source.control import control_center_modules
 
     seen: list[tuple[str, dict[str, object]]] = []
 

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
-import mcp_server
-import linear_gateway
+from source.mcp import mcp_server
+from source.adapters import linear_gateway
 
 class LinearGatewayTests(unittest.TestCase):
     def test_discovery(self):

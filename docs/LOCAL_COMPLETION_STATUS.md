@@ -152,7 +152,7 @@ Local master and both tracking refs were 47a9c7f. No stash or second worktree.
   the checkout. All 630 Test manifest entries matched after relocation.
   The separate adaptive skills ZIP was left unopened for installation and
   unchanged. No cloud or MINI work is part of this acceptance.
-- See [architecture](../ARCHITECTURE_CONTRACT.md) and [startup](../README.md#start-here).
+- See [architecture](ARCHITECTURE_CONTRACT.md) and [startup](../README.md#start-here).
   The prior environment loaded a different installed LBE. The integration now
   verifies embedded package ownership. VS Code launch JSON and interpreter
   were checked, but an interactive VS Code launch was not observed.
@@ -339,9 +339,9 @@ On LETTERBLACK, current checkout HEAD was `b8c4a008eedaa55ad288bde285cc3d552412d
 Objective: record the supplied original architecture and required execution
 gates before implementing further capabilities. Sources are the user's supplied
 Implementation Assessment excerpts (records 42, 164 and 167) and the recovered
-untracked planning files [01 — LBE governance](../01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION%281%29.md),
-[02 — tool architecture](../02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT%281%29.md)
-and [BirdEye implementation plan](../BIRDEYE_IMPLEMENTATION%281%29.md). The full
+untracked planning files [01 — LBE governance](../Plan/01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION.md),
+[02 — tool architecture](../Plan/02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT.md)
+and [BirdEye implementation plan](../Plan/BIRDEYE_IMPLEMENTATION.md). The full
 historical Implementation Assessment Markdown was not available. The current
 service and external systems were not contacted or changed.
 
@@ -352,7 +352,7 @@ service and external systems were not contacted or changed.
   standalone target. Oracle deployment remains gated.
 - Target ownership and the separation of system registration, project
   registration, capability registration, MCP authentication and task
-  authorization are recorded in [the architecture contract](../ARCHITECTURE_CONTRACT.md).
+  authorization are recorded in [the architecture contract](ARCHITECTURE_CONTRACT.md).
   Oracle's canonical cross-machine EYES projection is now recorded separately
   from the local observation ledger and query replay contract. The deployed
   Oracle receiver, acknowledgement and fold remain unreconciled.
@@ -603,3 +603,269 @@ Plan, tools and operational history structure. It does not authorize:
 - activating dormant Oracle index synchronization,
 - declaring the implementation complete,
 - or replacing owner-selected live configuration.
+
+### Workspace-wide organization correction — MAIN, 2026-12-15T18:34:58+04:00
+
+The objective is to keep the BirdEye workspace coherent as a whole, not merely
+to make Git report a clean worktree or reproduce the historical manifest tree.
+On LETTERBLACK, the three recovered planning documents were found under
+`Test/Plan/`, although they are design references rather than tests or runtime
+source. They have been moved to the root `Plan/` area, matching their role and
+the recovered workspace's intended organization. The now-empty `Test/Plan/` and
+`Test/` directories were removed. Active tests remain in `tests/`; active
+runtime modules remain at the repository root as required by the current
+architecture and README startup procedure.
+
+References to the moved planning documents were updated. The recovered
+167-entry manifest remains historical planning evidence; its planned
+`source/`, adapter and capability directories are not added as empty placeholders
+and no runtime files, databases, registries, secrets, or owner-selected
+configuration were moved. The separate operational-record workspace remains
+outside this source checkout; its absent manifest/state/acceptance files were
+not recreated here.
+
+
+## Structured layout - 2026-12-15
+
+The owner's subsequent layout request supersedes the flat layout described
+above. Follow [the current workflow](../README.md#workspace-and-installation-workflow)
+and the manifest for the selected host. References to flat source paths and
+numbered download filenames in earlier entries describe historical revisions.
+
+## MAIN validation on 2026-12-15 at 23:59 GST
+
+The BirdEye suite passed 225 tests. A focused rerun passed all eight tests in
+test_main_lifecycle.py and test_lbe_integration.py. The embedded authorization
+resolver, guard runner, mode controller and tool orchestration suites passed
+87 tests. The HTTP smoke check passed on loopback port 8766.
+
+Chromium exercised Control Center Configuration on a temporary installation
+created by tests/test_main_lifecycle.py. Registration of ui-main on port 58127
+persisted on restart at 58670 with one workspace file indexed. Removal through
+the UI persisted on restart at 49846 with zero indexed files. The original
+proof.txt still contained orchid742 after each phase.
+
+MAIN stayed running with zero registered roots and null Memory and Skills
+paths. Read-only SQLite checks found zero workspace roots and files and no
+EYES file or embedding rows. Historical change records remain. This check
+did not restart the persistent listener, publish Project Memory or establish
+release acceptance for every tool.
+
+## LET-113 task acceptance on MAIN, 2026-12-16 GST
+
+The existing local workspace command and sequence paths now compare approved
+ledger requirements to fresh file changes through the embedded LBE completion
+gate. See README.md for the supported contract and policy assumptions. The
+persistent MAIN registry remained empty. No approval was added to host policy.
+
+The BirdEye suite passed 238 tests. Nine focused embedded LBE suites passed
+121 tests. A separate read-only check of 11 disposable receipts verified event
+and receipt digests, task links, approved payload hashes and per-file results
+(4 PASS, 2 FAIL, 5 UNVERIFIED). Disposable HTTP execution
+bird-20261215-201238-748bc2a8 persisted its satisfaction result. After the file
+changed and the server restarted, replay supplied no fresh acceptance and
+left the changed bytes intact.
+
+LET-113 stays open. File checks depend on trusted host policy and do not
+authenticate the approving principal. Automatic correction/retest, independent
+signed closure and the external auditor's runtime bindings remain unverified.
+The persistent listener was not restarted. No Project Memory receipt was issued.
+
+## LET-113 acceptance and recovery correction, 2026-12-16 GST
+
+Sources checked on MAIN were Downloads/session01.txt section 8 (text at byte
+9566677), both November 17 execution prompts under the shared governance
+index (identical SHA-256 7B2FFA1919487D762CE88E5AA8EF70D6201D1CF09EA6B9F327CC5DD0CBA25705),
+the six-phase Coding Master contract and LET-113. The account release of
+private BirdEye Coding Master is 0.3.37. All 13 overlay files matched readback.
+The local cache observed in this session was 0.3.36. Account publication
+does not establish activation in existing sessions.
+
+MAIN tests ran with python -B -m pytest tests -q --tb=line -p no:cacheprovider.
+The initial focused failures were four command-vs-task status assertions and
+an incorrectly escaped test fixture. The corrected focused suite passed 40.
+After controller dependency changes the full suite passed 252. Coding Master
+passed 40 tests with python -B -m unittest discover -s tests. Its goal repair
+test captured the failure, performed an adapter repair and retested the
+original command after independent effect reconciliation.
+
+A separate read-only check of 50 disposable task receipts validated their
+digests and event linkage, including 44 NOT WORKING and six WORKING outcomes.
+Eight untrusted approval cases were rejected. Three replay checks preserved
+later file changes. HTTP fixture bird-20261215-203653-3d775277 used a temporary
+Ed25519 key substituted only at the staged OS trust lookup. Signature, ledger
+payload, command events and artifact evidence were read back independently.
+This supersedes the earlier editable digest approval model.
+
+The reload guard rejected the G drive spelling. The Z drive resolved to the
+same checkout and matched the listener. Guarded reload changed PID 38820 to
+39252. HTTP smoke passed on 127.0.0.1:8766. The live catalog exposed 47 tools
+and the dependency schema. Both task execution tools rejected an unregistered
+workspace with NOT WORKING. The persistent registry remained empty.
+
+LET-113 remains open. MAIN has no machine-provisioned TaskOwnerEd25519 key.
+No private key or production approval was created. The signed positive case
+is disposable only. Formal signed closure, activation of host-bound independent
+verification, and system-wide automated recovery remain outside this proof.
+
+## LET-113 audit evidence on MAIN, 2026-12-16 GST
+
+The original 12 Linear criteria remain open for independent acceptance.
+Requirement receipts preserve audit_finding separately from acceptance_satisfied.
+Legacy NOT WORKING on an unsatisfied gate does not establish command failure.
+Use failed_command_ids for explicit command failures and inspect the underlying
+command observations. An empty list alone cannot establish success.
+
+Four regression cases failed before the repair and passed after it. The full
+tests/test_execution_reconciliation.py suite passed 42 tests. Separate readback
+verified 46 disposable receipt and event digests and linked evaluations. Both
+stale retries retained both expected files without proving a fresh effect.
+Fixture keys confer no production authority. No live reload or signed closure.
+
+## LET-113 telemetry and audit continuation on MAIN, 2026-12-16 GST
+
+The turn-three session left the two-client lifecycle coverage in
+tests/test_main_lifecycle.py, Control Center receipt/event hash verification
+and Linear issue lookup in source/control/control_center_api.py and
+ui/control_center.js, receipt isolation in tests/test_v12_completion_regressions.py,
+and a guarded reload from PID 39252 to 37072. This continuation preserved those
+changes and verified the focused and full suites.
+
+`python -B -m pytest tests -q --tb=short -p no:cacheprovider` completed with
+254 passed in 171.95s (0:02:51), EXIT=0, receipts before=264 after=264 at
+2026-12-16T02:15:42+04:00. The focused Control Center and V1.2 regression run
+passed 17 tests in 9.50s with receipts before=264 after=264. Live readback
+mapped 264 receipts: 33 HASH_MATCH and 231 UNVERIFIED, with zero MISMATCH
+records; 11 HASH_MATCH receipts carry overall PROVEN and 22 UNVERIFIED.
+
+`/control/api/history?root=__birdeye__` previously returned ok=True scanned=264
+records=0. The handler now treats the built-in `__birdeye__` selector like
+`__all__`, and tests/test_control_center.py asserts that the returned first
+record is HASH_MATCH and that tampering events returns HTTP 409. Guarded reload
+at 2026-12-16T02:16:26+04:00 to 02:16:33+04:00 changed PID 37072 to 17780
+(state completed, ok=true, 47 tools). HTTP smoke passed on
+http://127.0.0.1:8766/mcp; /health reported 47 tools; live history without a
+root, with root=__birdeye__, and with root=__all__ each returned 25 records with
+integrity HASH_MATCH. The live linear_status call reported status WORKING,
+credential_stored=false, credential_usable=false, write_enabled=false, and
+linear_get_issue returned LINEAR_NOT_CONNECTED. The live 47-tool catalog
+matched Oracle's 47 names and input fields (sorted mapping SHA-256
+b8292d5c62e03787425559d81e56256bbab18a5e0d560b455c121e4ff953c10b); Oracle was
+read only and runs older Control Center assets.
+
+The LET-123 per-tool family mapping (47 tools across 11 families: Control,
+Evidence, Execution, Governance, Integrations, Knowledge, Ledger, Loops, Media,
+Memory, Models) is recorded in the Desktop operational workspace handoff
+`changes/2026-12-16-let-113-let-123-main-audit-handoff.md`. LET-124 remains
+open: the live schema assigns a machine `target` only to publication_gate, not
+the Memory tools. The inherited circuit-breaker helpers in
+source/workspace/workspace_bridge.py (CIRCUIT_FAILURE_THRESHOLD, _circuit_path,
+_intent_for, _failure_class, _load_circuits, _save_circuits,
+_record_circuit_result) have no callers; circuit_key is never set and the
+RunRequest/RunSequenceRequest intent fields are parsed but unused while the MCP
+tool description advertises scoped failure reconciliation and circuit breaking.
+
+Before this entry, python -B verify.py reported Shared source SHA-256
+c0a5021193cb161519e5f426c747eee87f724d42718521d4d5b6b741cd9c07a0 and
+WORKSPACE_MANIFEST.json OK: 569 files, 48 directories. After appending it,
+verify.py --refresh followed by verify.py passed; the final hash is recorded in
+the Desktop handoff and final audit report.
+
+LET-113 remains open with all 12 original criteria retained. Independent
+production acceptance, owner-pinned approvals/TaskOwnerEd25519 authority,
+automatic diagnosis/correction/retest enforcement, proactive repeated-failure
+invocation and receipt-backed recovery remain unverified or blocked. No
+Linear API credential or Linear MCP is available in this continuation, so
+Linear statuses were not updated. No commit, tag, or push was made.
+
+## LET-113 circuit wiring and independent receipt audit on MAIN, 2026-12-16 GST
+
+The existing repeated-failure circuit helpers in
+source/workspace/workspace_bridge.py are now wired into the real workspace
+execution choke point without adding a circuit manager or control plane.
+`_governed_execute` resolves request intent (explicit or argv-derived), assigns
+`circuit_key = workspace:intent`, computes the canonical context-evidence hash,
+and checks persisted circuit state before LBE dispatch. A tripped circuit blocks
+before any process starts, creates no execution receipt or command effect, and
+journals `WORKSPACE_CIRCUIT_OPEN` with `decision=CIRCUIT_OPEN` details. A fresh
+truthy `context_evidence` with a different hash permits one bounded attempt;
+success clears only that circuit key, while repeated failure reopens it after
+the inherited threshold of two failures. `_record_circuit_result` runs under
+`_ORCHESTRATOR_LOCK`; state is stored in the existing workspace-local
+`state/workspace_circuits.json`. `workspace_run`, `workspace_run_sequence`, and
+the diagnostic bridge `execute` route now pass intent/context evidence and
+record failures through the same helpers. In a task sequence, CIRCUIT_OPEN is
+deferred like DENY/ESCALATE, explicit independent steps can continue, and any
+deferred operation keeps task status and completion gate at NOT WORKING.
+
+Registered regressions cover failure classification, explicit and derived
+intent, threshold activation, persistence, workspace/intent scoping,
+pre-dispatch blocking with no effect or receipt, bounded new-evidence recovery,
+successful clearing of only the target circuit, sequence continuation, task
+reconversion to WORKING after corrected retry, and the diagnostic route. The
+focused circuit regressions passed 7 tests in 23.69s. The full suite
+`python -B -m pytest tests -q --tb=short -p no:cacheprovider` passed 262 tests
+in 222.22s (EXIT=0) at 2026-12-16T03:14:42+04:00 through 03:18:26+04:00 with
+receipts unchanged at 264 before/after and 102 dirty Git entries preserved.
+
+An isolated end-to-end acceptance demonstration ran through the existing MCP
+invoke/workspace bridge path using a disposable temporary workspace/config and
+a disposable Ed25519 key substituted only at the staged OS trust lookup. Base:
+`C:\Users\Letterblack\AppData\Local\Temp\opencode\let113-circuit-e2e-zzob9grt`.
+Two controlled failures produced exit code 3 and persisted
+`project:deliver` with count=2, tripped=true, failure_class=process_failure,
+evidence_hash 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a.
+A tripped task attempt returned NOT WORKING with decision CIRCUIT_OPEN, created
+no effect files, and kept receipt count at 2 before/after. An independent intent
+completed with exit code 0 and file content `ok` while `project:deliver`
+remained tripped. A retry with new context_evidence returned WORKING,
+satisfied capture and second, wrote both artifacts with SHA-256
+2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881, cleared the
+circuit, and produced evidence_hash
+86f534dcab7f4e1482e2dd1dd5581256cb8e142188b808c1294c84f3c8e4adbb. A forged
+approval produced NOT WORKING. Five disposable receipts
+(bird-20261215-231834-3f82afc3, bird-20261215-231836-646dd6ff,
+bird-20261215-231837-15089888, bird-20261215-231839-16923880,
+bird-20261215-231841-e89edd46) all matched receipt and event-history digests;
+one WORKSPACE_CIRCUIT_OPEN journal entry was present. The disposable key confers
+no production authority.
+
+Independent audit of the 264 production receipts found 33 HASH_MATCH,
+231 UNVERIFIED, and 0 MISMATCH. All 231 UNVERIFIED receipts are legacy records
+missing the `event_history_sha256` claim; all 231 still have a matching
+`receipt_sha256` self-digest and an events.jsonl file, but their event history
+has no persisted digest anchor. Their overall labels are 179 PROVEN, 43 FAILED,
+and 9 UNVERIFIED; none carries requirement_evaluation or task acceptance, and
+35 have an authority block. Disposition: retain all 231 in history as
+audit-visible legacy receipts, do not promote them to trusted/PROVEN, and
+exclude them from acceptance evidence. Among the 33 HASH_MATCH receipts, all
+receipt and event digests match, 11 have overall PROVEN with evaluation PASS,
+and 22 have overall UNVERIFIED with evaluation UNVERIFIED; none carries a
+requirement_evaluation status or acceptance result. Hash match proves local
+integrity only, not authorship, correctness, or acceptance.
+
+The historical MAIN E2E script was copied to
+`C:\Users\Letterblack\AppData\Local\Temp\opencode\let113-e2e-main-recheck-20261216T0310`
+and rerun read-only without touching the archived evidence. Exact results:
+client.main-gemini FAILED (url `http://127.0.0.1:8766/mcp`,
+canonical_entry_count=0, auth_container_present=false);
+client.main-opencode UNVERIFIED (config missing/unreadable);
+client.main-cline UNVERIFIED (config missing/unreadable);
+client.main-codex FAILED (url `https://agent.letterblack.net/mcp`,
+canonical_entry_count=1, oauth_client_id_present=false,
+forbidden_line_count=1); credentials.main_stale_config FAILED
+(stale_config_count=2, files_checked=4); source.control_mount UNVERIFIED
+(Oracle control indexing directory not discovered on Main). No client configs
+were changed. The archived E2E RESULTS.jsonl/SUMMARY.md were not overwritten
+(last archive write remains 2026-11-28T16:54:48Z). Mini and Oracle harnesses
+were not rerun because the two referenced SSH keys
+(`~/.ssh/birdeye_fleet` and
+`~/Downloads/ssh-keyBirdeye_Gateway_Private.key`) are absent and no remote
+mutation was authorized.
+
+LET-113 remains open with all 12 original criteria retained. Circuit wiring and
+isolated recovery are now tested, but proactive invocation for every failure,
+production TaskOwnerEd25519 approval, independent production runtime acceptance,
+and the historical E2E failures remain open. verify.py --refresh and verify.py
+were rerun after this entry; the final Shared source SHA-256 is recorded in the
+Desktop handoff. No commit, tag, push, or Oracle mutation was made.

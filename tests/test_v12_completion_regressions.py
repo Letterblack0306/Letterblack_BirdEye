@@ -10,13 +10,13 @@ from unittest.mock import patch
 
 import pytest
 
-import control_center_api as api
-import control_center_modules as mod_api
-import linear_gateway
-import machine_ssh_target
-import mcp_server as bird
-import remote_transport
-import workspace_bridge as bridge
+from source.control import control_center_api as api
+from source.control import control_center_modules as mod_api
+from source.adapters import linear_gateway
+from source.adapters import machine_ssh_target
+from source.mcp import mcp_server as bird
+from source.adapters import remote_transport
+from source.workspace import workspace_bridge as bridge
 
 
 def test_linear_search_uses_search_issues_with_state_and_project() -> None:
@@ -59,11 +59,26 @@ def test_remote_transport_accepts_control_center_lease_and_mcp_server(
     with patch.object(remote_transport.subprocess, "Popen") as popen:
         remote_transport._spawn_mcp()
     cmd = popen.call_args.args[0]
-    assert Path(cmd[1]).name == "mcp_server.py"
-    assert cmd[2] == "--stdio"
+    assert cmd[1:3] == ["-m", "source.mcp.mcp_server"]
+    assert cmd[3] == "--stdio"
+
+
+@pytest.fixture
+def isolated_execution(tmp_path, monkeypatch):
+    from source.adapters import image_delivery
+
+    adapter = Path("source/adapters/desktop_surface.py")
+    (tmp_path / adapter).parent.mkdir(parents=True)
+    (tmp_path / adapter).write_bytes((bird.BIRDEYE_DIR / adapter).read_bytes())
+    monkeypatch.setattr(bridge, "__file__", str(tmp_path / "source/workspace/workspace_bridge.py"))
+    monkeypatch.setattr(bird, "BIRDEYE_DIR", tmp_path)
+    monkeypatch.setattr(bird, "_IDEMPOTENCY_CACHE_PATH", tmp_path / "state/idempotency-cache.json")
+    monkeypatch.setattr(image_delivery, "BIRDEYE_DIR", tmp_path)
+    monkeypatch.setattr(image_delivery, "CREATIVE_IMAGE_ROOT", tmp_path / "state/images")
 
 
 def test_b1_escalated_workspace_run_succeeds_after_approval_granted(
+    isolated_execution,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -105,12 +120,14 @@ def test_b1_escalated_workspace_run_succeeds_after_approval_granted(
     second = bird.invoke("workspace_run", args)
     assert second["ok"] is True, second
     assert second["exit_code"] == 0
+    assert Path(second["execution_history"]["receipt_path"]).is_relative_to(tmp_path / "state")
     assert second["authority"]["decision"] == "ALLOW"
     assert (ws / "approved.txt").read_text(encoding="utf-8") == "approved-ok"
     assert not bridge.has_owner_approval(op_id, cfg)
 
 
 def test_b2_governed_tools_with_empty_registry_and_image_boundary(
+    isolated_execution,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -123,6 +140,7 @@ def test_b2_governed_tools_with_empty_registry_and_image_boundary(
     assert desktop_res["action"] == "cursor"
     assert desktop_res["authority"]["decision"] == "ALLOW"
     assert Path(desktop_res["execution_receipt_path"]).is_file()
+    assert Path(desktop_res["execution_receipt_path"]).is_relative_to(tmp_path / "state")
 
     png_b64 = base64.b64encode(
         b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
@@ -148,7 +166,7 @@ def test_b2_governed_tools_with_empty_registry_and_image_boundary(
 
     gen_schema = next(d for d in bird._TOOL_DEFINITIONS if d["name"] == "image_generate")
     assert "gemini-2.5-flash-image" in gen_schema["inputSchema"]["properties"]["model"]["enum"]
-    with patch("image_generation._request") as net_call:
+    with patch("source.adapters.image_generation._request") as net_call:
         denied_gen = bird.invoke(
             "image_generate",
             {"prompt": "test", "destination": str(outside_dest)},
@@ -159,6 +177,7 @@ def test_b2_governed_tools_with_empty_registry_and_image_boundary(
 
 
 def test_b3_governance_blocked_commands_and_let129_diagnostics(
+    isolated_execution,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -188,6 +207,7 @@ def test_b3_governance_blocked_commands_and_let129_diagnostics(
     )
     assert allowed_ps["ok"] is True, allowed_ps
     assert allowed_ps["exit_code"] == 0
+    assert Path(allowed_ps["execution_history"]["receipt_path"]).is_relative_to(tmp_path / "state")
     assert "ps-ok" in allowed_ps["stdout"]
     assert allowed_ps["authority"]["decision"] == "ALLOW"
 
@@ -304,9 +324,10 @@ def test_knowledge_root_priority_and_backup_restore_sync(
     backups.mkdir(parents=True)
     ws = tmp_path / "ws"
     ws.mkdir()
-    (tmp_path / "config.json").write_text(json.dumps({"roots": [], "ssh_targets": []}), encoding="utf-8")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/config.json").write_text(json.dumps({"roots": [], "ssh_targets": []}), encoding="utf-8")
     for fname in ("eye_workspace.json", "eye_skills.json", "eye_memory.json"):
-        (tmp_path / fname).write_text("{}", encoding="utf-8")
+        (tmp_path / "config" / fname).write_text("{}", encoding="utf-8")
     backup_name = "20261215-000000-aaaaaa_config.json.json"
     (backups / backup_name).write_text(
         json.dumps({"roots": [{"id": "ws1", "path": str(ws), "class": "workspace", "enabled": True, "index": True}]}),
@@ -317,12 +338,12 @@ def test_knowledge_root_priority_and_backup_restore_sync(
     res = mod_api._restore_backup(backup_name)
     assert res["ok"] is True, res
     assert "eye_workspace.json" in res["eyes_synced"]
-    eye_ws = json.loads((tmp_path / "eye_workspace.json").read_text(encoding="utf-8"))
+    eye_ws = json.loads((tmp_path / "config/eye_workspace.json").read_text(encoding="utf-8"))
     assert len(eye_ws["roots"]) == 1 and eye_ws["roots"][0]["id"] == "ws1"
 
 
 def test_control_center_shell_and_module_loader_present() -> None:
-    js = Path("control_center.js").read_text(encoding="utf-8")
+    js = Path("ui/control_center.js").read_text(encoding="utf-8")
     assert "window.BirdEyeShell=" in js
     assert "registerModule(mod)" in js
     assert "openReceipt:" in js

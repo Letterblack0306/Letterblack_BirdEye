@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import birdeye_projection as bp
+from source.indexing import birdeye_projection as bp
 
 
 def _write_config(tmp_path: Path, projects: list[dict]) -> Path:

@@ -1,0 +1,72 @@
+{
+  "schema_version": 2,
+  "indexes": {
+    "shared_vector": {
+      "path": "state/vectors/semantic.db",
+      "gitignored": true,
+      "namespaces": [
+        "memory",
+        "skills"
+      ]
+    }
+  },
+  "roots": [
+    {
+      "id": "main",
+      "path": "systems/main",
+      "machine": "Letterblack",
+      "remote_id": "main",
+      "class": "workspace",
+      "permission": "write_allowed",
+      "enabled": true,
+      "index": false,
+      "git": false
+    },
+    {
+      "id": "mini",
+      "path": "systems/mini",
+      "machine": "LetterBlack_Min",
+      "remote_id": "mini",
+      "class": "workspace",
+      "permission": "write_allowed",
+      "enabled": true,
+      "index": false,
+      "git": false
+    },
+    {
+      "id": "agents-memory-tool-v6-integration",
+      "path": "C:\\Agents-Memory-Tool-v6-integration",
+      "class": "workspace",
+      "enabled": true,
+      "index": true,
+      "hash": "sha256",
+      "git": true,
+      "permission": "write_allowed"
+    },
+    {
+      "id": "brew-rebuild",
+      "path": "D:\\Developement\\_Brew_V02\\Brew_Rebuild",
+      "class": "workspace",
+      "enabled": true,
+      "index": true,
+      "hash": "sha256",
+      "git": true,
+      "machine": "LetterBlack_Min",
+      "permission": "write_allowed"
+    }
+  ],
+  "ssh_targets": [
+    {
+      "id": "mini-host",
+      "host": "LetterBlack_Min",
+      "port": 22,
+      "user": "prave",
+      "expected_hostname": "LetterBlack_Min",
+      "identity_file": "C:\\Users\\Letterblack\\.ssh\\birdeye_mini_access",
+      "default_workspace": "C:\\",
+      "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
+      "transport": "lan-ssh",
+      "default_workspace_id": "mini"
+    }
+  ]
+}

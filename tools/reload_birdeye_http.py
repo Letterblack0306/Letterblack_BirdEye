@@ -75,7 +75,7 @@ def worker(pid: int, expected_bird: str, expected_http: str) -> None:
     }
     try:
         time.sleep(4.0)
-        if digest(ROOT / "mcp_server.py") != expected_bird:
+        if digest(ROOT / "source/mcp/mcp_server.py") != expected_bird:
             raise RuntimeError("mcp_server.py changed after preflight; refusing restart")
         if digest(ROOT / "http_mcp_server.py") != expected_http:
             raise RuntimeError("http_mcp_server.py changed after preflight; refusing restart")
@@ -142,7 +142,7 @@ def main() -> None:
     summary = {
         "current_pid": current.pid, "server": observed["server"],
         "auth": observed["auth"],
-        "source_hash": digest(ROOT / "mcp_server.py"),
+        "source_hash": digest(ROOT / "source/mcp/mcp_server.py"),
         "http_hash": digest(ROOT / "http_mcp_server.py"),
         "action": "scheduled" if args.apply else "dry_run",
         "report": str(REPORT),

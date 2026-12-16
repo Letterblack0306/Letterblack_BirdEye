@@ -8,10 +8,10 @@ import socket
 import sys
 from typing import Any
 
-import mcp_server as bird
-import loop_mcp_server as loops
-import app_gateway
-import llm_gateway_bridge
+from source.mcp import mcp_server as bird
+from source.mcp import loop_mcp_server as loops
+from source.control import app_gateway
+from source.adapters import llm_gateway_bridge
 
 
 SERVER_NAME = "letterblack-birdeye"
@@ -278,7 +278,7 @@ async def run() -> None:
         bird.register_runtime_refresh_hook(_refresh_watcher)
 
         try:
-            import oracle_index_sync
+            from source.indexing import oracle_index_sync
 
             if oracle_index_sync.on_mcp_connected():
                 print(

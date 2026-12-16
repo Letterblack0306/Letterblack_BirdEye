@@ -1,5 +1,5 @@
 import pytest
-from workspace_bridge import BridgeError, resolve_workspace
+from source.workspace.workspace_bridge import BridgeError, resolve_workspace
 
 
 def test_only_registered_id_resolves_for_execution(local_workspace):

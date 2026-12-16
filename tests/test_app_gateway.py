@@ -1,6 +1,6 @@
 import unittest
 
-import app_gateway
+from source.control import app_gateway
 
 
 class AppGatewayTests(unittest.TestCase):

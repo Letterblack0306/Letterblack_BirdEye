@@ -6,9 +6,9 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-import eye_database
-import eye_query
-import eye
+from source.indexing import eye_database
+from source.indexing import eye_query
+from source.indexing import eye
 
 
 def _canonical(tmp_path: Path, monkeypatch, source_root: Path) -> tuple[Path, sqlite3.Connection]:
@@ -158,7 +158,7 @@ def test_b7_empty_canonical_state_has_no_fabricated_rows_and_truthful_lag(tmp_pa
 
 
 def test_mcp_eyes_rebuild_schema_advertises_existing_memory_projection():
-    import mcp_server
+    from source.mcp import mcp_server
 
     schema = next(tool for tool in mcp_server._TOOL_DEFINITIONS if tool["name"] == "eyes_rebuild")
     domains = schema["inputSchema"]["properties"]["domain"]["enum"]

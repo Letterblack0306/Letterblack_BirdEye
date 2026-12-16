@@ -1,6 +1,6 @@
 import unittest
 
-from evaluation_contract import EvaluationContractError, result_digest, summarize, validate_result
+from source.evidence.evaluation_contract import EvaluationContractError, result_digest, summarize, validate_result
 
 
 def sample(status="PASS"):

@@ -178,9 +178,9 @@ updates only conclusions affected by the supplied sequence, recovered plans and
 current checkout; the R1–R11 assessment above remains a historical snapshot
 against `bedfb68`.
 
-The recovered [01 governance plan](../01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION%281%29.md),
-[02 tool-architecture plan](../02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT%281%29.md)
-and [implementation plan](../BIRDEYE_IMPLEMENTATION%281%29.md) are untracked
+The recovered [01 governance plan](../Plan/01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION.md),
+[02 tool-architecture plan](../Plan/02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT.md)
+and [implementation plan](../Plan/BIRDEYE_IMPLEMENTATION.md) are untracked
 planning artifacts. They record Stage 0A and 0B as partial and Stage 0C as
 blocked for source execution/application testing. They add requirements and
 dependency evidence but do not establish deployed behavior or authorize

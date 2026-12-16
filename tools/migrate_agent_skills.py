@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import mcp_server
+from source.mcp import mcp_server
 
 
 def sha(data: bytes) -> str:

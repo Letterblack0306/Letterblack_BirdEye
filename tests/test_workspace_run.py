@@ -1,12 +1,12 @@
 import sys
-import mcp_server as bird
+from source.mcp import mcp_server as bird
 
 
 def test_job_timeout_closes_children_and_filters_environment(local_workspace, monkeypatch):
     import os
     import psutil
     import pytest
-    import workspace_bridge as bridge
+    from source.workspace import workspace_bridge as bridge
 
     if os.name != "nt":
         pytest.skip("Windows job lifecycle")
@@ -34,7 +34,7 @@ def test_embedded_lbe_scope_and_no_effect(local_workspace):
     import json
     from pathlib import Path
     import pytest
-    import workspace_bridge as bridge
+    from source.workspace import workspace_bridge as bridge
 
     root, cfg = local_workspace
     data = json.loads(cfg.read_text())
@@ -131,3 +131,54 @@ def test_corrupt_or_pending_cache_blocks_dispatch(local_workspace):
         assert result["status"] == "BLOCKED"
         assert not (root / "unexpected").exists()
         assert bird._IDEMPOTENCY_CACHE_PATH.read_text() == contents
+
+
+def test_governance_allowlist_and_journal_receipt_binding(local_workspace):
+    import json
+    import pytest
+    from source.workspace import workspace_bridge as bridge
+
+    root, cfg = local_workspace
+    cfg.with_name("governance.json").write_text(
+        json.dumps({
+            "allowed_commands": [["python", "--version"]],
+            "mutation_commands": [["git", "add"]],
+            "blocked_commands": ["hostname"],
+        }),
+        encoding="utf-8",
+    )
+    with pytest.raises(bridge.BridgeError, match="governance\\.allowed_commands"):
+        bridge.run_command(bridge.RunRequest("project", (sys.executable, "-c", "print(1)")), cfg)
+
+    allowed = bridge.run_command(bridge.RunRequest("project", (sys.executable, "--version")), cfg)
+    assert allowed["exit_code"] == 0
+    eid = allowed["execution_history"]["execution_id"]
+    records = bridge.command_history(cfg, workspace="project")["records"]
+    assert any(r.get("receipt_id") == eid for r in records)
+
+
+def test_ingest_remote_execution_receipt(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setenv("BIRDEYE_LOCAL_STATE_ROOT", str(tmp_path))
+    remote = {
+        "workspace": "main",
+        "argv": ["python", "--version"],
+        "exit_code": 0,
+        "execution_evidence": {"overall_evidence": "PROVEN"},
+        "evaluation": {"status": "PASS"},
+        "execution_history": {
+            "execution_id": "bird-remote-1",
+            "receipt_path": "C:/temp/receipt.json",
+            "events_path": "C:/temp/events.jsonl",
+            "receipt_sha256": "abc123",
+            "event_history_sha256": "def456",
+        },
+        "_remote_artifacts": {
+            "bird-remote-1": {"receipt": '{"ok":true}', "events": '{"event":"done"}\n'}
+        },
+    }
+    out = bird._ingest_remote_execution_receipt("workspace_run", {"workspace": "main"}, remote)
+    assert "_remote_artifacts" not in out
+    assert out["ledger_recorded"] is True
+    assert Path(out["execution_history"]["receipt_path"]).parent == tmp_path / "executions" / "bird-remote-1"
+    assert (tmp_path / "executions" / "bird-remote-1" / "receipt.json").read_text(encoding="utf-8") == '{"ok":true}'

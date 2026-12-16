@@ -2,11 +2,11 @@ from pathlib import Path
 import json
 
 import agent
-import birdeye_projection as projection
-import remote_transport
-import workspace_bridge
+from source.indexing import birdeye_projection as projection
+from source.adapters import remote_transport
+from source.workspace import workspace_bridge
 from bridge import birdeye_request_bridge
-from loop_registry import LoopRegistry
+from source.core.loop_registry import LoopRegistry
 
 
 def bom_json(path, payload):

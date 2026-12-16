@@ -30,7 +30,7 @@ async def exercise(url: str) -> dict:
             project_count = len(mapping.get("projects", {}))
             mapping_status = mapping.get("status", "UNVERIFIED")
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            import mcp_server
+            from source.mcp import mcp_server
             root = mcp_server.SKILLS_ROOT
             if root is None or not root.is_dir():
                 return {

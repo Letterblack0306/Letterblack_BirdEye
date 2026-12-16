@@ -5,9 +5,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-import eye_database
-import eye_query
-import eye
+from source.indexing import eye_database
+from source.indexing import eye_query
+from source.indexing import eye
 
 
 def _config(root: Path) -> dict:

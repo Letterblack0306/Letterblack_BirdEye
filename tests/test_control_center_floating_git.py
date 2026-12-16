@@ -6,14 +6,14 @@ from pathlib import Path
 
 import httpx
 
-import control_center_api as api
+from source.control import control_center_api as api
 import http_mcp_server
 
 
 def test_card_navigation_uses_one_dashboard_and_anchored_floating_panel():
-    html = (api.ROOT / "control_center.html").read_text(encoding="utf-8")
-    js = (api.ROOT / "control_center.js").read_text(encoding="utf-8")
-    css = (api.ROOT / "control_center.css").read_text(encoding="utf-8")
+    html = (api.ROOT / "ui/control_center.html").read_text(encoding="utf-8")
+    js = (api.ROOT / "ui/control_center.js").read_text(encoding="utf-8")
+    css = (api.ROOT / "ui/control_center.css").read_text(encoding="utf-8")
     assert '<aside class="sidebar"' not in html
     assert 'id="detail-panel"' in html and 'aria-modal="true"' in html
     assert 'id="panel-scrim"' in html
@@ -46,11 +46,11 @@ def test_git_graph_is_real_and_readonly_on_current_canonical_repo():
 
 
 def test_git_denies_unknown_roots_and_unsafe_ids_without_touching_files():
-    before = (api.ROOT / "config.json").read_bytes()
+    before = (api.ROOT / "config/config.json").read_bytes()
     assert not api.git_history_for_root("C:\\Windows")["ok"]
     assert not api.git_commit_for_root("__birdeye__", "../../etc/passwd")["ok"]
     assert not api.git_commit_for_root("unknown", "0" * 40)["ok"]
-    assert (api.ROOT / "config.json").read_bytes() == before
+    assert (api.ROOT / "config/config.json").read_bytes() == before
 
 
 async def live_route_cases():
@@ -83,7 +83,7 @@ def test_routes_and_existing_launcher_regression():
 
 
 def test_workspace_inspection_reuses_visual_git_renderer_and_remote_work():
-    js = (api.ROOT / "control_center.js").read_text(encoding="utf-8")
+    js = (api.ROOT / "ui/control_center.js").read_text(encoding="utf-8")
     assert "gitView({host:visual,root:selected,embedded:true})" in js
     assert "function gitView(options={})" in js
     assert "gitWorktreeSurface(worktree,data)" in js
