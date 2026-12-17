@@ -61,12 +61,29 @@ def _verify_approval(event_id: str, digest: str, signature: str) -> None:
 
 
 class ProjectLedger:
-    def __init__(self, state_dir: Path):
-        self.state_dir = state_dir
-        self.db_path = state_dir / "project_ledger.sqlite3"
-        self.jsonl_path = state_dir / "project_ledger.jsonl"
+    def __init__(self, state_dir: Path, *, config_path: Path | None = None):
+        from source.adapters.machine_ssh_target import validate_persistent_storage_path
+
+        repo_root = Path(__file__).resolve().parents[2]
+        default_cfg = repo_root / "config" / "config.json"
+        if config_path is not None:
+            cfg_path: Path | None = config_path
+        elif (state_dir.parent / "config" / "config.json").is_file():
+            cfg_path = state_dir.parent / "config" / "config.json"
+        elif (state_dir.parent / "config.json").is_file():
+            cfg_path = state_dir.parent / "config.json"
+        else:
+            try:
+                in_repo = state_dir.expanduser().resolve().is_relative_to(repo_root.resolve())
+            except (OSError, ValueError):
+                in_repo = False
+            cfg_path = default_cfg if in_repo else None
+        validated_dir = validate_persistent_storage_path(state_dir, config_path=cfg_path)
+        self.state_dir = validated_dir
+        self.db_path = validated_dir / "project_ledger.sqlite3"
+        self.jsonl_path = validated_dir / "project_ledger.jsonl"
         self._lock = threading.RLock()
-        state_dir.mkdir(parents=True, exist_ok=True)
+        validated_dir.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(
                 """
@@ -407,6 +424,24 @@ class ProjectLedger:
             "event_history_sha256": event_history_sha256,
         }
         payload_sha = _canonical_sha256(payload)
+        with self._lock, self._connect() as db:
+            replay_rows = db.execute(
+                "SELECT event_id, payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded'",
+                (bound_task_id,),
+            ).fetchall()
+            for replay_row in replay_rows:
+                try:
+                    replay_payload = json.loads(str(replay_row["payload_json"]))
+                except (TypeError, ValueError):
+                    continue
+                if replay_payload.get("execution_id") == execution_id:
+                    return {
+                        "ok": True,
+                        "task_id": bound_task_id,
+                        "execution_id": execution_id,
+                        "event_id": str(replay_row["event_id"]),
+                        "replayed": True,
+                    }
         event = {
             "event_id": str(uuid.uuid4()),
             "task_id": bound_task_id,
@@ -447,6 +482,18 @@ class ProjectLedger:
                 area="execution-verification",
                 description=f"Execution {execution_id} failed verification ({reason})",
                 evidence={"execution_id": execution_id, "receipt_sha256": receipt_sha256, "reason": reason},
+            )
+        elif requirement_status == "UNVERIFIED":
+            self.owe(
+                task_id=bound_task_id,
+                area="lbe-acceptance",
+                description=f"Execution {execution_id} awaits LBE requirement acceptance",
+                evidence={
+                    "execution_id": execution_id,
+                    "receipt_sha256": receipt_sha256,
+                    "status": "UNVERIFIED",
+                    "acceptance_authority": "LBE",
+                },
             )
         elif verified_execution:
             with self._lock, self._connect() as db:

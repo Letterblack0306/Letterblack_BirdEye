@@ -34,6 +34,11 @@ class _WatcherLease:
         self.handle = None
 
     def acquire(self) -> bool:
+        from source.adapters.machine_ssh_target import validate_persistent_storage_path
+        validate_persistent_storage_path(
+            self.path.parent,
+            config_path=agent.CONFIG_PATH,
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.handle = self.path.open("a+b")
         self.handle.seek(0)

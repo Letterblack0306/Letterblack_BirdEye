@@ -142,7 +142,7 @@ Local master and both tracking refs were 47a9c7f. No stash or second worktree.
 
 ### Handoff 2026-12-15T12:11:01+04:00 on LETTERBLACK
 
-- Active checkout is G:/Shared_server_Main/BirdEye, also mapped as Z. HEAD
+- Historical 2026-12-15 checkout on MAIN (since retired; BirdEye moved completely to Oracle `/srv/Birdeye_MCP/current`). HEAD
   47a9c7f has staged, unstaged and untracked work. One worktree, one local
   branch, no stash. Remote services were not contacted. No merge or retirement
   was necessary. The pre-existing Git index was preserved. Review the staged
@@ -198,8 +198,8 @@ Memory and Skills with disposable sources before considering a release.
 
 ### Test-index reconciliation and UNC memory archive repair, 2026-12-15T12:38:36+04:00
 
-On LETTERBLACK, revision 47a9c7f, the checkout at `G:/Shared_server_Main/BirdEye`
-and its mapping `Z:` were treated as one working tree. The 26 pre-existing staged
+On LETTERBLACK, revision 47a9c7f, the former MAIN checkout (since retired after moving completely to Oracle `/srv/Birdeye_MCP/current`)
+was reviewed before any commit. The 26 pre-existing staged
 test deletions were reviewed against the working tree before any commit.
 
 - 21 of the 26 deletions had restored working copies and were unstaged, so the

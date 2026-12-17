@@ -30,7 +30,13 @@ from source.core.project_ledger import ProjectLedger
 
 STARTED_MONOTONIC = time.monotonic()
 STARTED_AT = api.utc_now()
-_PROJECT_LEDGER = ProjectLedger(api.STATE)
+_PROJECT_LEDGER: ProjectLedger | None = None
+
+
+def _ledger() -> ProjectLedger:
+    if _PROJECT_LEDGER is not None:
+        return _PROJECT_LEDGER
+    return ProjectLedger(api.STATE)
 
 MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,48}$")
 MODULE_SCRIPT_RE = re.compile(r"^[a-zA-Z0-9_.-]+\.js$")
@@ -592,8 +598,9 @@ def _read_lock_pid(path: Path) -> str | None:
 
 
 def _read_runtime_state() -> dict[str, Any]:
-    eyes = bird.invoke("birdeye_status", {})
-    roots = bird.invoke("birdeye_roots", {})
+    with bird.diagnostics_view():
+        eyes = bird.invoke("birdeye_status", {})
+        roots = bird.invoke("birdeye_roots", {})
     return {
         "ok": True,
         "service": {
@@ -642,15 +649,18 @@ def _execute_runtime_action(payload: dict[str, Any]) -> dict[str, Any]:
         return {"ok": bool(result.get("ok", True)), "action": "rebuild_eyes", "result": result, "observed_at": api.utc_now()}
 
     if action == "refresh_skills":
-        result = bird.invoke("skills", {"operation": "status"})
+        with bird.diagnostics_view():
+            result = bird.invoke("skills", {"operation": "status"})
         return {"ok": bool(result.get("ok")), "action": "refresh_skills", "result": result, "observed_at": api.utc_now()}
 
     if action == "self_test":
         checks = []
-        st = bird.invoke("birdeye_status", {})
+        with bird.diagnostics_view():
+            st = bird.invoke("birdeye_status", {})
+            roots = bird.invoke("birdeye_roots", {})
+            skills = bird.invoke("skills", {"operation": "status"})
         checks.append({"name": "EYES health", "ok": bool(st.get("ok") and (st.get("eyes") or {}).get("ok")),
                        "detail": f"generation_lag_zero={(st.get('eyes') or {}).get('generation_lag_zero')}"})
-        roots = bird.invoke("birdeye_roots", {})
         root_list = roots.get("knowledge_roots") or []
         unavail = [r["id"] for r in root_list if r.get("status") == "UNAVAILABLE"]
         checks.append({"name": "Configured roots reachable", "ok": bool(roots.get("ok")) and len(unavail) == 0,
@@ -659,7 +669,6 @@ def _execute_runtime_action(payload: dict[str, Any]) -> dict[str, Any]:
         checks.append({"name": "Gateway workspace_identity", "ok": bool(ident.get("ok")),
                        "detail": f"branch={(ident.get('git') or {}).get('branch')}"})
         # External integrations are optional. The local check must work offline.
-        skills = bird.invoke("skills", {"operation": "status"})
         checks.append({"name": "Local Skills service", "ok": bool(skills.get("ok")),
                        "detail": str(skills.get("status", "unknown"))})
         return {
@@ -864,9 +873,10 @@ def _read_diagnostics_state() -> dict[str, Any]:
     errors = [row for row in journal if row.get("exit_code") not in (0, None) or row.get("timed_out") or row.get("error")]
     audit = _read_jsonl_tail(api.STATE / "config_changes.jsonl", 30)
     receipts = api.recent_receipts("", 25)
-    eyes = bird.invoke("birdeye_status", {})
-    roots = bird.invoke("birdeye_roots", {})
-    lbe = bird.invoke("lbe", {"operation": "status"})
+    with bird.diagnostics_view():
+        eyes = bird.invoke("birdeye_status", {})
+        roots = bird.invoke("birdeye_roots", {})
+        lbe = bird.invoke("lbe", {"operation": "status"})
     return {
         "ok": True,
         "receipts": receipts,
@@ -902,7 +912,7 @@ async def ledger_endpoint(request):
         return api.failure("local authorization required", 403)
     if request.method == "GET":
         task_id = request.query_params.get("task_id")
-        return api.response(await asyncio.to_thread(_PROJECT_LEDGER.status, task_id=task_id))
+        return api.response(await asyncio.to_thread(_ledger().status, task_id=task_id))
     if not api.same_origin(request):
         return api.failure("same-origin browser request required", 403)
     try:
@@ -911,10 +921,11 @@ async def ledger_endpoint(request):
         return api.failure("invalid JSON")
     if not isinstance(payload, dict):
         return api.failure("expected JSON object")
+    ledger = _ledger()
     action = str(payload.get("action") or "")
     if action == "record":
         result = await asyncio.to_thread(
-            _PROJECT_LEDGER.record_task,
+            ledger.record_task,
             task_id=payload.get("task_id"),
             title=str(payload.get("title") or "").strip(),
             workspace=payload.get("workspace"),
@@ -925,7 +936,7 @@ async def ledger_endpoint(request):
         )
     elif action == "owe":
         result = await asyncio.to_thread(
-            _PROJECT_LEDGER.owe,
+            ledger.owe,
             task_id=str(payload.get("task_id") or ""),
             area=str(payload.get("area") or ""),
             description=str(payload.get("description") or ""),
@@ -933,13 +944,13 @@ async def ledger_endpoint(request):
         )
     elif action == "resolve":
         result = await asyncio.to_thread(
-            _PROJECT_LEDGER.resolve_owed,
+            ledger.resolve_owed,
             owed_id=str(payload.get("owed_id") or ""),
             evidence=payload.get("evidence"),
         )
     elif action == "complete":
         result = await asyncio.to_thread(
-            _PROJECT_LEDGER.complete_task,
+            ledger.complete_task,
             task_id=str(payload.get("task_id") or ""),
             summary=payload.get("summary"),
             target=payload.get("target"),
@@ -947,7 +958,7 @@ async def ledger_endpoint(request):
         )
     elif action == "gate":
         result = await asyncio.to_thread(
-            _PROJECT_LEDGER.publication_gate,
+            ledger.publication_gate,
             target=str(payload.get("target") or ""),
             evidence=payload.get("evidence"),
         )

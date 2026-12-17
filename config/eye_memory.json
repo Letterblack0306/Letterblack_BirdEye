@@ -13,6 +13,17 @@
     "git": false,
     "sources": [
       {
+        "id": "project-memory-plans",
+        "kind": "remote-mcp-memory",
+        "endpoint_env": "BIRDEYE_SHARED_MEMORY_URL",
+        "key_env": "BIRDEYE_SHARED_MEMORY_KEY",
+        "state_config": "shared_memory_plans.json",
+        "source_category": "project-memory-plans",
+        "source_class": "project-plans",
+        "agent": "project-memory",
+        "enabled": true
+      },
+      {
         "id": "oracle-project-ledger",
         "path": "state/project_ledger.sqlite3",
         "source_category": "birdeye-operational",

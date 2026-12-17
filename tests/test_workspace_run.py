@@ -182,3 +182,174 @@ def test_ingest_remote_execution_receipt(tmp_path, monkeypatch):
     assert out["ledger_recorded"] is True
     assert Path(out["execution_history"]["receipt_path"]).parent == tmp_path / "executions" / "bird-remote-1"
     assert (tmp_path / "executions" / "bird-remote-1" / "receipt.json").read_text(encoding="utf-8") == '{"ok":true}'
+
+
+def test_informative_boundary_governance_reasons_allow_and_deny(local_workspace):
+    import hashlib
+    import json
+    from pathlib import Path
+    import pytest
+    from source.workspace import workspace_bridge as bridge
+
+    root, cfg = local_workspace
+    gov_path = cfg.with_name("governance.json")
+    gov_bytes = json.dumps({
+        "allowed_commands": [],
+        "blocked_commands": ["git reset --hard", "EncodedCommand"],
+    }).encode("utf-8")
+    gov_path.write_bytes(gov_bytes)
+    expected_policy_sha = hashlib.sha256(gov_bytes).hexdigest()
+
+    # 1. ALLOW: read-only command succeeds with decision-time provenance and matching disk receipt.
+    res = bridge.run_command(bridge.RunRequest("project", ("hostname",)), cfg)
+    assert res["exit_code"] == 0
+    auth = res["authority"]
+    assert auth["decision"] == "ALLOW"
+    assert auth["capability"] == "inspect"
+    assert auth["mutation"] is False
+    assert auth["policy"]["path"] == str(gov_path.resolve())
+    assert auth["policy"]["sha256"] == expected_policy_sha
+    assert auth["policy"]["mode"] == "boundary-only"
+    assert auth["workspace"] == "project"
+    assert auth["workspace_root"] == str(root.resolve())
+    assert auth["workspace_permission"] == "write_allowed"
+    assert auth["mode"] == "coding"
+    assert auth["mode_rationale"]
+    assert auth["boundaries"]["blocked_commands"] == "cleared"
+    assert auth["boundaries"]["command_allowlist"].startswith("inactive")
+    assert expected_policy_sha[:12] in auth["reason"]
+
+    receipt_path = Path(res["execution_history"]["receipt_path"])
+    assert receipt_path.is_file()
+    disk_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert disk_receipt["receipt_sha256"] == res["execution_history"]["receipt_sha256"]
+    assert disk_receipt["authority"]["policy"]["sha256"] == expected_policy_sha
+    assert disk_receipt["authority"]["policy"]["path"] == str(gov_path.resolve())
+    assert disk_receipt["authority"]["boundaries"] == auth["boundaries"]
+    assert disk_receipt["authority"]["reason"] == auth["reason"]
+    assert disk_receipt["exit_code"] == 0
+    assert disk_receipt["stdout_sha256"] == hashlib.sha256(res["stdout"].encode("utf-8")).hexdigest()
+    assert bridge.verify_receipt_policy_freshness(disk_receipt, cfg)["current"] is True
+
+    # 2. DENY: hard boundary prevented execution and persisted a durable denial receipt on disk.
+    with pytest.raises(bridge.BridgeError) as exc_info:
+        bridge.run_command(bridge.RunRequest("project", ("git", "reset", "--hard")), cfg)
+    details = exc_info.value.details
+    assert details["decision"] == "DENY"
+    assert details["executed"] is False
+    assert details["exit_code"] is None
+    assert "governance.blocked_commands" in details["rule"]
+    assert details["policy"]["sha256"] == expected_policy_sha
+    assert details["policy"]["path"] == str(gov_path.resolve())
+    assert "git reset --hard" in details["why"]
+    assert details["boundaries"]["blocked_commands"].startswith("violated")
+    assert details["recovery"]
+    deny_hist = details["execution_history"]
+    deny_receipt_path = Path(deny_hist["receipt_path"])
+    assert deny_receipt_path.is_file()
+    deny_disk = json.loads(deny_receipt_path.read_text(encoding="utf-8"))
+    assert deny_disk["receipt_sha256"] == deny_hist["receipt_sha256"]
+    assert deny_disk["executed"] is False
+    assert deny_disk["exit_code"] is None
+    assert deny_disk["decision"] == "DENY"
+    assert deny_disk["authority"]["policy"]["sha256"] == expected_policy_sha
+    assert deny_disk["authority"]["boundaries"] == details["boundaries"]
+    assert deny_disk["authority"]["reason"] == details["why"]
+
+
+def test_escalate_approval_correlation_and_stale_policy_rejection(local_workspace):
+    import hashlib
+    import json
+    import uuid
+    from pathlib import Path
+    from source.workspace import workspace_bridge as bridge
+
+    root, cfg = local_workspace
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    data["roots"][0]["permission"] = "read_only"
+    cfg.write_text(json.dumps(data), encoding="utf-8")
+
+    gov_path = cfg.with_name("governance.json")
+    v1_bytes = json.dumps({"allowed_commands": [], "blocked_commands": ["git reset --hard"]}).encode("utf-8")
+    gov_path.write_bytes(v1_bytes)
+    sha_v1 = hashlib.sha256(v1_bytes).hexdigest()
+
+    op_id = f"op-stale-check-{uuid.uuid4().hex}"
+    marker = root / "approved_effect.txt"
+    args = {
+        "workspace": "project",
+        "argv": [sys.executable, "-c", "open('approved_effect.txt','w',encoding='utf-8').write('approved-v2')"],
+        "request_id": op_id,
+        "intent": "verify escalate approval correlation and stale policy check",
+    }
+
+    # 1. ESCALATE: no execution before approval; durable escalation receipt persisted on disk.
+    esc = bird.invoke("workspace_run", args)
+    assert esc["ok"] is False
+    assert esc["decision"] == "ESCALATE"
+    assert esc["executed"] is False
+    assert esc["exit_code"] is None
+    assert esc["operation_id"] == op_id
+    assert esc["policy"]["sha256"] == sha_v1
+    assert esc["policy"]["path"] == str(gov_path.resolve())
+    assert esc["mode_rationale"]
+    assert esc["recovery"]
+    assert not marker.exists()
+    esc_path = Path(esc["execution_history"]["receipt_path"])
+    assert esc_path.is_file()
+    esc_disk = json.loads(esc_path.read_text(encoding="utf-8"))
+    assert esc_disk["receipt_sha256"] == esc["execution_history"]["receipt_sha256"]
+    assert esc_disk["authority"]["policy"]["sha256"] == sha_v1
+    assert esc_disk["decision"] == "ESCALATE"
+
+    # Record approval under policy v1, then mutate governance.json to policy v2.
+    approval_v1 = bridge.record_operation_approval(op_id, cfg, approved_by="owner-v1")
+    assert approval_v1["policy_sha256"] == sha_v1
+
+    v2_bytes = json.dumps({
+        "allowed_commands": [],
+        "blocked_commands": ["git reset --hard", "EncodedCommand"],
+    }).encode("utf-8")
+    gov_path.write_bytes(v2_bytes)
+    sha_v2 = hashlib.sha256(v2_bytes).hexdigest()
+    assert sha_v2 != sha_v1
+
+    # Stale receipt freshness check must flag the v1 receipt as stale.
+    freshness_v1 = bridge.verify_receipt_policy_freshness(esc_disk, cfg)
+    assert freshness_v1["current"] is False
+    assert freshness_v1["stale"] is True
+    assert freshness_v1["receipt_policy_sha256"] == sha_v1
+    assert freshness_v1["current_policy_sha256"] == sha_v2
+
+    # Stale v1 approval must NOT authorize execution under policy v2.
+    stale_attempt = bird.invoke("workspace_run", args)
+    assert stale_attempt["ok"] is False
+    assert stale_attempt["decision"] == "ESCALATE"
+    assert stale_attempt["policy"]["sha256"] == sha_v2
+    assert stale_attempt["approval"]["stale_rejected"] is True
+    assert stale_attempt["approval"]["stale_policy_sha256"] == sha_v1
+    assert sha_v1[:12] in stale_attempt["why"]
+    assert not marker.exists()
+
+    # Fresh approval under policy v2 authorizes execution with full correlation.
+    approval_v2 = bridge.record_operation_approval(op_id, cfg, approved_by="owner-v2", note="approved-under-v2")
+    assert approval_v2["policy_sha256"] == sha_v2
+    approved = bird.invoke("workspace_run", args)
+    assert approved["ok"] is True, approved
+    assert approved["exit_code"] == 0
+    assert marker.read_text(encoding="utf-8") == "approved-v2"
+    auth = approved["authority"]
+    assert auth["decision"] == "ALLOW"
+    assert auth["policy"]["sha256"] == sha_v2
+    assert auth["approval"]["applied"] is True
+    assert auth["approval"]["consumed"] is True
+    assert auth["approval"]["approved_by"] == "owner-v2"
+    assert auth["approval"]["operation_id"] == op_id
+    assert auth["approval"]["policy_sha256"] == sha_v2
+    assert not bridge.has_owner_approval(op_id, cfg)
+
+    app_disk = json.loads(Path(approved["execution_history"]["receipt_path"]).read_text(encoding="utf-8"))
+    assert app_disk["receipt_sha256"] == approved["execution_history"]["receipt_sha256"]
+    assert app_disk["authority"]["policy"]["sha256"] == sha_v2
+    assert app_disk["authority"]["approval"]["applied"] is True
+    assert bridge.verify_receipt_policy_freshness(app_disk, cfg)["current"] is True

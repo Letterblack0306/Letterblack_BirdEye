@@ -119,6 +119,56 @@ def _profile_workspace(
     return profile, catalog
 
 
+def scoped_history(canonical_path: str, intent: str, *, ephemeral: bool, host: str = ""):
+    """Match verified references only. A host alias alone is never a project identity."""
+    if not canonical_path or not intent.strip():
+        return [], "no_scoped_match"
+    history = []
+    archive_status = "oracle_only" if ephemeral else "unavailable"
+    if not ephemeral and LBE_MEMORY_ARCHIVE.is_file():
+        try:
+            with closing(_connect_memory_archive()) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='snapshot_metadata'").fetchone():
+                    source_host = db.execute("SELECT host FROM snapshot_metadata").fetchone()[0]
+                    if not host or host.casefold() != source_host.casefold():
+                        return [], "no_scoped_match"
+                rows = db.execute(
+                    "SELECT memory_id,subject,predicate FROM workspace_memory "
+                    "WHERE canonical_workspace_root=? AND validation_status='verified' "
+                    "AND superseded_by IS NULL AND (instr(lower(subject),?) OR instr(lower(predicate),?)) "
+                    "ORDER BY updated_at DESC LIMIT 5", (canonical_path, intent, intent))
+                history = [dict(row, source="historical_only") for row in rows]
+                archive_status = "matched" if history else "no_scoped_match"
+        except (sqlite3.Error, OSError, GovernanceError):
+            archive_status = "unavailable"
+    return history, archive_status
+
+
+def execution_context(workspace: str, path: Path, policy: dict[str, Any],
+                      intent: str, *, ephemeral: bool) -> dict[str, Any]:
+    """Advisory project signals. Never issue approval or satisfy task acceptance."""
+    import socket
+    _ensure_lbe_import_path()
+    from lbe_guard_inspector.runtime.context_assembly import assemble_reasoning_context
+
+    root = KnowledgeRoot(workspace, path, "workspace")
+    ctx = Context(config={}, governance=policy, roots=(root,))
+    try:
+        profile, catalog = _profile_workspace(ctx, root)
+    except (OSError, ValueError, GovernanceError) as exc:
+        return {"profile": "unavailable", "reason": type(exc).__name__, "advisory": True}
+    signals = [{"workspace_id": profile["workspace_id"], "path": s["path"],
+                "hash": s["sha256"], "source": "current_workspace"} for s in profile["signals"]]
+    history, archive_status = scoped_history(path.as_posix(), intent, ephemeral=ephemeral, host=socket.gethostname())
+    references = assemble_reasoning_context(
+        request_context=[{"workspace": workspace, "intent": intent}, *signals],
+        current_workspace_evidence=signals, indexed_reference_evidence=history)
+    return {"advisory": True, "profile": profile["outcome"], "project_types": profile["project_types"],
+            "guard_packs": profile["guard_packs"], "foundation_guards": catalog["foundation_guard_ids"],
+            "optional_guards": catalog["optional_guard_ids"], "memory": archive_status,
+            "references": list(references)}
+
+
 def _memory_archive_uri(path: Path) -> str:
     """Build a read-only SQLite URI that survives UNC and drive-letter roots.
 
@@ -165,9 +215,12 @@ def _memory_archive_status() -> dict[str, Any]:
                 )
             }
             memory_count = sum(status_counts.values())
-            indexed_file_count = int(
-                connection.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-            )
+            snapshot = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshot_metadata'"
+            ).fetchone()
+            indexed_file_count = 0 if snapshot else int(
+                connection.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+            provenance = dict(connection.execute("SELECT * FROM snapshot_metadata").fetchone()) if snapshot else {}
         except sqlite3.Error as exc:
             raise GovernanceError(f"Could not inspect LBE memory archive: {exc}") from exc
     return {
@@ -177,6 +230,7 @@ def _memory_archive_status() -> dict[str, Any]:
         "memory_records": memory_count,
         "validation_status_counts": status_counts,
         "indexed_file_records": indexed_file_count,
+        "source_snapshot": provenance,
         "read_only": True,
         "authority": "historical_only",
         "model_weights": False,

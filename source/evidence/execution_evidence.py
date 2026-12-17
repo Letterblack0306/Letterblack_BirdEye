@@ -300,9 +300,104 @@ def build_execution_receipt(
     }
 
 
+def _inspection_output(root: Path, argv: list[str], host: str) -> str | None:
+    """Recompute supported observations. Never trust a caller's read-only label."""
+    import ast
+
+    if argv in (["hostname"], ["hostname.exe"]):
+        return host
+    if len(argv) == 2 and argv[1] == "--version":
+        import platform
+        import sys
+        if argv[0] in {"python", "python.exe", "python3", sys.executable}:
+            return "Python " + platform.python_version()
+    if argv == ["pwd"]:
+        return str(root)
+    if (len(argv) != 4 or argv[0] not in {"python", "python3", "python.exe"}
+            or argv[1:3] != ["-B", "-c"] or len(argv[3]) > 2048):
+        return None
+    code = ast.parse(argv[3])
+    if ast.dump(code) == ast.dump(ast.parse(
+            "import os,socket; print(socket.gethostname(),os.getcwd())")):
+        return f"{host} {root}"
+    # Accept only a literal file operand in this exact digest observation.
+    template = ast.parse(
+        "import pathlib,hashlib,socket; p=pathlib.Path(''); "
+        "print(socket.gethostname(),hashlib.sha256(p.read_bytes()).hexdigest())")
+    if len(code.body) != 3 or not isinstance(code.body[1], ast.Assign):
+        return None
+    call = code.body[1].value
+    if not isinstance(call, ast.Call) or len(call.args) != 1:
+        return None
+    operand = call.args[0]
+    if not isinstance(operand, ast.Constant) or not isinstance(operand.value, str):
+        return None
+    template.body[1].value.args[0] = operand
+    if ast.dump(code) != ast.dump(template):
+        return None
+    path = (root / operand.value).resolve(strict=True)
+    source = Path(__file__).resolve().parents[1]
+    if not (path.is_relative_to(root) or path.is_relative_to(source)):
+        return None
+    if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+        return None
+    return f"{host} {_sha256(path.read_bytes())}"
+
+
+def _verify_inspection(root, result, stdout, stderr, machine, intent):
+    import socket
+
+    host = socket.gethostname()
+    if (not machine or host.casefold() != machine.casefold() or not intent
+            or result["exit_code"] != 0 or result["timed_out"] or stderr):
+        return False
+    expected = _inspection_output(root, result["argv"], host)
+    if expected is None or stdout not in (expected + "\n", expected + "\r\n"):
+        return False
+    evidence = result["execution_evidence"]
+    rebuilt = build_execution_receipt(
+        root=root, argv=result["argv"], stdout=stdout, stderr=stderr,
+        before=empty_diff_state(), after=empty_diff_state(),
+        **{k: result[k] for k in ("exit_code", "timed_out", "started_at",
+                                  "completed_at", "elapsed_seconds")})
+    if rebuilt != evidence:
+        return False
+    binding = {"host": host, "workspace": result["workspace"], "intent": intent,
+               "observation_sha256": evidence["execution_evidence_sha256"]}
+    evidence.update(inspection=binding, evidence_status="VERIFIED", evidence_errors=[],
+                    overall_evidence="PROVEN", execution_evidence_sha256=_canonical_sha256(binding))
+    return True
+
+
+def _verify_non_git_command(result: dict[str, Any], stdout: str, stderr: str, machine: str, intent: str) -> bool:
+    import socket
+
+    host = socket.gethostname()
+    if (not machine or host.casefold() != machine.casefold() or not intent
+            or result["exit_code"] != 0 or result["timed_out"]):
+        return False
+    evidence = result["execution_evidence"]
+    rebuilt = build_execution_receipt(
+        root=Path("."), argv=result["argv"], stdout=stdout, stderr=stderr,
+        before=empty_diff_state(), after=empty_diff_state(),
+        **{k: result[k] for k in ("exit_code", "timed_out", "started_at",
+                                  "completed_at", "elapsed_seconds")})
+    if rebuilt != evidence:
+        return False
+    binding = {"host": host, "workspace": result["workspace"], "intent": intent,
+               "command_hash": evidence["command_hash"],
+               "stdout_sha256": evidence["stdout_sha256"],
+               "stderr_sha256": evidence["stderr_sha256"],
+               "observation_sha256": evidence["execution_evidence_sha256"]}
+    evidence.update(non_git_verification=binding, evidence_status="VERIFIED", evidence_errors=[],
+                    overall_evidence="PROVEN", execution_evidence_sha256=_canonical_sha256(binding))
+    return True
+
+
 def evaluate_execution(root: Path, result: dict[str, Any], *, evaluation_id: str,
                        requirement_id: str | None, before_state: dict[str, Any],
-                       stdout: str, stderr: str) -> dict[str, Any]:
+                       stdout: str, stderr: str, git_enabled: bool = True,
+                       machine: str = "", intent: str = "") -> dict[str, Any]:
     """Check observed execution only. A project requirement needs its own acceptance proof."""
     from source.evidence.evaluation_contract import validate_result
 
@@ -311,7 +406,25 @@ def evaluate_execution(root: Path, result: dict[str, Any], *, evaluation_id: str
     reason = (evidence.get("error") or "; ".join(evidence.get("evidence_errors") or [])
               or "Missing or incomplete workspace evidence")
     verified = False
-    if evidence.get("evidence_status") == "VERIFIED":
+    inspection = False
+    non_git_verified = False
+    if git_enabled is False and not requirement_id and before_state.get("is_repository") is False:
+        try:
+            inspection = _verify_inspection(root, result, stdout, stderr, machine, intent)
+        except (KeyError, TypeError, ValueError, OSError, SyntaxError, RecursionError):
+            inspection = False
+    if not inspection and git_enabled is False and before_state == {"is_repository": False} and requirement_id != "revision":
+        try:
+            non_git_verified = _verify_non_git_command(result, stdout, stderr, machine, intent)
+        except (KeyError, TypeError, ValueError, OSError, RecursionError):
+            non_git_verified = False
+    if inspection:
+        verified = True
+        reason = "Host and independently recomputed inspection output matched"
+    elif non_git_verified:
+        verified = True
+        reason = "Command, host, and output hashes verified in non-Git workspace"
+    elif evidence.get("evidence_status") == "VERIFIED":
         try:
             # Re-read the target independently of the command and receipt producer.
             observed = capture_diff_state(root)
@@ -353,13 +466,14 @@ def evaluate_execution(root: Path, result: dict[str, Any], *, evaluation_id: str
         "schema_version": "1", "evaluation_id": evaluation_id,
         "project_id": result["workspace"], "requirement_id": "runtime.command_observation",
         "task_requirement_id": requirement_id,
-        "runner": "execution_evidence", "scope": "command_and_git_observation",
+        "runner": "execution_evidence", "scope": "host_and_output" if (inspection or non_git_verified) else "command_and_git_observation",
         "source_revision": observed.get("head") or "unavailable",
         "status": status, "reconciled": verified,
         "reason": ("Command failed or timed out. " if failed else "") + reason,
         "evidence": [
             {"kind": "execution_receipt", "reference": evidence["execution_evidence_sha256"]},
-            {"kind": "git_state", "reference": observed["diff_state_sha256"]},
+            ({"kind": "output_sha256", "reference": evidence["stdout_sha256"]} if (inspection or non_git_verified)
+             else {"kind": "git_state", "reference": observed["diff_state_sha256"]}),
         ] if verified else [],
     })
 

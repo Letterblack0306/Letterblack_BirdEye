@@ -24,7 +24,7 @@ EYE_MEMORY_PATH = EYE_ROOT / "config" / "eye_memory.json"
 EYE_SKILLS_PATH = EYE_ROOT / "config" / "eye_skills.json"
 EYE_CONFIG_PATH = EYE_ROOT / "config" / "config.json"
 
-SOURCE_CATEGORIES = ("built-in-agent", "custom-user", "birdeye-operational")
+SOURCE_CATEGORIES = ("built-in-agent", "custom-user", "birdeye-operational", "project-memory-plans")
 AGENT_SOURCE_DEFINITIONS_VERSION = 1
 AGENT_SOURCE_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {
@@ -83,9 +83,13 @@ def classify_memory_source(source: dict[str, Any]) -> str:
     explicit = str(source.get("source_category") or "").strip().lower()
     if explicit in SOURCE_CATEGORIES:
         return explicit
+    if str(source.get("kind") or "").strip().lower() == "remote-mcp-memory":
+        return "project-memory-plans"
     sclass = str(source.get("source_class") or "").strip().lower()
     if sclass in {"birdeye-operational", "decision-ledger"}:
         return "birdeye-operational"
+    if sclass in {"project-plans", "project-memory-plans"}:
+        return "project-memory-plans"
     if sclass in {"user-path", "custom-user"}:
         return "custom-user"
     return "built-in-agent"
@@ -107,6 +111,12 @@ def resolve_memory_source(
     raw_path = str(source.get("path") or "").strip()
     machine = source.get("machine")
     source_category = classify_memory_source(source)
+    if str(source.get("kind") or "").strip().lower() == "remote-mcp-memory":
+        return {
+            **source,
+            "source_category": source_category,
+            "resolution_status": "remote-mcp",
+        }
     if machine is None or (isinstance(machine, str) and not machine.strip()):
         resolved = str(_configured_path(raw_path)) if raw_path else raw_path
         return {

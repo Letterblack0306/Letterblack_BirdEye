@@ -50,7 +50,8 @@ def test_mutations_advance_generation_and_unchanged_does_not(tmp_path, monkeypat
     assert unchanged["action"] == "indexed"
 
 
-def test_existing_schema_is_upgraded_with_generation_metadata(tmp_path):
+def test_existing_schema_is_upgraded_with_generation_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr(eye_database, "load_config", lambda: {"roots": []})
     db = tmp_path / "legacy.db"
     conn = sqlite3.connect(db)
     conn.executescript(

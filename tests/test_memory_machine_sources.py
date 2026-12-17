@@ -433,3 +433,214 @@ def test_contextual_dedup_compact_project_correlation_and_incremental_lag_zero(t
     assert proj["ok"] is True and proj["lag"] == 0 and proj["replayed"] >= 1
     inc_hits = eye_query.memory_query("recall", query="r-inc-2", k=3)
     assert inc_hits["count"] >= 1
+
+
+def test_oracle_sole_persistence_blocks_local_db_and_dot_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject .birdeye, .lbe, UNC SMB SQLite, and non-Oracle persistent DB creation."""
+    from source.core.project_ledger import ProjectLedger
+    from source.indexing import eye_database
+    from source.mcp import mcp_server as bird
+
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    cfg = _base_config(tmp_path, key)
+    (tmp_path / "config").mkdir(exist_ok=True)
+    cfg_path = tmp_path / "config" / "config.json"
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+    # 1. Forbidden .birdeye and .lbe storage paths never get created or opened.
+    for forbidden in (tmp_path / ".birdeye" / "state", tmp_path / ".lbe" / "state"):
+        with pytest.raises(PermissionError):
+            machine_ssh_target.validate_persistent_storage_path(forbidden, config_path=cfg_path)
+        with pytest.raises(PermissionError):
+            ProjectLedger(forbidden)
+        assert not forbidden.exists()
+        assert not forbidden.parent.exists()
+
+    # 2. Direct SMB/UNC SQLite storage is always rejected.
+    with pytest.raises(PermissionError):
+        machine_ssh_target.validate_persistent_storage_path(
+            r"\\10.78.0.1\Birdeye_MCP\current\state\workspace.db",
+            config_path=cfg_path,
+        )
+
+    # 3. On execution clients (host != oracle in config.json), persistent DB initialization fails closed.
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "LetterBlack_Min")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "LetterBlack_Min")
+    monkeypatch.delenv("BIRDEYE_EPHEMERAL_EXECUTION", raising=False)
+    monkeypatch.setattr(eye_query, "ROOT", tmp_path)
+    monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", tmp_path / "eye_Databa")
+    monkeypatch.setattr(eye_database, "EYE_DATA_DIR", tmp_path / "eye_Databa")
+    import agent
+    monkeypatch.setattr(agent, "CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(agent, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(agent, "DATABASE_PATH", tmp_path / "state" / "workspace.db")
+
+    for target_call in (
+        lambda: ProjectLedger(tmp_path / "state"),
+        lambda: eye_query.connect_query("memory"),
+        lambda: agent.open_database(),
+    ):
+        with pytest.raises(PermissionError):
+            target_call()
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "eye_Databa").exists()
+
+    # 4. Importing mcp_server lazily avoids creating project_ledger.sqlite3 at import time.
+    assert bird is not None
+    # Restore ORACLE host identity for ephemeral check.
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    resolved_ok = machine_ssh_target.validate_persistent_storage_path(tmp_path / "state", config_path=cfg_path)
+    assert resolved_ok == (tmp_path / "state").resolve()
+
+
+def test_shared_project_memory_plans_recall_sources_and_message(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Query configured shared Project Memory plans via recall/search/sources/message without exposing keys."""
+    from source.adapters import shared_memory_plans
+    from source.indexing import eye_database
+
+    chat_dir = tmp_path / "chat_&_Session"
+    chat_dir.mkdir()
+    local_log = tmp_path / "notes" / "workspace_journal.jsonl"
+    local_log.parent.mkdir()
+    local_log.write_text(
+        json.dumps({"timestamp": "2026-12-17T10:00:00Z", "workspace": "main", "classification": "LBE_ALLOW", "argv": ["BirdEye", "plan"], "receipt_id": "local-plan-1"}) + "\n",
+        encoding="utf-8",
+    )
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    secret_key = "test-shared-memory-secret-value-0001"
+    (state_dir / "shared_memory_plans.json").write_text(
+        json.dumps({
+            "url": f"https://memory-plans.example.invalid/shared#{secret_key}",
+            "key_header": "X-Memory-Key",
+        }),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("BIRDEYE_STATE_ROOT", str(state_dir))
+    monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", tmp_path / "eye_Databa")
+    monkeypatch.setattr(eye_database, "EYE_DATA_DIR", tmp_path / "eye_Databa")
+    test_cfg = {
+        "roots": [
+            {
+                "id": "memory",
+                "path": str(chat_dir),
+                "class": "memory",
+                "enabled": True,
+                "index": True,
+                "sources": [
+                    {"id": "local-notes", "path": str(local_log), "source_category": "birdeye-operational", "enabled": True},
+                    {
+                        "id": "project-memory-plans",
+                        "kind": "remote-mcp-memory",
+                        "state_config": "shared_memory_plans.json",
+                        "source_category": "project-memory-plans",
+                        "source_class": "project-plans",
+                        "enabled": True,
+                    },
+                ],
+            }
+        ]
+    }
+    monkeypatch.setattr(eye, "load_config", lambda: test_cfg)
+    monkeypatch.setattr(eye_database, "load_config", lambda: test_cfg)
+
+    rec_id = "a" * 64
+    observed_headers: dict[str, str] = {}
+
+    class FakeResp:
+        def __init__(self, body: dict):
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, limit: int = -1):
+            return self._raw
+
+    def fake_urlopen(req, timeout=6.0):
+        observed_headers.update(dict(req.header_items()))
+        rpc = json.loads(req.data.decode("utf-8"))
+        name = rpc["params"]["name"]
+        if name == "search_memory":
+            return FakeResp({
+                "jsonrpc": "2.0",
+                "id": rpc["id"],
+                "result": {
+                    "content": [{
+                        "type": "text",
+                        "text": json.dumps({
+                            "matches": [{
+                                "id": rec_id,
+                                "title": "Manual mark",
+                                "locator": "Architectural plan 2026-12-17",
+                                "url": "",
+                                "status": "manually marked",
+                                "passage": "Oracle owns persistent BirdEye state; plans remain queryable through Memory." * 10,
+                            }]
+                        }),
+                    }]
+                },
+            })
+        if name == "get_history_record":
+            return FakeResp({
+                "jsonrpc": "2.0",
+                "id": rpc["id"],
+                "result": {
+                    "content": [{
+                        "type": "text",
+                        "text": json.dumps({
+                            "id": rec_id,
+                            "title": "Architectural plan",
+                            "locator": "Architectural plan 2026-12-17",
+                            "url": "",
+                            "status": "manually marked",
+                            "passage": "Full architectural plan text from Project Memory.",
+                        }),
+                    }]
+                },
+            })
+        raise AssertionError(f"Unexpected MCP call: {name}")
+
+    monkeypatch.setattr(shared_memory_plans.urllib.request, "urlopen", fake_urlopen)
+
+    sources_out = eye_query.memory_query("sources")
+    assert sources_out["ok"] is True
+    assert secret_key not in json.dumps(sources_out)
+    assert any(
+        item.get("source_shard") == "project-memory-plans" and item.get("status") == "READY"
+        for item in sources_out["results"]
+    )
+
+    recall_out = eye_query.memory_query("recall", query="BirdEye plan", k=5)
+    assert recall_out["ok"] is True
+    assert observed_headers.get("X-memory-key") == secret_key
+    assert secret_key not in json.dumps(recall_out)
+    plan_hits = [r for r in recall_out["results"] if r.get("source_shard") == "project-memory-plans"]
+    assert len(plan_hits) == 1
+    assert plan_hits[0]["node_id"] == rec_id
+    assert plan_hits[0]["authority"] == "project-memory-plans"
+    assert plan_hits[0]["truncated"] is True
+
+    msg_out = eye_query.memory_query("message", conversation_id=plan_hits[0]["conversation_id"], node_id=rec_id)
+    assert msg_out["ok"] is True and msg_out["count"] == 1
+    assert "Full architectural plan text" in msg_out["results"][0]["content_text"]
+    assert secret_key not in json.dumps(msg_out)
+
+    # Unavailable remote endpoint must degrade with a warning rather than breaking local memory recall.
+    monkeypatch.setattr(
+        shared_memory_plans.urllib.request,
+        "urlopen",
+        lambda req, timeout=6.0: (_ for _ in ()).throw(TimeoutError("timed out")),
+    )
+    degraded = eye_query.memory_query("search", query="BirdEye plan", k=5)
+    assert degraded["ok"] is True and degraded["count"] >= 1
+    assert any("project-memory-plans" in w for w in degraded.get("warnings", []))

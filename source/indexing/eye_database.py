@@ -16,7 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from source.indexing import eye
 from source.indexing.eye import load_config
+
+_DEFAULT_LOAD_CONFIG = load_config
+_DEFAULT_EYE_LOAD_CONFIG = eye.load_config
 
 
 EYE_DATA_DIR = Path(os.environ.get("BIRDEYE_EYE_DATA_DIR", str(Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(Path(__file__).resolve().parents[2] / "state"))).parent / "eye_Databa")))
@@ -49,10 +53,33 @@ def _database_path(domain: str, number: int) -> Path:
     return EYE_DATA_DIR / f"eye_{domain}_data_{number:02d}.db"
 
 
+def _active_eye_config(root: Path | None = None, storage_path: Path | None = None) -> dict[str, Any]:
+    if load_config is not _DEFAULT_LOAD_CONFIG:
+        return load_config()
+    if eye.load_config is not _DEFAULT_EYE_LOAD_CONFIG:
+        return eye.load_config()
+    candidates = []
+    if root is not None:
+        candidates.append(root / "config" / "config.json")
+    if storage_path is not None:
+        candidates.append(storage_path.parent / "config" / "config.json")
+        candidates.append(storage_path.parent.parent / "config" / "config.json")
+    candidates.append(Path(__file__).resolve().parents[2] / "config" / "config.json")
+    for cfg_path in candidates:
+        if cfg_path.is_file():
+            return json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    return eye.load_config()
+
+
 def _next_database(domain: str) -> tuple[Path, int]:
-    EYE_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    validated_dir = validate_persistent_storage_path(
+        EYE_DATA_DIR,
+        config=_active_eye_config(storage_path=EYE_DATA_DIR),
+    )
+    validated_dir.mkdir(parents=True, exist_ok=True)
     numbers = []
-    for path in EYE_DATA_DIR.glob(f"eye_{domain}_data_*.db"):
+    for path in validated_dir.glob(f"eye_{domain}_data_*.db"):
         try:
             numbers.append(int(path.stem.rsplit("_", 1)[1]))
         except (ValueError, IndexError):
@@ -68,7 +95,12 @@ def _next_database(domain: str) -> tuple[Path, int]:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(path, timeout=60)
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    validated_path = validate_persistent_storage_path(
+        path,
+        config=_active_eye_config(storage_path=path),
+    )
+    conn = sqlite3.connect(validated_path, timeout=60)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=FULL")

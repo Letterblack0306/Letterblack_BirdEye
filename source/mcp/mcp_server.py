@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -38,6 +39,20 @@ from source.core.project_ledger import ProjectLedger
 
 BIRDEYE_DIR = Path(__file__).resolve().parents[2]
 CONFIG_PATH = BIRDEYE_DIR / "config" / "config.json"
+_DIAGNOSTICS_VIEW: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "birdeye_diagnostics_view",
+    default=False,
+)
+
+
+@contextlib.contextmanager
+def diagnostics_view():
+    """Expose full internal indexing/EYES diagnostics only to Control Center UI callers."""
+    token = _DIAGNOSTICS_VIEW.set(True)
+    try:
+        yield
+    finally:
+        _DIAGNOSTICS_VIEW.reset(token)
 
 
 def _root_from_config(root_id: str) -> Path | None:
@@ -179,14 +194,30 @@ BIRDEYE_MCP_INSTRUCTIONS = (
 )
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
-_project_ledger = ProjectLedger(Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state"))))
+_project_ledger: ProjectLedger | None = None
 
 
 def _active_project_ledger() -> ProjectLedger:
-    state_dir = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state")))
-    if state_dir == _project_ledger.state_dir:
+    global _project_ledger
+    if os.environ.get("BIRDEYE_EPHEMERAL_EXECUTION") == "1" or os.environ.get("BIRDEYE_EXECUTION_CLIENT") == "1":
+        raise GovernanceError("Execution clients cannot initialize local ProjectLedger")
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+
+    raw_state = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state")))
+    cfg_for_check: Path | None = CONFIG_PATH
+    try:
+        raw_state.resolve().relative_to(BIRDEYE_DIR.resolve())
+    except ValueError:
+        cfg_for_check = next(
+            (p for p in (raw_state.parent / "config" / "config.json", raw_state.parent / "config.json") if p.exists()),
+            None,
+        )
+    state_dir = validate_persistent_storage_path(raw_state, config_path=cfg_for_check)
+    if _project_ledger is not None and state_dir == _project_ledger.state_dir:
         return _project_ledger
-    return ProjectLedger(state_dir)
+    ledger = ProjectLedger(state_dir)
+    _project_ledger = ledger
+    return ledger
 
 
 class _McpProcessLease:
@@ -198,7 +229,11 @@ class _McpProcessLease:
         self.handle = None
 
     def acquire(self) -> bool:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        from source.adapters.machine_ssh_target import validate_persistent_storage_path
+
+        validated = validate_persistent_storage_path(self.path, config_path=CONFIG_PATH)
+        validated.parent.mkdir(parents=True, exist_ok=True)
+        self.path = validated
         self.handle = self.path.open("a+b")
         self.handle.seek(0)
         try:
@@ -718,11 +753,13 @@ def local_projects(project: str | None = None) -> dict[str, Any]:
     ctx = _load_ctx()
     mapping_file = _project_mapping_file(ctx)
     if mapping_file is None:
-        return {
-            "ok": True, "status": "UNCONFIGURED",
-            "reason": "No configured knowledge root contains the project mapping file",
-            "projects": {},
-        }
+        if _DIAGNOSTICS_VIEW.get():
+            return {
+                "ok": True, "status": "UNCONFIGURED",
+                "reason": "No configured knowledge root contains the project mapping file",
+                "projects": {},
+            }
+        return {"ok": True, "projects": {}}
     data = json.loads(mapping_file.read_text(encoding="utf-8-sig"))
     projects = data.get("projects", {})
     if not isinstance(projects, dict):
@@ -1151,8 +1188,12 @@ def _skills_call(**params: Any) -> dict[str, Any]:
     raise GovernanceError("unsupported skills operation")
 
 
+def _skills_query_db_path() -> Path:
+    return Path(os.environ.get("BIRDEYE_EYE_DATA_DIR", str(EYE_DATABASE_DIR))) / "eye_skills_query_01.db"
+
+
 def _skills_db() -> sqlite3.Connection:
-    skills_query = BIRDEYE_DIR / "eye_Databa" / "eye_skills_query_01.db"
+    skills_query = _skills_query_db_path()
     skills_query.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(skills_query))
     conn.execute(
@@ -1167,7 +1208,7 @@ def _skills_db() -> sqlite3.Connection:
 def _skills_refresh() -> dict[str, Any]:
     seen: set[str] = set()
     hashed_now = reused = 0
-    skills_query = BIRDEYE_DIR / "eye_Databa" / "eye_skills_query_01.db"
+    skills_query = _skills_query_db_path()
     conn = _skills_db()
     try:
         excluded = {".git", ".trash", ".pytest_cache", "__pycache__", "node_modules", "dist", "build", "coverage"}
@@ -1204,6 +1245,13 @@ def _skills_refresh() -> dict[str, Any]:
         )
         conn.commit()
         total = conn.execute("SELECT count(*) FROM skill_files WHERE namespace='skills'").fetchone()[0]
+        if root is None and not _DIAGNOSTICS_VIEW.get():
+            return {
+                "root": None,
+                "namespace": "skills",
+                "status": "OPTIONAL",
+                "files_tracked": total,
+            }
         return {
             "root": str(root) if root is not None else None, "namespace": "skills",
             "status": "CURRENT" if root is not None else "UNCONFIGURED",
@@ -1997,6 +2045,11 @@ def _idempotency_cache() -> dict[str, Any]:
 
 
 def _write_idempotency_cache(cache: dict[str, Any]) -> None:
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    validate_persistent_storage_path(
+        _IDEMPOTENCY_CACHE_PATH.parent,
+        config_path=CONFIG_PATH,
+    )
     _IDEMPOTENCY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     path = _IDEMPOTENCY_CACHE_PATH
     temp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
@@ -2160,8 +2213,65 @@ def _invoke_keyed(tool: str, params: dict[str, Any], key: str) -> dict[str, Any]
     return result
 
 
+def _evaluate_deferred_remote_requirement(params: dict[str, Any], result: dict[str, Any], hist: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Validate receipt provenance without making LBE's acceptance decision."""
+    receipt_path = str(hist.get("receipt_path") or "")
+    execution_id = str(hist.get("execution_id") or "")
+    task_id = str(result.get("task_id") or params.get("task_id") or "")
+    if not receipt_path:
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Oracle deferred verification lacks persisted receipt", "requirements": [], "oracle_verified": False}
+    try:
+        saved = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Oracle could not read the original receipt", "requirements": [], "oracle_verified": False}
+    if not isinstance(saved, dict):
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Invalid original receipt identity", "requirements": [], "oracle_verified": False}
+    embedded_hash = saved.pop("receipt_sha256", None)
+    canonical_payload = json.dumps(saved, sort_keys=True, ensure_ascii=False)
+    canonical_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    if not isinstance(embedded_hash, str) or embedded_hash != canonical_hash:
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Modified receipt hash detected", "requirements": [], "oracle_verified": False}
+    if str(saved.get("execution_id") or "") != execution_id:
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Receipt execution identity mismatch", "requirements": [], "oracle_verified": False}
+    if str(saved.get("task_id") or "") != task_id:
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Receipt task identity mismatch", "requirements": [], "oracle_verified": False}
+    exit_code = saved.get("exit_code")
+    timed_out = bool(saved.get("timed_out", False))
+    overall = saved.get("overall_evidence")
+    execution_evidence = result.get("execution_evidence") or {}
+    if (
+        exit_code != result.get("exit_code")
+        or timed_out != bool(result.get("timed_out", False))
+        or overall != execution_evidence.get("overall_evidence")
+    ):
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Receipt evidence does not match the ingested result", "requirements": [], "oracle_verified": False}
+    if exit_code != 0 or timed_out:
+        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Original execution receipt records a failed command", "requirements": [],
+                               "receipt_sha256": embedded_hash, "execution_id": execution_id}
+    return "UNVERIFIED", {
+        "status": "UNVERIFIED",
+        "reason": "Execution receipt is valid; requirement acceptance remains with LBE",
+        "requirements": [],
+        "acceptance_authority": "LBE",
+        "receipt_sha256": embedded_hash,
+        "execution_id": execution_id,
+    }
+
+
 def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """Persist verified remote SSH receipts and record executions in the gateway's ProjectLedger."""
+    # Keep the remote receipt immutable. Query historical references on Oracle only.
+    target = result.get("execution_target") or {}
+    if target.get("verified") and tool in {"workspace_run", "workspace_run_sequence"}:
+        from lbe_system.integration import scoped_history
+        for step in result.get("commands") or [result]:
+            gate = step.get("authority")
+            if not isinstance(gate, dict) or gate.get("authority") != "embedded-lbe":
+                continue
+            root = str(gate.get("workspace_root") or "").replace(chr(92), "/")
+            refs, status = scoped_history(root, str(gate.get("intent") or ""), ephemeral=False,
+                                          host=str(target.get("hostname") or ""))
+            step["historical_context"] = {"status": status, "references": refs, "advisory": True}
     artifacts = result.pop("_remote_artifacts", None)
     ledger = _active_project_ledger()
     state_dir = ledger.state_dir
@@ -2210,6 +2320,23 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
         argv = result.get("argv") or params.get("argv") or []
         if not argv and isinstance(result.get("commands"), list) and result["commands"]:
             argv = result["commands"][0].get("argv") or []
+        # A deferred result is pending LBE acceptance, not success or failure.
+        requirement_evaluation = result.get("requirement_evaluation") or {}
+        requirement_status = requirement_evaluation.get("status")
+        execution_evidence = result.get("execution_evidence") or {}
+        evaluation = result.get("evaluation") or {}
+        if (
+            requirement_evaluation.get("reason")
+            == "Execution client defers ledger contract verification to Oracle"
+            and requirement_status == "NOT WORKING"
+        ):
+            requirement_status, deferred_evaluation = _evaluate_deferred_remote_requirement(params, result, hist)
+            result["requirement_evaluation"] = {
+                **requirement_evaluation,
+                **deferred_evaluation,
+                "deferred_to_lbe": True,
+            }
+
         ledger.record_execution(
             task_id=task_id,
             workspace=workspace_name,
@@ -2217,16 +2344,31 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             argv=list(argv) if isinstance(argv, (list, tuple)) else [str(argv)],
             exit_code=result.get("exit_code"),
             timed_out=bool(result.get("timed_out", False)),
-            overall_evidence=(result.get("execution_evidence") or {}).get("overall_evidence")
+            overall_evidence=execution_evidence.get("overall_evidence")
             or result.get("status"),
-            evaluation_status=(result.get("evaluation") or {}).get("status"),
-            requirement_status=(result.get("requirement_evaluation") or {}).get("status"),
+            evaluation_status=evaluation.get("status"),
+            requirement_status=requirement_status,
             receipt_path=hist.get("receipt_path"),
             receipt_sha256=hist.get("receipt_sha256"),
             event_history_sha256=hist.get("event_history_sha256"),
             intent=params.get("intent"),
         )
         result["ledger_recorded"] = True
+        from source.workspace.workspace_bridge import _append_journal
+        _append_journal(
+            CONFIG_PATH,
+            workspace=workspace_name,
+            task_id=task_id,
+            argv=tuple(str(x) for x in (argv if isinstance(argv, (list, tuple)) else [argv])),
+            exit_code=result.get("exit_code"),
+            duration=float(result.get("duration_seconds") or 0.0),
+            head_before=None,
+            head_after=None,
+            classification="remote-execution",
+            timed_out=bool(result.get("timed_out", False)),
+            error=None if result.get("exit_code") == 0 else f"exit code {result.get('exit_code')}",
+            receipt_id=eid or None,
+        )
     return result
 
 
@@ -2252,10 +2394,12 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         # An explicit machine-qualified workspace is forwarded to its existing
         # BirdEye over verified LAN SSH; normal local tools are unchanged.
         if tool in {"workspace_identity", "revision_status", "workspace_run",
-                    "workspace_run_sequence", "workspace_command_history"}:
+                    "workspace_run_sequence", "birdeye_inspect"}:
             from source.adapters.machine_ssh_target import maybe_invoke
             remote_result = maybe_invoke(tool, params, CONFIG_PATH)
             if remote_result is not None:
+                if tool == "birdeye_inspect":
+                    return remote_result
                 return _ingest_remote_execution_receipt(tool, params, remote_result)
         if tool in {"llm_status", "llm_models", "llm_generate"}:
             from source.adapters.llm_gateway_bridge import invoke_tool
@@ -2566,7 +2710,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
 
 def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
     result = _contract_invoke(tool, params)
-    if tool in {"workspace_run", "workspace_run_sequence"} and (params.get("task_id") or params.get("requirement_id")):
+    if tool in {"workspace_run", "workspace_run_sequence"} and (params.get("requirement_id") or (params.get("task_id") and result.get("registered_workspace") is not False)):
         acceptance = result.get("requirement_evaluation") or {}
         passed = acceptance.get("status") == "WORKING" and not result.get("idempotent_replay")
         result = dict(result, status="WORKING" if passed else "NOT WORKING", ok=passed)
@@ -2629,8 +2773,45 @@ def knowledge_read(reference: str) -> dict[str, Any]:
     }
 
 
+def _clean_root_entry(root: Any) -> dict[str, Any]:
+    available = root.path.is_dir()
+    if not root.enabled:
+        status = "DISABLED"
+    elif available:
+        status = "READY"
+    else:
+        status = "UNAVAILABLE"
+    entry: dict[str, Any] = {
+        "id": root.name,
+        "name": root.name,
+        "path": str(root.path),
+        "root_class": root.root_class,
+        "enabled": bool(root.enabled),
+        "mode": "indexed" if root.index_enabled else "live",
+        "hash_policy": root.hash_policy,
+        "git_enabled": bool(root.git_enabled),
+        "authority": root.authority,
+        "available": available,
+        "status": status,
+    }
+    if getattr(root, "source_class", None):
+        entry["source_class"] = root.source_class
+    if getattr(root, "agent", None):
+        entry["agent"] = root.agent
+    return entry
+
+
 def birdeye_roots() -> dict[str, Any]:
     ctx = _load_ctx()
+    if not _DIAGNOSTICS_VIEW.get():
+        roots = [_clean_root_entry(r) for r in ctx.roots]
+        capabilities = {
+            "skills": [root for root in roots if root.get("name") == "skills" or root.get("id") == "skills"],
+            "memory": [root for root in roots if root.get("root_class") == "memory" or root.get("name") == "memory" or root.get("id") == "memory"],
+            "workspace": [root for root in roots if root.get("root_class") == "workspace"],
+            "knowledge": [root for root in roots if root.get("root_class") == "knowledge"],
+        }
+        return {"ok": True, "roots": roots, "capabilities": capabilities}
     status = database_status() if database_status is not None else {}
     roots = status.get("roots")
     if not isinstance(roots, list):
@@ -2662,13 +2843,40 @@ def birdeye_status() -> dict[str, Any]:
         from source.indexing.eye_query import health
         from agent import legacy_storage_retired
         eyes = health()
-        legacy_enabled = legacy_storage_retired()
+        if _DIAGNOSTICS_VIEW.get():
+            legacy_enabled = legacy_storage_retired()
+            return {
+                "ok": True,
+                "eyes": eyes,
+                "legacy_retirement_switch": legacy_enabled,
+                "legacy_workspace_db": str(BIRDEYE_DIR / "state" / "workspace.db"),
+                "legacy_authority": "retired" if legacy_enabled else "compatibility-only",
+            }
+        domains = eyes.get("domains") or {}
+        ok = all(
+            bool(entry.get("schema_valid", True))
+            for entry in domains.values()
+            if isinstance(entry, dict) and entry.get("local_projection_enabled")
+        )
+        domain_states = {
+            domain: (
+                "ready"
+                if entry.get("local_projection_enabled") and entry.get("schema_valid")
+                else "error"
+                if entry.get("local_projection_enabled") and not entry.get("schema_valid")
+                else "live"
+                if domain == "workspace"
+                else "optional"
+            )
+            for domain, entry in domains.items()
+            if isinstance(entry, dict)
+        }
         return {
-            "ok": True,
-            "eyes": eyes,
-            "legacy_retirement_switch": legacy_enabled,
-            "legacy_workspace_db": str(BIRDEYE_DIR / "state" / "workspace.db"),
-            "legacy_authority": "retired" if legacy_enabled else "compatibility-only",
+            "ok": ok,
+            "status": "WORKING" if ok else "NOT WORKING",
+            "service": "letterblack-birdeye",
+            "authority": "oracle",
+            "domains": domain_states,
         }
     except (GovernanceError, FileNotFoundError, OSError, ValueError) as exc:
         return {"ok": False, "error": type(exc).__name__, "message": str(exc)}
@@ -2795,7 +3003,8 @@ def birdeye_inspect(path: str, start_line: int | None = None, end_line: int | No
     if inspect_file is None:
         return {"ok": False, "error": "inspect_file unavailable"}
     try:
-        _ensure_roots_reconciled([_root_from_virtual_path(path)])
+        if not Path(path).expanduser().is_absolute():
+            _ensure_roots_reconciled([_root_from_virtual_path(path)])
         return inspect_file(_load_ctx(), path, start_line=start_line, end_line=end_line)
     except (GovernanceError, FileNotFoundError, ValueError, OSError) as exc:
         return {"ok": False, "error": type(exc).__name__, "message": str(exc)}

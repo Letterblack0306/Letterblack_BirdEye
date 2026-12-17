@@ -97,6 +97,15 @@ class ToolExecutionContext:
     session_id: str | None = None
     task_id: str | None = None
     budget_scope_id: str | None = None
+    workspace_permission: str | None = None
+    policy_path: str | None = None
+    policy_sha256: str | None = None
+    policy_mode: str | None = None
+    classification: str | None = None
+    evaluated_boundaries: tuple[tuple[str, str], ...] = ()
+    forbidden_rule: str | None = None
+    approval_metadata: tuple[tuple[str, str], ...] = ()
+    stale_approval_policy_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode_decision, ModeDecision):
@@ -441,11 +450,24 @@ class GovernedToolOrchestrator:
             raise TypeError("request must be ToolRequest")
         prior = self._receipts.get(request.operation_id)
         if prior is not None:
-            if prior.status is not ToolReceiptStatus.ESCALATED or not request.context.approval_granted:
+            prior_policy_sha = (
+                prior.authorization.policy_sha256
+                if prior.authorization is not None
+                else None
+            )
+            policy_changed = (
+                prior.status is not ToolReceiptStatus.EXECUTED
+                and request.context.policy_sha256 is not None
+                and prior_policy_sha != request.context.policy_sha256
+            )
+            if policy_changed:
+                self._requests[request.operation_id] = request
+            elif prior.status is not ToolReceiptStatus.ESCALATED or not request.context.approval_granted:
                 return prior
-            original = self._requests.get(request.operation_id)
-            if original is None or not _same_operation_request(original, request):
-                return prior
+            else:
+                original = self._requests.get(request.operation_id)
+                if original is None or not _same_operation_request(original, request):
+                    return prior
         else:
             self._requests[request.operation_id] = request
 
@@ -483,6 +505,18 @@ class GovernedToolOrchestrator:
             persistent_policy_authorized=context.persistent_policy_authorized,
             intent_scope_conflict=context.intent_scope_conflict,
             approval_granted=context.approval_granted,
+            operation_id=request.operation_id,
+            workspace_id=context.workspace_id,
+            workspace_root=str(context.workspace_root),
+            workspace_permission=context.workspace_permission,
+            policy_path=context.policy_path,
+            policy_sha256=context.policy_sha256,
+            policy_mode=context.policy_mode,
+            classification=context.classification,
+            evaluated_boundaries=context.evaluated_boundaries,
+            forbidden_rule=context.forbidden_rule,
+            approval_metadata=context.approval_metadata,
+            stale_approval_policy_sha256=context.stale_approval_policy_sha256,
         ))
         if authorization.verdict is AuthorizationVerdict.DENY:
             return self._remember(ToolReceipt(
@@ -942,8 +976,18 @@ def _same_operation_request(original: ToolRequest, current: ToolRequest) -> bool
         original.operation_id == current.operation_id
         and original.tool_id == current.tool_id
         and dict(original.arguments) == dict(current.arguments)
-        and replace(original.context, approval_granted=False)
-        == replace(current.context, approval_granted=False)
+        and replace(
+            original.context,
+            approval_granted=False,
+            approval_metadata=(),
+            stale_approval_policy_sha256=None,
+        )
+        == replace(
+            current.context,
+            approval_granted=False,
+            approval_metadata=(),
+            stale_approval_policy_sha256=None,
+        )
     )
 
 

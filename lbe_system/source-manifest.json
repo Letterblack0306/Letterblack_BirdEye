@@ -8,17 +8,19 @@
   "source_archive_sha256": "40edb56ad8c9faab6598f0b2632f23bd175a6b8cc4a7b4becc5ca91a5d475b9b",
   "memory_snapshot": {
     "path_from_repository_root": "state/lbe/source-workspace.db",
-    "sha256": "4c0e0316de4afe522d035f9a5237933163ca5a4fce7d8033615deb38ac664f84",
-    "bytes": 146788352,
+    "sha256": "53a0e42c7a80cd7eee5ba13a5a7dba2065d5aa50a3c56a0ae21642c842aee380",
+    "bytes": 24576,
     "integrity_check": "ok",
     "memory_records": {
       "verified": 13,
       "unverified": 3
     },
-    "indexed_file_records": 83670,
+    "indexed_file_records": 0,
     "authority": "historical_only",
     "read_only": true,
-    "model_weights": false
+    "model_weights": false,
+    "projection": "workspace_memory",
+    "source_host": "LetterBlack_Min"
   },
   "pdf": {
     "path": "source/LBE_AGENT_WALL.pdf",
@@ -62,5 +64,19 @@
     "unused-in-repo",
     "lbe-tui-v0.4.0.zip",
     "credential and environment files"
-  ]
+  ],
+  "original_memory_snapshot": {
+    "path_from_repository_root": "state/lbe/source-workspace.db",
+    "sha256": "4c0e0316de4afe522d035f9a5237933163ca5a4fce7d8033615deb38ac664f84",
+    "bytes": 146788352,
+    "integrity_check": "ok",
+    "memory_records": {
+      "verified": 13,
+      "unverified": 3
+    },
+    "indexed_file_records": 83670,
+    "authority": "historical_only",
+    "read_only": true,
+    "model_weights": false
+  }
 }

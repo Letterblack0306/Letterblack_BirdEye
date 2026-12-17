@@ -349,3 +349,150 @@ def test_control_center_shell_and_module_loader_present() -> None:
     assert "openReceipt:" in js
     assert "/control/api/modules" in js
     assert "installAppControls();" in js
+
+
+def test_cross_system_read_only_path_fallback_and_boundaries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key_file = tmp_path / "id_ed25519"
+    key_file.write_text("dummy-key", encoding="utf-8")
+    local_dir = tmp_path / "existing_local_repo"
+    local_dir.mkdir()
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "roots": [],
+                "ssh_targets": [
+                    {
+                        "id": "main-host",
+                        "caller": "letterblack-oracle",
+                        "host": "127.0.0.1",
+                        "port": 22010,
+                        "user": "Letterblack",
+                        "expected_hostname": "Letterblack",
+                        "identity_file": str(key_file),
+                        "default_workspace": r"C:\\",
+                        "birdeye_root": r"\\10.78.0.1\Birdeye_MCP\current",
+                    },
+                    {
+                        "id": "mini-host-oracle",
+                        "caller": "letterblack-oracle",
+                        "host": "127.0.0.1",
+                        "port": 22011,
+                        "user": "prave",
+                        "expected_hostname": "LetterBlack_Min",
+                        "identity_file": str(key_file),
+                        "default_workspace": r"C:\\",
+                        "birdeye_root": r"\\10.78.0.1\Birdeye_MCP\current",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.delenv("BIRDEYE_SSH_NO_FALLBACK", raising=False)
+
+    # 1. Local existing absolute path stays local without SSH.
+    with patch.object(machine_ssh_target, "run_ssh_program") as ssh_mock:
+        local_hit = machine_ssh_target.maybe_invoke(
+            "workspace_identity",
+            {"workspace": str(local_dir)},
+            cfg,
+        )
+    assert local_hit is None
+    assert not ssh_mock.called
+
+    # 2. Unqualified path missing locally probes main-host (missing), continues to mini-host-oracle (hit).
+    remote_only_path = r"Q:\RemoteOnly_TestRepo"
+    calls: list[tuple[str, str]] = []
+
+    def fake_run_ssh(target: dict, inner_code: str, *, timeout: int = 120):
+        alias = str(target["id"])
+        calls.append((alias, inner_code))
+        if alias == "main-host":
+            return {
+                "ok": True,
+                "hostname": "Letterblack",
+                "result": {
+                    "ok": False,
+                    "error": "GovernanceError",
+                    "message": f"Workspace path does not exist: {remote_only_path}",
+                },
+            }
+        return {
+            "ok": True,
+            "hostname": "LetterBlack_Min",
+            "result": {
+                "ok": True,
+                "workspace_id": remote_only_path,
+                "workspace_root": remote_only_path,
+                "git": {"is_repository": True, "head_sha": "abc123"},
+            },
+        }
+
+    with patch.object(machine_ssh_target, "run_ssh_program", side_effect=fake_run_ssh):
+        found = machine_ssh_target.maybe_invoke(
+            "workspace_identity",
+            {"workspace": remote_only_path},
+            cfg,
+        )
+    assert found is not None and found["ok"] is True
+    assert [c[0] for c in calls] == ["main-host", "mini-host-oracle"]
+    assert all("BIRDEYE_SSH_NO_FALLBACK" in c[1] for c in calls)
+    assert found["execution_target"]["machine"] == "mini-host-oracle"
+    assert found["execution_target"]["hostname"] == "LetterBlack_Min"
+    assert found["execution_target"]["resolution"] == "cross-system-fallback"
+    assert [entry["machine"] for entry in found["checked_systems"]] == [
+        "letterblack-oracle",
+        "main-host",
+        "mini-host-oracle",
+    ]
+    assert [entry["resolved"] for entry in found["checked_systems"]] == [False, False, True]
+
+    # 3. Missing on all systems returns structured WORKSPACE_PATH_NOT_FOUND listing every checked host.
+    def fake_all_missing(target: dict, inner_code: str, *, timeout: int = 120):
+        return {
+            "ok": True,
+            "hostname": target["expected_hostname"],
+            "result": {"ok": False, "error": "GovernanceError", "message": "Workspace path does not exist"},
+        }
+
+    with patch.object(machine_ssh_target, "run_ssh_program", side_effect=fake_all_missing):
+        missing = machine_ssh_target.maybe_invoke(
+            "revision_status",
+            {"workspace": r"Z:\Missing_Everywhere"},
+            cfg,
+        )
+    assert missing is not None and missing["ok"] is False
+    assert missing["error"] == "WORKSPACE_PATH_NOT_FOUND"
+    assert [entry["machine"] for entry in missing["checked_systems"]] == [
+        "letterblack-oracle",
+        "main-host",
+        "mini-host-oracle",
+    ]
+
+    # 4. Mutating workspace_run never silently crosses machines for unqualified paths.
+    with patch.object(machine_ssh_target, "run_ssh_program") as ssh_mock:
+        mutating = machine_ssh_target.maybe_invoke(
+            "workspace_run",
+            {"workspace": remote_only_path, "argv": ["hostname"]},
+            cfg,
+        )
+    assert mutating is None
+    assert not ssh_mock.called
+
+    # 5. Recursion guard suppresses fallback when running inside a remote fallback probe.
+    monkeypatch.setenv("BIRDEYE_SSH_NO_FALLBACK", "1")
+    with patch.object(machine_ssh_target, "run_ssh_program") as ssh_mock:
+        guarded = machine_ssh_target.maybe_invoke(
+            "workspace_identity",
+            {"workspace": r"Z:\Missing_Everywhere"},
+            cfg,
+        )
+    assert guarded is None
+    assert not ssh_mock.called

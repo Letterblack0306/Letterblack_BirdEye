@@ -8,10 +8,9 @@ BirdEye is **not** the reasoning agent and its memory is **not** authoritative t
 
 ## Start here
 
-Open `G:\Shared_server_Main\BirdEye` on MAIN. Z is the same checkout.
+BirdEye's canonical checkout and running service live on Oracle at `/srv/Birdeye_MCP/current` (mapped over SMB as `\\10.78.0.1\Birdeye_MCP\current` / `O:\current`).
 Read the [architecture contract](docs/ARCHITECTURE_CONTRACT.md) and [local status](docs/LOCAL_COMPLETION_STATUS.md).
-From the repository root, use VS Code **BirdEye on MAIN** or its equivalent
-PowerShell command below. Skip startup if the server is already running.
+Run from the canonical application root (`/srv/Birdeye_MCP/current` on Oracle). Skip startup if `birdeye-mcp.service` is already running.
 
 ```powershell
 .\.venv\Scripts\python.exe -m http_mcp_server
@@ -32,10 +31,11 @@ See [component documentation](docs/README.md) for maintenance.
 
 ## Workspace and installation workflow
 
-MAIN owns source at `Z:\`. The Oracle share `O:\` contains the running release in
-`current/`. Run commands from the application root on each machine. The HTTP
-entry point stays `python -m http_mcp_server`. Use `python -m source.mcp.mcp_server --stdio`
-for the existing stdio transport and `python agent.py --help` for the CLI.
+Oracle owns the canonical source and running release at `/srv/Birdeye_MCP/current`
+(SMB share `\\10.78.0.1\Birdeye_MCP\current`, mapped as `O:\current`). Run commands
+from the application root. The HTTP entry point stays `python -m http_mcp_server`.
+Use `python -m source.mcp.mcp_server --stdio` for the existing stdio transport and
+`python agent.py --help` for the CLI.
 
 | Location | What belongs here |
 | --- | --- |

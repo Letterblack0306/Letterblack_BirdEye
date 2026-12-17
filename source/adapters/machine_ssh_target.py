@@ -16,11 +16,116 @@ from typing import Any
 
 _TOOLS = frozenset({
     "workspace_identity", "revision_status", "workspace_run",
-    "workspace_run_sequence", "workspace_command_history",
+    "workspace_run_sequence", "birdeye_inspect",
 })
 _MARKER = "BIRDEYE_SSH_MCP_RESULT_V1:"
 _MAX_STDOUT = 12_000_000
 _MAX_STDERR = 600
+
+
+_FORBIDDEN_STORAGE_SEGMENTS = frozenset({".birdeye", ".lbe"})
+
+
+def _is_unc_or_network_path(raw: str) -> bool:
+    text = str(raw or "").strip()
+    return text.startswith(("\\\\", "//"))
+
+
+def _oracle_endpoint_hint(config: dict[str, Any] | None) -> str:
+    for cfg_path in (
+        Path.home() / ".gemini" / "config" / "mcp_config.json",
+        Path.home() / ".config" / "opencode" / "opencode.json",
+    ):
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        be = (data.get("mcpServers") or {}).get("birdeye") or ((data.get("mcp") or {}).get("servers") or {}).get("birdeye")
+        if isinstance(be, dict):
+            url = be.get("serverUrl") or be.get("url")
+            if isinstance(url, str) and url.strip():
+                return url.strip()
+    if isinstance(config, dict):
+        for m in config.get("machines") or []:
+            if isinstance(m, dict) and str(m.get("id") or "").casefold() == "oracle":
+                ep = m.get("service_url") or m.get("endpoint")
+                if isinstance(ep, str) and ep.strip():
+                    return ep.strip()
+    return "configured Oracle BirdEye MCP service"
+
+
+def _storage_denial(message: str) -> PermissionError:
+    error = PermissionError(message)
+    error.details = {
+        "rule_id": "oracle_only_storage_protection",
+        "reason": message,
+        "permitted_alternative_route": "oracle",
+        "corrective_action": (
+            "Use the authorized Oracle maintenance route for persistent storage. "
+            "Keep ordinary inspections on the selected host with ephemeral state."
+        ),
+        "execution_target": {"hostname": socket.gethostname()},
+    }
+    return error
+
+
+def validate_persistent_storage_path(
+    candidate: str | os.PathLike[str],
+    *,
+    config_path: Path | None = None,
+    config: dict[str, Any] | None = None,
+    allow_ephemeral: bool = True,
+) -> Path:
+    """Enforce Oracle as sole persistent authority and forbid .birdeye/.lbe or SMB SQLite paths."""
+    raw = os.fspath(candidate)
+    raw_str = str(raw).strip()
+    if not raw_str:
+        raise _storage_denial("BirdEye persistent storage path cannot be empty")
+    if _is_unc_or_network_path(raw_str):
+        endpoint = _oracle_endpoint_hint(config)
+        raise _storage_denial(
+            f"Direct shared SMB/UNC storage is forbidden ({raw_str}); route persistent state through {endpoint}"
+        )
+    parts = Path(raw_str).expanduser().parts
+    if any(p.lower() in _FORBIDDEN_STORAGE_SEGMENTS for p in parts):
+        raise _storage_denial(
+            f"Forbidden local BirdEye/LBE storage directory in path ({raw_str}); "
+            "Oracle owns persistent state and neither .birdeye nor .lbe may be used by BirdEye"
+        )
+    resolved = Path(raw_str).expanduser().resolve()
+    if _is_unc_or_network_path(str(resolved)) or any(
+        p.lower() in _FORBIDDEN_STORAGE_SEGMENTS for p in resolved.parts
+    ):
+        raise _storage_denial(
+            f"Resolved storage path violates Oracle-only persistent storage boundary: {resolved}"
+        )
+
+    if allow_ephemeral and os.environ.get("BIRDEYE_EPHEMERAL_EXECUTION") == "1":
+        return resolved
+
+    if os.environ.get("BIRDEYE_EXECUTION_CLIENT") == "1":
+        endpoint = _oracle_endpoint_hint(config)
+        raise _storage_denial(
+            f"Execution clients cannot initialize persistent storage ({resolved}); "
+            f"route persistent state through {endpoint}"
+        )
+
+    cfg, _ = _load_config_result(config_path=config_path, config=config)
+    if isinstance(cfg, dict):
+        has_oracle = any(
+            isinstance(m, dict) and str(m.get("id") or "").casefold() == "oracle"
+            for m in (cfg.get("machines") or [])
+        ) or ("oracle" in {str(k).casefold() for k in (cfg.get("machine_hosts") or {})})
+        if has_oracle:
+            oracle_id = resolve_machine_identity("oracle", config=cfg)
+            if oracle_id.get("status") != "local":
+                endpoint = _oracle_endpoint_hint(cfg)
+                raise _storage_denial(
+                    "Persistent BirdEye storage is owned exclusively by Oracle "
+                    f"(current host '{socket.gethostname()}' is an execution client); "
+                    f"route persistent state through {endpoint}"
+                )
+    return resolved
 
 
 def _error(kind: str, detail: str, machine: str) -> dict[str, Any]:
@@ -251,6 +356,41 @@ def _is_windows_abs(value: Any) -> bool:
     return isinstance(value, str) and len(value) >= 3 and value[1:3] == ":\\" and "\x00" not in value
 
 
+def _match_prefix_target(
+    workspace: str,
+    targets: list[dict[str, Any]],
+    config: dict[str, Any],
+    caller_ok: Any,
+) -> tuple[dict[str, Any], str] | None:
+    if "::" not in workspace:
+        return None
+    prefix, _, remainder = workspace.partition("::")
+    prefix_key = prefix.strip().casefold()
+    if not prefix_key or not remainder:
+        return None
+    local_names = _local_host_identities()
+    target_by_id = {str(t.get("id") or "").strip().casefold(): t for t in targets if t.get("id")}
+    # Direct ssh_target alias match (e.g. main-host::C:\...)
+    direct = target_by_id.get(prefix_key)
+    if direct and caller_ok(direct) and not (_host_tokens(direct.get("expected_hostname")) & local_names):
+        return direct, remainder
+    # Machine ID / alias match (e.g. main::C:\..., mini::C:\...)
+    for machine in config.get("machines", []):
+        if not isinstance(machine, dict):
+            continue
+        aliases = {str(machine.get("id") or "").strip().casefold(), str(machine.get("hostname") or "").strip().casefold()}
+        aliases.update(str(a).strip().casefold() for a in (machine.get("aliases") or []) if a)
+        if prefix_key in aliases:
+            tid = str(machine.get("ssh_target_id") or "").strip().casefold()
+            matched = target_by_id.get(tid) or next(
+                (t for t in targets if _host_tokens(t.get("expected_hostname")) & _host_tokens(machine.get("hostname"))),
+                None,
+            )
+            if matched and caller_ok(matched) and not (_host_tokens(matched.get("expected_hostname")) & local_names):
+                return matched, remainder
+    return None
+
+
 def _route(workspace: Any, config_path: Path):
     if not isinstance(workspace, str) or not workspace:
         return None
@@ -270,9 +410,9 @@ def _route(workspace: Any, config_path: Path):
         if workspace == alias and _caller_ok(target):
             target_ws = target.get("default_workspace_id") or target.get("default_workspace")
             return ("target", target, target_ws, False)
-        prefix = alias + "::"
-        if workspace.startswith(prefix) and _caller_ok(target):
-            return ("target", target, workspace[len(prefix):], True)
+    prefixed = _match_prefix_target(workspace, targets, config, _caller_ok)
+    if prefixed is not None:
+        return ("target", prefixed[0], prefixed[1], True)
     norm_ws = workspace.strip().lower()
     local_host = socket.gethostname().casefold()
     for root in config.get("roots", []):
@@ -297,48 +437,43 @@ def _route(workspace: Any, config_path: Path):
     return None
 
 
-def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[str, Any] | None:
-    """Return None only for an unrecognized/local request.
+_READ_ONLY_DISCOVERY_TOOLS = frozenset({"workspace_identity", "revision_status"})
 
-    For a matched remote alias or remote-owned root, every transport failure
-    returns a tagged error instead of ever attempting local execution.
-    """
-    if tool not in _TOOLS or not isinstance(params, dict):
-        return None
-    match = _route(params.get("workspace"), config_path)
-    if match is None:
-        return None
-    kind, target, target_workspace, explicit_prefix = match
-    if kind == "unconfigured_remote":
-        machine = str(target_workspace or "remote")
-        return _error(
-            "SSH_TARGET_UNAVAILABLE",
-            f"Workspace '{params.get('workspace')}' is owned by remote machine '{machine}', which has no configured SSH target",
-            machine,
-        )
-    alias = target["id"]
+
+def _is_posix_abs(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith("/") and "\x00" not in value
+
+
+def _invoke_target(
+    tool: str,
+    params: dict[str, Any],
+    target: dict[str, Any],
+    target_workspace: Any,
+    explicit_prefix: bool,
+    *,
+    allow_fallback: bool = True,
+) -> dict[str, Any]:
+    alias = str(target.get("id") or "remote")
     expected_host = str(target.get("expected_hostname", "")).strip()
     address = str(target.get("host", "")).strip()
     username = str(target.get("user", "")).strip()
     python_root = str(target.get("birdeye_root", "")).strip()
-    identity = Path(str(target.get("identity_file", ""))).expanduser()
+    identity = Path(os.path.expanduser(str(target.get("identity_file", "")))).expanduser()
     port = target.get("port", 22)
     if (not expected_host or not address or not username or not python_root or
             not identity.is_file() or type(port) is not int or not 1 <= port <= 65535):
         return _error("SSH_TARGET_CONFIGURATION", "SSH target is not fully configured", alias)
-    # Explicit prefix requires an absolute Windows path; target defaults and
-    # machine-owned root routing may supply either an absolute Windows path or
-    # a registered remote root ID.
-    valid_target_ws = _is_windows_abs(target_workspace) or (
+    valid_target_ws = _is_windows_abs(target_workspace) or _is_posix_abs(target_workspace) or (
         not explicit_prefix
         and isinstance(target_workspace, str)
         and "\x00" not in target_workspace
         and bool(_VALID_ROOT_ID.fullmatch(target_workspace))
     )
     if not valid_target_ws:
-        return _error("SSH_TARGET_WORKSPACE", "An absolute Windows workspace path or valid root ID is required", alias)
+        return _error("SSH_TARGET_WORKSPACE", "An absolute workspace path or valid root ID is required", alias)
     remote_params = dict(params)
-    remote_params["workspace"] = target_workspace
+    param_key = "path" if tool == "birdeye_inspect" else "workspace"
+    remote_params[param_key] = target_workspace
     request_json = json.dumps(
         {"tool": tool, "params": remote_params, "expected": expected_host, "root": python_root},
         ensure_ascii=True,
@@ -363,10 +498,12 @@ def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[s
         "            if len(_cred)>=2: _sp.run(['net','use',_root,_cred[1].strip(),'/user:'+_cred[0].strip()],capture_output=True,timeout=30)\n"
         "        except Exception: pass\n"
         "_tmp=tempfile.mkdtemp(prefix='birdeye_ssh_')\n"
+        "os.environ['BIRDEYE_EPHEMERAL_EXECUTION']='1'\n"
         "os.environ['BIRDEYE_LOCAL_STATE_ROOT']=os.path.join(_tmp,'state')\n"
         "os.environ['BIRDEYE_EYE_DATA_DIR']=os.path.join(_tmp,'eye_Databa')\n"
         "os.environ['BIRDEYE_STATE_ROOT']=os.path.join(_tmp,'state')\n"
-        "sys.path.insert(0,request['root'])\n"
+        + ("" if allow_fallback else "os.environ['BIRDEYE_SSH_NO_FALLBACK']='1'\n")
+        + "sys.path.insert(0,request['root'])\n"
         "os.chdir(request['root'])\n"
         "try:\n"
         "    from source.mcp import mcp_server as bird\n"
@@ -387,6 +524,7 @@ def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[s
         "        if _arts: result['_remote_artifacts']=_arts\n"
         "except Exception as exc:\n"
         "    result={'ok':False,'error':type(exc).__name__,'message':str(exc)[:500]}\n"
+        "    if isinstance(exc,PermissionError) and getattr(exc,'details',{}).get('rule_id')=='oracle_only_storage_protection': result.update(exc.details)\n"
         "finally:\n"
         "    shutil.rmtree(_tmp,ignore_errors=True)\n"
         "return result\n"
@@ -406,3 +544,95 @@ def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[s
         "authority": "remote-birdeye",
     }
     return result
+
+
+_REMOTE_INSPECT_TOOLS = frozenset({"birdeye_inspect"})
+
+
+def _fallback_find_across_systems(
+    tool: str,
+    params: dict[str, Any],
+    config_path: Path,
+) -> dict[str, Any] | None:
+    """When a read-only absolute path does not resolve locally, probe other configured systems."""
+    if tool not in (_READ_ONLY_DISCOVERY_TOOLS | _REMOTE_INSPECT_TOOLS):
+        return None
+    if os.environ.get("BIRDEYE_SSH_NO_FALLBACK") == "1":
+        return None
+    is_inspect = tool in _REMOTE_INSPECT_TOOLS
+    ws = params.get("path" if is_inspect else "workspace")
+    is_win = _is_windows_abs(ws)
+    is_posix = _is_posix_abs(ws)
+    if not (is_win or is_posix):
+        return None
+    # If the path exists locally on this host, let the local handler resolve it directly.
+    if (os.name == "nt" and is_win) or (os.name != "nt" and is_posix):
+        local_candidate = Path(str(ws))
+        if (local_candidate.is_file() if is_inspect else local_candidate.is_dir()):
+            return None
+
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    targets = [t for t in config.get("ssh_targets", []) if isinstance(t, dict)]
+    local_names = _local_host_identities()
+    candidates = [t for t in targets if _caller_matches(t, local_names)]
+    if not candidates:
+        return None
+
+    checked: list[dict[str, Any]] = [
+        {
+            "machine": socket.gethostname(),
+            "resolved": False,
+            "reason": "path not present on local host",
+        }
+    ]
+    for target in candidates:
+        alias = str(target.get("id") or "remote")
+        res = _invoke_target(tool, params, target, ws, explicit_prefix=True, allow_fallback=False)
+        if res.get("ok") is True:
+            checked.append({"machine": alias, "hostname": (res.get("execution_target") or {}).get("hostname"), "resolved": True})
+            res["checked_systems"] = checked
+            if isinstance(res.get("execution_target"), dict):
+                res["execution_target"]["resolution"] = "cross-system-fallback"
+            return res
+        checked.append({
+            "machine": alias,
+            "resolved": False,
+            "error": res.get("error"),
+            "reason": str(res.get("message") or "path not resolved")[:240],
+        })
+
+    return {
+        "ok": False,
+        "error": "WORKSPACE_PATH_NOT_FOUND",
+        "message": f"Path did not resolve on any configured system: {ws}",
+        "workspace": ws,
+        "checked_systems": checked,
+    }
+
+
+def maybe_invoke(tool: str, params: dict[str, Any], config_path: Path) -> dict[str, Any] | None:
+    """Return None only for an unrecognized/local request.
+
+    For a matched remote alias or remote-owned root, every transport failure
+    returns a tagged error instead of ever attempting local execution.
+    For an unqualified absolute path that does not exist locally, probes other
+    configured systems instead of blocking.
+    """
+    if tool not in _TOOLS or not isinstance(params, dict):
+        return None
+    route_key = params.get("path" if tool in _REMOTE_INSPECT_TOOLS else "workspace")
+    match = _route(route_key, config_path)
+    if match is None:
+        return _fallback_find_across_systems(tool, params, config_path)
+    kind, target, target_workspace, explicit_prefix = match
+    if kind == "unconfigured_remote":
+        machine = str(target_workspace or "remote")
+        return _error(
+            "SSH_TARGET_UNAVAILABLE",
+            f"Workspace '{params.get('workspace')}' is owned by remote machine '{machine}', which has no configured SSH target",
+            machine,
+        )
+    return _invoke_target(tool, params, target, target_workspace, explicit_prefix)

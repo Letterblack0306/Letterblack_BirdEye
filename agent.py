@@ -394,6 +394,9 @@ class Context:
                 if not isinstance(source, dict):
                     raise GovernanceError(f"Memory root '{name}' sources must be objects")
                 source_name = safe_root_name(str(source.get("id", source.get("name", ""))))
+                # Remote MCP sources are resolved by EYES, never as filesystem paths.
+                if str(source.get("kind") or "").strip().lower() == "remote-mcp-memory":
+                    continue
                 source_path_text = str(source.get("path", "")).strip()
                 if not source_path_text:
                     raise GovernanceError(f"Memory source '{source_name}' has no path")
@@ -531,12 +534,29 @@ def iter_files(ctx: Context, root: KnowledgeRoot) -> Iterable[tuple[Path, str]]:
 
 
 def open_database() -> sqlite3.Connection:
+    if os.environ.get("BIRDEYE_EPHEMERAL_EXECUTION") == "1" or os.environ.get("BIRDEYE_EXECUTION_CLIENT") == "1":
+        raise GovernanceError("execution clients cannot initialize local workspace.db")
     if legacy_storage_retired():
         raise GovernanceError(
             "legacy state\\workspace.db is retired; use the EYES query projection"
         )
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DATABASE_PATH, timeout=60)
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    raw_state = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(STATE_DIR)))
+    cfg_for_check: Path | None = CONFIG_PATH
+    try:
+        resolved_candidate = raw_state.expanduser().resolve()
+        if not resolved_candidate.is_relative_to(ROOT.resolve()) and CONFIG_PATH == (ROOT / "config" / "config.json"):
+            sibling_cfg = resolved_candidate.parent / "config" / "config.json"
+            cfg_for_check = sibling_cfg if sibling_cfg.is_file() else None
+    except (OSError, ValueError):
+        pass
+    resolved_state = validate_persistent_storage_path(raw_state, config_path=cfg_for_check)
+    resolved_db = validate_persistent_storage_path(
+        DATABASE_PATH if resolved_state == STATE_DIR.resolve() else resolved_state / "workspace.db",
+        config_path=cfg_for_check,
+    )
+    resolved_state.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(resolved_db, timeout=60)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA synchronous=NORMAL")
@@ -920,7 +940,8 @@ def index_file_event(
             "hash_status": status,
         }
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
 def reconcile_roots(
@@ -1230,23 +1251,51 @@ def _trace_workspace_unlocked(
         write_json(PROGRESS_PATH, progress_payload(run_id, stats, "failed"))
         raise
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
 def inspect_file(ctx: Context, value: str, start_line: int | None = None, end_line: int | None = None) -> dict[str, Any]:
     for name, line in (("start_line", start_line), ("end_line", end_line)):
         if line is not None and (isinstance(line, bool) or not isinstance(line, int)):
             raise ValueError(f"{name} must be an integer or null")
-    root, path = split_virtual_path(ctx, value)
-    if not path.exists() or not path.is_file():
-        raise FileNotFoundError(f"File does not exist: {value}")
-    virtual = virtual_path(root, path)
-    relative = virtual.split("/", 1)[1]
-    forbidden = list(ctx.governance.get("forbidden_globs", []))
-    if matches_any(virtual, forbidden) or matches_any(relative, forbidden):
-        raise GovernanceError(f"Read blocked by forbidden pattern: {virtual}")
-    if not path_allowed(relative, list(ctx.governance.get("allowed_read_paths", ["."]))):
-        raise GovernanceError(f"Read path not allowlisted: {virtual}")
+    candidate_abs = Path(value).expanduser()
+    if candidate_abs.is_absolute():
+        path = candidate_abs.resolve()
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"File does not exist: {value}")
+        matched_root = next(
+            (r for r in ctx.roots if path.is_relative_to(r.path)),
+            None,
+        )
+        forbidden = list(ctx.governance.get("forbidden_globs", []))
+        if matched_root is not None:
+            root = matched_root
+            virtual = virtual_path(root, path)
+            relative = virtual.split("/", 1)[1]
+            if matches_any(virtual, forbidden) or matches_any(relative, forbidden):
+                raise GovernanceError(f"Read blocked by forbidden pattern: {virtual}")
+            if not path_allowed(relative, list(ctx.governance.get("allowed_read_paths", ["."]))):
+                raise GovernanceError(f"Read path not allowlisted: {virtual}")
+            root_label = root.name
+        else:
+            posix = path.as_posix()
+            if matches_any(posix, forbidden) or matches_any(path.name, forbidden):
+                raise GovernanceError(f"Read blocked by forbidden pattern: {posix}")
+            virtual = str(path)
+            root_label = "local"
+    else:
+        root, path = split_virtual_path(ctx, value)
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"File does not exist: {value}")
+        virtual = virtual_path(root, path)
+        relative = virtual.split("/", 1)[1]
+        forbidden = list(ctx.governance.get("forbidden_globs", []))
+        if matches_any(virtual, forbidden) or matches_any(relative, forbidden):
+            raise GovernanceError(f"Read blocked by forbidden pattern: {virtual}")
+        if not path_allowed(relative, list(ctx.governance.get("allowed_read_paths", ["."]))):
+            raise GovernanceError(f"Read path not allowlisted: {virtual}")
+        root_label = root.name
     max_bytes = int(ctx.config.get("max_file_bytes", 5_000_000))
     data = path.read_bytes()
     if len(data) > max_bytes:
@@ -1281,7 +1330,8 @@ def inspect_file(ctx: Context, value: str, start_line: int | None = None, end_li
         content = sliced
         returned_range = (start_idx + 1, end_idx)  # Convert back to 1-based for response
     result = {
-        "root": root.name,
+        "ok": True,
+        "root": root_label,
         "path": virtual,
         "size": len(data),
         "sha256": full_sha256,
@@ -1813,59 +1863,80 @@ def database_status() -> dict[str, Any]:
     if legacy_storage_retired():
         raise GovernanceError("legacy state\\workspace.db is retired; use the EYES query projection")
     if not DATABASE_PATH.is_file():
-        # First-start migration only: initialize the legacy compatibility
-        # schema once so a fresh, excluded-only installation can report status.
-        connection = open_database()
+        # Read-only status must never initialize a local workspace.db on execution clients.
+        connection = None
     else:
         connection = sqlite3.connect(str(DATABASE_PATH), timeout=2.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA query_only=ON")
     try:
         ctx = Context.load()
-        totals = connection.execute(
-            """
-            SELECT COUNT(*) AS file_count, COALESCE(SUM(size),0) AS total_bytes,
-                   SUM(CASE WHEN sha256 IS NOT NULL THEN 1 ELSE 0 END) AS hashed_count,
-                   SUM(CASE WHEN hash_status='too_large' THEN 1 ELSE 0 END) AS large_count,
-                   SUM(CASE WHEN hash_status='unreadable' THEN 1 ELSE 0 END) AS unreadable_count
-            FROM files
-            """
-        ).fetchone()
-        last_run = connection.execute(
-            "SELECT * FROM runs ORDER BY started_at DESC LIMIT 1"
-        ).fetchone()
+        if connection is not None:
+            totals = connection.execute(
+                """
+                SELECT COUNT(*) AS file_count, COALESCE(SUM(size),0) AS total_bytes,
+                       SUM(CASE WHEN sha256 IS NOT NULL THEN 1 ELSE 0 END) AS hashed_count,
+                       SUM(CASE WHEN hash_status='too_large' THEN 1 ELSE 0 END) AS large_count,
+                       SUM(CASE WHEN hash_status='unreadable' THEN 1 ELSE 0 END) AS unreadable_count
+                FROM files
+                """
+            ).fetchone()
+            last_run = connection.execute(
+                "SELECT * FROM runs ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+        else:
+            totals = {
+                "file_count": 0,
+                "total_bytes": 0,
+                "hashed_count": 0,
+                "large_count": 0,
+                "unreadable_count": 0,
+            }
+            last_run = None
         roots = []
         for root in ctx.roots:
-            counts = connection.execute(
-                """
-                SELECT COUNT(*) AS indexed_files,
-                       COALESCE(SUM(CASE WHEN sha256 IS NOT NULL THEN 1 ELSE 0 END), 0) AS hashed_files,
-                       COALESCE(SUM(CASE WHEN hash_status='too_large' THEN 1 ELSE 0 END), 0) AS size_limited_files,
-                       COALESCE(SUM(CASE WHEN hash_status='unreadable' THEN 1 ELSE 0 END), 0) AS unreadable_files,
-                       COALESCE(SUM(CASE WHEN hash_status IN ('too_large', 'unreadable') THEN 1 ELSE 0 END), 0) AS unresolved_files
-                FROM files WHERE root=?
-                """,
-                (root.name,),
-            ).fetchone()
-            # A concurrent run can fail before an earlier run completes.
-            # The effective root state is the most recently FINISHED observation,
-            # not merely the last run to start.
-            latest = connection.execute(
-                "SELECT * FROM root_runs WHERE root=? "
-                "ORDER BY COALESCE(completed_at, started_at) DESC, started_at DESC LIMIT 1",
-                (root.name,),
-            ).fetchone()
-            last_failure = connection.execute(
-                "SELECT completed_at, error FROM root_runs WHERE root=? AND status='failed' "
-                "ORDER BY completed_at DESC LIMIT 1",
-                (root.name,),
-            ).fetchone()
-            unresolved_examples = [dict(row) for row in connection.execute(
-                "SELECT path, size, hash_status, error FROM files "
-                "WHERE root=? AND hash_status IN ('too_large', 'unreadable') "
-                "ORDER BY hash_status, path LIMIT 10",
-                (root.name,),
-            )]
+            if connection is not None:
+                counts = connection.execute(
+                    """
+                    SELECT COUNT(*) AS indexed_files,
+                           COALESCE(SUM(CASE WHEN sha256 IS NOT NULL THEN 1 ELSE 0 END), 0) AS hashed_files,
+                           COALESCE(SUM(CASE WHEN hash_status='too_large' THEN 1 ELSE 0 END), 0) AS size_limited_files,
+                           COALESCE(SUM(CASE WHEN hash_status='unreadable' THEN 1 ELSE 0 END), 0) AS unreadable_files,
+                           COALESCE(SUM(CASE WHEN hash_status IN ('too_large', 'unreadable') THEN 1 ELSE 0 END), 0) AS unresolved_files
+                    FROM files WHERE root=?
+                    """,
+                    (root.name,),
+                ).fetchone()
+                # A concurrent run can fail before an earlier run completes.
+                # The effective root state is the most recently FINISHED observation,
+                # not merely the last run to start.
+                latest = connection.execute(
+                    "SELECT * FROM root_runs WHERE root=? "
+                    "ORDER BY COALESCE(completed_at, started_at) DESC, started_at DESC LIMIT 1",
+                    (root.name,),
+                ).fetchone()
+                last_failure = connection.execute(
+                    "SELECT completed_at, error FROM root_runs WHERE root=? AND status='failed' "
+                    "ORDER BY completed_at DESC LIMIT 1",
+                    (root.name,),
+                ).fetchone()
+                unresolved_examples = [dict(row) for row in connection.execute(
+                    "SELECT path, size, hash_status, error FROM files "
+                    "WHERE root=? AND hash_status IN ('too_large', 'unreadable') "
+                    "ORDER BY hash_status, path LIMIT 10",
+                    (root.name,),
+                )]
+            else:
+                counts = {
+                    "indexed_files": 0,
+                    "hashed_files": 0,
+                    "size_limited_files": 0,
+                    "unreadable_files": 0,
+                    "unresolved_files": 0,
+                }
+                latest = None
+                last_failure = None
+                unresolved_examples = []
             if not root.enabled or not root.index_enabled:
                 root_status = "EXCLUDED"
             elif not root.path.exists() or not root.path.is_dir():
@@ -1934,7 +2005,8 @@ def database_status() -> dict[str, Any]:
             "roots": roots,
         }
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
 def _parse_bool_flag(raw: str) -> bool:

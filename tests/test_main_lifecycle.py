@@ -67,7 +67,7 @@ def change(base, action, name, **values):
 def server(root):
     env = dict(os.environ, BIRDEYE_HTTP_HOST="127.0.0.1", BIRDEYE_HTTP_PORT="0",
                PYTHONDONTWRITEBYTECODE="1")
-    for key in ("BIRDEYE_HTTP_TOKEN", "BIRDEYE_STATE_ROOT", "PYTHONPATH", "LBE_DATABASE"):
+    for key in ("BIRDEYE_HTTP_TOKEN", "BIRDEYE_STATE_ROOT", "BIRDEYE_LOCAL_STATE_ROOT", "BIRDEYE_EYE_DATA_DIR", "PYTHONPATH", "LBE_DATABASE"):
         env.pop(key, None)
     cmd = [sys.executable, "-B", "-m", "http_mcp_server"]
     with (root / "launch.log").open("ab") as log:

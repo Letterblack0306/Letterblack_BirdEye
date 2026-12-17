@@ -14,9 +14,11 @@ paths. The LBE PDF is included at `source/LBE_AGENT_WALL.pdf`.
 
 ## Workflow
 
-1. Register and enable a workspace root in BirdEye Control Center. The current
-   BirdEye configuration intentionally has no workspace roots, so LBE inspection
-   is blocked until a root is explicitly configured.
+1. Use an enabled workspace ID for LBE governance. An existing absolute local
+   directory outside registered roots supports host diagnostics through
+   `workspace_run` and `workspace_run_sequence` without registration or indexing.
+   Use independent authorized host tools for arbitrary shell and file operations.
+   Registered roots retain their policy even when selected by absolute path.
 2. Call `lbe_workspace_profile` with that registered root ID. LBE profiles only
    approved project signals, using BirdEye's governed file inspection, then
    selects the corresponding approved guard catalog.
@@ -34,8 +36,11 @@ paths. The LBE PDF is included at `source/LBE_AGENT_WALL.pdf`.
 
 `lbe_status` reports the package, configured roots, local transport boundary,
 and archive integrity metadata. BirdEye Control Center's Diagnostics view
-surfaces this status and the historical-memory record counts. All five LBE MCP
-tools are read-only.
+surfaces this status and the historical-memory record counts. The five operations of the `lbe` MCP tool are read-only.
+The Oracle snapshot contains historical memory records and source counts only.
+Registered command receipts include selected guard IDs and project signal hashes.
+These are advisory context. A guard verdict requires an actual guard run.
+Remote historical references are attached on Oracle separately from the receipt.
 
 ## Authority and provenance
 
@@ -45,14 +50,10 @@ tools are read-only.
 - The MINI implementation gate and workspace lock are preserved in
   `source-reference/mini-governance`; they are historical reference data and are
   not active BirdEye gates.
-- The 146,788,352-byte memory snapshot is stored outside Git at
-  `state/lbe/source-workspace.db` and opened read-only. It contains 16 memory
-  records (13 verified and 3 unverified) plus 83,670 indexed-file records.
-  These are persisted historical records, not model weights or current BirdEye
-  workspace truth.
-- The snapshot was taken from the MINI working tree at the revision and dirty
-  path count recorded in `source-manifest.json`. Its SHA-256 and SQLite
-  integrity result are recorded there.
+- The read-only projection in `state/lbe/source-workspace.db` contains 16
+  historical MINI records (13 verified and 3 unverified). The 83,670 source
+  index entries remain on MINI. The active projection and original snapshot
+  have separate hashes in `source-manifest.json`.
 - LBE's optional external BirdEye HTTP adapter now accepts loopback URLs only
   and has no Oracle fallback. Its standalone evidence endpoint defaults to
   `127.0.0.1:8767`, separate from BirdEye's local HTTP service.

@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse
 from source.mcp import mcp_server as bird
 
 ROOT = Path(__file__).resolve().parents[2]
-STATE = ROOT / "state"
+STATE = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(ROOT / "state")))
 RECEIPT_ID = re.compile(r"^bird-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$")
 NO_CACHE = {"Cache-Control": "no-store"}
 
@@ -132,9 +132,10 @@ def collect_snapshot() -> dict:
             "required": schema.get("required") or [],
             "schema": schema,
         })
-    root_info = bird.invoke("birdeye_roots", {})
-    eyes = bird.invoke("birdeye_status", {})
-    skills = bird.invoke("skills", {"operation": "status"})
+    with bird.diagnostics_view():
+        root_info = bird.invoke("birdeye_roots", {})
+        eyes = bird.invoke("birdeye_status", {})
+        skills = bird.invoke("skills", {"operation": "status"})
     if any(x.get("ok") is False for x in (root_info, eyes, skills)):
         raise RuntimeError("BirdEye source health is unavailable")
     config = read_config()
@@ -542,12 +543,15 @@ async def config(request):
                  "sha256_after": hashlib.sha256(path.read_bytes()).hexdigest()}
         audit_error = None
         try:
-            audit_path = STATE / "config_changes.jsonl"
+            from source.adapters.machine_ssh_target import validate_persistent_storage_path
+            validated_state = validate_persistent_storage_path(STATE, config_path=ROOT / "config" / "config.json")
+            validated_state.mkdir(parents=True, exist_ok=True)
+            audit_path = validated_state / "config_changes.jsonl"
             with audit_path.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(event, sort_keys=True) + "\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-        except OSError as exc:
+        except (OSError, PermissionError) as exc:
             audit_error = type(exc).__name__
         live_refresh = _maybe_refresh_live_runtime(root_ids={str(payload["id"])})
         return {"ok": True, "changed": True, "id": payload["id"], "enabled": actual,

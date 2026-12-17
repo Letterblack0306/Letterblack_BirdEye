@@ -37,6 +37,9 @@ class Workspace:
     name: str
     path: Path
     permission: str = "read_only"
+    git_enabled: bool = True
+    machine: str = ""
+    registered: bool = True
 
 
 @dataclass(frozen=True)
@@ -159,7 +162,11 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
             raise BridgeError(f"Duplicate workspace path: {path}")
         seen_names.add(name)
         seen_paths.add(path_key)
-        result.append(Workspace(name=name, path=path, permission=item.get("permission", "read_only")))
+        result.append(Workspace(
+            name=name, path=path, permission=item.get("permission", "read_only"),
+            git_enabled=item.get("git") is not False,
+            machine=str(item.get("machine") or "").strip(),
+        ))
     return tuple(result)
 
 
@@ -549,6 +556,8 @@ def _is_dangerous_command(argv: tuple[str, ...]) -> tuple[bool, str]:
         ):
             if pattern in joined:
                 return True, f"destructive git: {' '.join(argv)}"
+    if executable in {"hostname", "hostname.exe"} and len(argv) > 1:
+        return True, "mutating hostname with arguments is blocked"
     return False, ""
 
 
@@ -630,10 +639,13 @@ def _command_allowed(argv: tuple[str, ...], workspace_path: Path) -> tuple[bool,
 
 
 def _is_read_only_command(argv: tuple[str, ...]) -> bool:
-    """Return True only for the narrow compatibility set that needs no execute capability."""
+    """Return True for safe read-only inspection commands that perform no mutation."""
     if not argv:
         return False
     executable = Path(argv[0]).name.lower()
+    stem = Path(argv[0]).stem.lower()
+    if stem in {"hostname", "whoami", "where", "pwd", "which"}:
+        return True
     if executable == "git" and len(argv) > 1:
         return argv[1].lower() in {
             "status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "grep", "worktree"
@@ -647,7 +659,17 @@ def _is_read_only_command(argv: tuple[str, ...]) -> bool:
         return len(argv) == 2 and argv[1] == "--version"
     return False
 
-def _journal_path(config_path: Path) -> Path:
+def _is_ephemeral_client() -> bool:
+    return (
+        os.environ.get("BIRDEYE_EPHEMERAL_EXECUTION") == "1"
+        or os.environ.get("BIRDEYE_EXECUTION_CLIENT") == "1"
+    )
+
+
+def _state_dir(config_path: Path) -> Path:
+    override = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT")
+    if override:
+        return Path(override)
     try:
         config = json.loads(config_path.read_text(encoding="utf-8-sig"))
         state_dir = Path(config.get("state_dir", "state"))
@@ -655,7 +677,11 @@ def _journal_path(config_path: Path) -> Path:
         state_dir = Path("state")
     if not state_dir.is_absolute():
         state_dir = _runtime_root(config_path) / state_dir
-    return state_dir / "workspace_journal.jsonl"
+    return state_dir
+
+
+def _journal_path(config_path: Path) -> Path:
+    return _state_dir(config_path) / "workspace_journal.jsonl"
 
 
 def _runtime_root(config_path: Path) -> Path:
@@ -768,23 +794,65 @@ _ORCHESTRATORS: dict[Path, Any] = {}
 _PENDING_HANDLERS: dict[str, Any] = {}
 
 
-def _load_governance_policy(config_path: Path) -> dict[str, Any]:
+def _load_governance_snapshot(config_path: Path) -> dict[str, Any]:
+    """Read governance.json bytes once and return path, exact SHA-256, and parsed policy."""
     for candidate in (
         config_path.resolve().parent / "governance.json",
         Path(__file__).resolve().parents[2] / "config" / "governance.json",
     ):
         if candidate.is_file():
             try:
-                data = json.loads(candidate.read_text(encoding="utf-8-sig"))
+                raw = candidate.read_bytes()
+                data = json.loads(raw.decode("utf-8-sig"))
                 if isinstance(data, dict):
-                    return data
-            except (OSError, json.JSONDecodeError):
+                    return {
+                        "path": str(candidate.resolve()),
+                        "sha256": hashlib.sha256(raw).hexdigest(),
+                        "data": data,
+                        "loaded": True,
+                    }
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 pass
-    return {}
+    return {
+        "path": None,
+        "sha256": hashlib.sha256(b"").hexdigest(),
+        "data": {},
+        "loaded": False,
+    }
+
+
+def _load_governance_policy(config_path: Path) -> dict[str, Any]:
+    return dict(_load_governance_snapshot(config_path)["data"])
+
+
+def verify_receipt_policy_freshness(receipt: dict[str, Any], config_path: Path) -> dict[str, Any]:
+    """Compare a persisted receipt's policy SHA-256 against the current governance.json bytes."""
+    current = _load_governance_snapshot(config_path)
+    authority = receipt.get("authority") if isinstance(receipt, dict) else None
+    policy = authority.get("policy") if isinstance(authority, dict) else None
+    recorded_sha = policy.get("sha256") if isinstance(policy, dict) else None
+    recorded_path = policy.get("path") if isinstance(policy, dict) else None
+    is_current = bool(recorded_sha and recorded_sha == current["sha256"])
+    return {
+        "current": is_current,
+        "stale": not is_current,
+        "receipt_policy_sha256": recorded_sha,
+        "receipt_policy_path": recorded_path,
+        "current_policy_sha256": current["sha256"],
+        "current_policy_path": current["path"],
+        "reason": (
+            "Receipt policy SHA-256 matches current governance.json bytes."
+            if is_current
+            else (
+                "Receipt policy SHA-256 does not match current governance.json; "
+                "stale policy evidence cannot be presented as current."
+            )
+        ),
+    }
 
 
 def _approvals_path(config_path: Path) -> Path:
-    return _runtime_root(config_path) / "state" / "lbe_approvals.json"
+    return _state_dir(config_path) / "lbe_approvals.json"
 
 
 def _load_approvals(config_path: Path) -> dict[str, dict[str, Any]]:
@@ -825,6 +893,7 @@ def record_operation_approval(
 ) -> dict[str, Any]:
     op_id = _required_text(operation_id, "operation_id")
     cfg = (config_path or (Path(__file__).resolve().parents[2] / "config" / "config.json")).resolve()
+    snapshot = _load_governance_snapshot(cfg)
     with _ORCHESTRATOR_LOCK:
         approvals = _load_approvals(cfg)
         entry = {
@@ -832,18 +901,25 @@ def record_operation_approval(
             "approved_by": approved_by,
             "approved_at": utc_now(),
             "note": note,
+            "policy_path": snapshot["path"],
+            "policy_sha256": snapshot["sha256"],
         }
         approvals[op_id] = entry
         _write_approvals(cfg, approvals)
     return entry
 
 
-def has_owner_approval(operation_id: str, config_path: Path | None = None) -> bool:
+def _get_owner_approval(operation_id: str, config_path: Path | None = None) -> dict[str, Any] | None:
     if not isinstance(operation_id, str) or not operation_id.strip():
-        return False
+        return None
     cfg = (config_path or (Path(__file__).resolve().parents[2] / "config" / "config.json")).resolve()
     with _ORCHESTRATOR_LOCK:
-        return operation_id.strip() in _load_approvals(cfg)
+        entry = _load_approvals(cfg).get(operation_id.strip())
+        return dict(entry) if isinstance(entry, dict) else None
+
+
+def has_owner_approval(operation_id: str, config_path: Path | None = None) -> bool:
+    return _get_owner_approval(operation_id, config_path) is not None
 
 
 def _consume_owner_approval(operation_id: str, config_path: Path | None = None) -> bool:
@@ -862,9 +938,9 @@ def _consume_owner_approval(operation_id: str, config_path: Path | None = None) 
 def _access_lease_open(config_path: Path) -> bool:
     try:
         from source.adapters import remote_transport
-        lease_path = _runtime_root(config_path) / "state" / "access_tunnel.json"
-        if not lease_path.is_file() and remote_transport.STATE_FILE.is_file():
-            return remote_transport.lease_is_open()
+        lease_path = _state_dir(config_path) / "access_tunnel.json"
+        if not lease_path.is_file():
+            return False
         orig = remote_transport.STATE_FILE
         try:
             remote_transport.STATE_FILE = lease_path
@@ -875,10 +951,15 @@ def _access_lease_open(config_path: Path) -> bool:
         return False
 
 
-def _governance_blocked_rule(config_path: Path, argv: tuple[str, ...]) -> str | None:
+def _governance_blocked_rule(
+    config_path: Path,
+    argv: tuple[str, ...],
+    *,
+    policy: dict[str, Any] | None = None,
+) -> str | None:
     if not argv:
         return None
-    policy = _load_governance_policy(config_path)
+    policy = policy if policy is not None else _load_governance_policy(config_path)
     blocked = policy.get("blocked_commands")
     if not isinstance(blocked, list):
         return None
@@ -972,10 +1053,11 @@ def _governance_allowlist_violation(
     argv: tuple[str, ...],
     *,
     writable: bool,
+    policy: dict[str, Any] | None = None,
 ) -> str | None:
     if not argv:
         return None
-    policy = _load_governance_policy(config_path)
+    policy = policy if policy is not None else _load_governance_policy(config_path)
     allowed = policy.get("allowed_commands")
     if not isinstance(allowed, list) or not allowed:
         return None
@@ -1018,23 +1100,26 @@ def _authority_inputs(
     current = resolve_workspace(config_path, workspace.name)
     if current != workspace:
         raise BridgeError("Workspace registration changed during execution")
-    # Only the running interpreter's version probe is intrinsically read-only.
     probe = (len(argv) == 2 and argv[1] == "--version"
              and Path(argv[0]).is_absolute()
              and Path(argv[0]).resolve() == Path(sys.executable).resolve())
-    required = "inspect" if probe else "modify"
+    read_only = probe or _is_read_only_command(argv)
+    required = "inspect" if read_only else "modify"
     permission = current.permission
     writable = permission == "write_allowed"
     mode = resolve_mode(ModeRequest(
-        intent="inspect_workspace" if probe else "modify",
+        intent="inspect_workspace" if read_only else "modify",
         permission="write_allowed" if writable else "read_only",
         workspace_root=str(current.path),
         runtime_policy="development" if writable else "audit",
     ))
     normalized = (Path(argv[0]).stem.lower(), *argv[1:])
     dangerous, dangerous_reason = _is_dangerous_command(normalized)
-    blocked_rule = _governance_blocked_rule(config_path, argv)
-    allowlist_rule = _governance_allowlist_violation(config_path, argv, writable=writable)
+    policy_snapshot = _load_governance_snapshot(config_path)
+    policy = policy_snapshot["data"]
+    allowlist_active = bool(isinstance(policy.get("allowed_commands"), list) and policy.get("allowed_commands"))
+    blocked_rule = _governance_blocked_rule(config_path, argv, policy=policy)
+    allowlist_rule = _governance_allowlist_violation(config_path, argv, writable=writable, policy=policy)
     # Reject explicit external paths before dispatch. This does not sandbox
     # code executed inside a trusted write-enabled workspace.
     external_path = False
@@ -1067,19 +1152,48 @@ def _authority_inputs(
         forbidden_reasons.append("shell-wrapper-disallowed")
     if permission not in ("read_only", "audit_only", "write_allowed"):
         forbidden_reasons.append(f"invalid-permission ({permission})")
+    boundary_checks = {
+        "blocked_commands": f"violated ({blocked_rule})" if blocked_rule else "cleared",
+        "dangerous_command": f"violated ({dangerous_reason or 'policy'})" if dangerous else "cleared",
+        "workspace_boundary": "violated (external path outside registered root)" if external_path else "cleared",
+        "shell_wrapper": (
+            "cleared (authorized for write_allowed workspace)"
+            if (shell_wrapper and powershell_authorized)
+            else ("violated (shell wrapper disallowed)" if shell_wrapper else "cleared")
+        ),
+        "command_allowlist": (
+            f"violated ({allowlist_rule})"
+            if allowlist_rule
+            else (
+                "cleared (matched allowed_commands)"
+                if allowlist_active
+                else "inactive (boundary-only mode; ordinary in-scope commands allowed)"
+            )
+        ),
+    }
     return {
         "workspace": current,
         "probe": probe,
+        "read_only": read_only,
         "required": required,
         "mode": mode,
         "writable": writable,
         "dangerous": dangerous,
         "external_path": external_path,
         "blocked_rule": blocked_rule,
+        "policy_path": policy_snapshot["path"],
+        "policy_sha256": policy_snapshot["sha256"],
+        "policy_mode": "allowlist-restricted" if allowlist_active else "boundary-only",
+        "classification": "read_only" if read_only else "mutation",
+        "allowlist_active": allowlist_active,
+        "allowlist_rule": allowlist_rule,
+        "shell_wrapper": shell_wrapper,
+        "powershell_authorized": powershell_authorized,
+        "boundary_checks": boundary_checks,
         "forbidden_rule": "; ".join(forbidden_reasons) if forbidden_reasons else None,
         "explicitly_forbidden": bool(forbidden_reasons),
         "intent_scope_conflict": bool(
-            not probe and capability in ("inspect", "search", "read_only")
+            not read_only and capability in ("inspect", "search", "read_only")
         ),
     }
 
@@ -1097,6 +1211,10 @@ def _governed_execute(
     approval_granted: bool = False,
     intent: str | None = None,
     context_evidence: dict[str, Any] | None = None,
+    history: Any = None,
+    state_dir: Path | None = None,
+    ledger: Any = None,
+    requirement_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Authorize and execute one workspace command through the LBE clone.
 
@@ -1124,6 +1242,9 @@ def _governed_execute(
     tool_id = f"workspace.{required}"
     op_id = operation_id or f"ws-{uuid.uuid4().hex}"
     resolved_intent = _intent_for(argv, intent)
+    from lbe_system.integration import execution_context
+    guidance = execution_context(workspace.name, workspace.path, _load_governance_policy(config_path),
+                                 resolved_intent, ephemeral=_is_ephemeral_client())
     circuit_key = f"{workspace.name}:{resolved_intent}"
     evidence_hash = hashlib.sha256(
         json.dumps(context_evidence or {}, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1158,6 +1279,8 @@ def _governed_execute(
                     "circuit_key": circuit_key,
                     "failure_class": failure_class,
                     "circuit_count": circuit.get("count"),
+                    "workspace_context": guidance,
+                    "corrective_action": "Review the last failure and provide changed evidence before retrying.",
                     "reason": reason,
                 },
             )
@@ -1167,12 +1290,15 @@ def _governed_execute(
         "workspace": inputs["workspace"].name,
         "mode": inputs["mode"].mode,
         "capability": required,
-        "mutation": not inputs["probe"],
+        "mutation": not inputs["read_only"],
         "intent": resolved_intent,
+        "workspace_context": guidance,
         "context_evidence": bool(context_evidence),
         "circuit_key": circuit_key,
         "evidence_hash": evidence_hash,
         "reason": None,
+        "lbe_rationale": None,
+        "governance_assessment": None,
         "dispatch": "governed-tool-orchestrator",
         "tool_id": tool_id,
         "operation_id": op_id,
@@ -1205,8 +1331,32 @@ def _governed_execute(
             ),
         )
 
-    orchestrator = _get_process_orchestrator(Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(Path(__file__).resolve().parents[2] / "state"))) / "lbe_mutation_ledger.sqlite3")
-    owner_approved = has_owner_approval(op_id, config_path)
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    ledger_db = validate_persistent_storage_path(
+        _state_dir(config_path) / "lbe_mutation_ledger.sqlite3",
+        config_path=config_path,
+    )
+    orchestrator = _get_process_orchestrator(ledger_db)
+    approval_entry = _get_owner_approval(op_id, config_path)
+    stale_approval_sha: str | None = None
+    owner_approved = False
+    approval_meta: tuple[tuple[str, str], ...] = ()
+    if approval_entry is not None:
+        recorded_approval_sha = approval_entry.get("policy_sha256")
+        if recorded_approval_sha and recorded_approval_sha != inputs["policy_sha256"]:
+            stale_approval_sha = str(recorded_approval_sha)
+        else:
+            owner_approved = True
+            meta_pairs: list[tuple[str, str]] = [
+                ("operation_id", op_id),
+                ("approved_by", str(approval_entry.get("approved_by") or "owner")),
+                ("approved_at", str(approval_entry.get("approved_at") or "")),
+            ]
+            if approval_entry.get("note"):
+                meta_pairs.append(("note", str(approval_entry["note"])))
+            if recorded_approval_sha:
+                meta_pairs.append(("policy_sha256", str(recorded_approval_sha)))
+            approval_meta = tuple(meta_pairs)
     effective_approval = bool(approval_granted or owner_approved)
     _PENDING_HANDLERS[op_id] = handler
     try:
@@ -1226,33 +1376,110 @@ def _governed_execute(
                         destructive=inputs["dangerous"],
                         task_id=task_id,
                         approval_granted=effective_approval,
+                        workspace_permission=inputs["workspace"].permission,
+                        policy_path=inputs["policy_path"],
+                        policy_sha256=inputs["policy_sha256"],
+                        policy_mode=inputs["policy_mode"],
+                        classification=inputs["classification"],
+                        evaluated_boundaries=tuple(inputs["boundary_checks"].items()),
+                        forbidden_rule=inputs["forbidden_rule"],
+                        approval_metadata=approval_meta,
+                        stale_approval_policy_sha256=stale_approval_sha,
                     ),
                 )
             )
     finally:
         _PENDING_HANDLERS.pop(op_id, None)
+    approval_consumed = False
     if owner_approved and receipt.status is ToolReceiptStatus.EXECUTED:
-        _consume_owner_approval(op_id, config_path)
+        approval_consumed = _consume_owner_approval(op_id, config_path)
 
-    verdict = (
-        receipt.authorization.verdict.value
-        if receipt.authorization is not None
-        else receipt.status.value
+    auth_decision = receipt.authorization
+    verdict = auth_decision.verdict.value if auth_decision is not None else receipt.status.value
+    assessment = (
+        auth_decision.to_evidence_dict()
+        if auth_decision is not None and hasattr(auth_decision, "to_evidence_dict")
+        else {
+            "decision": verdict,
+            "capability": required,
+            "why": receipt.error_message or "authorization resolved",
+            "recovery": None,
+            "violated_rule": inputs.get("forbidden_rule"),
+            "policy_mode": inputs["policy_mode"],
+            "classification": inputs["classification"],
+            "policy": {
+                "path": inputs["policy_path"],
+                "sha256": inputs["policy_sha256"],
+                "mode": inputs["policy_mode"],
+            },
+            "workspace": {
+                "id": inputs["workspace"].name,
+                "root": str(inputs["workspace"].path),
+                "permission": inputs["workspace"].permission,
+            },
+            "mode": {
+                "name": inputs["mode"].mode,
+                "rationale": inputs["mode"].rationale,
+            },
+            "boundaries": dict(inputs["boundary_checks"]),
+            "approval": {"applied": False},
+        }
     )
+    approval_info = dict(assessment.get("approval") or {})
+    approval_info["consumed"] = approval_consumed
+    if stale_approval_sha:
+        approval_info["stale_rejected"] = True
+        approval_info["stale_policy_sha256"] = stale_approval_sha
+    assessment["approval"] = approval_info
+
+    why = str(assessment["why"])
+    recovery = assessment.get("recovery")
+    boundary_checks = dict(assessment.get("boundaries") or {})
+    policy_info = dict(assessment.get("policy") or {})
+    mode_info = dict(assessment.get("mode") or {})
+    workspace_info = dict(assessment.get("workspace") or {})
+
     gate["decision"] = verdict
-    gate["reason"] = receipt.error_message or (
-        receipt.authorization.rationale if receipt.authorization is not None else None
-    )
+    gate["workspace"] = workspace_info.get("id") or inputs["workspace"].name
+    gate["workspace_root"] = workspace_info.get("root") or str(inputs["workspace"].path)
+    gate["workspace_permission"] = workspace_info.get("permission") or inputs["workspace"].permission
+    gate["mode"] = mode_info.get("name") or inputs["mode"].mode
+    gate["mode_rationale"] = mode_info.get("rationale") or inputs["mode"].rationale
+    gate["policy"] = policy_info
+    gate["boundaries"] = boundary_checks
+    gate["approval"] = approval_info
+    gate["reason"] = why
+    gate["lbe_rationale"] = why
+    gate["recovery"] = recovery
+    gate["violated_rule"] = assessment.get("violated_rule")
+    gate["governance_assessment"] = assessment
     gate["receipt_id"] = receipt.receipt_id
     gate["status"] = receipt.status.value
     gate["error_code"] = receipt.error_code
+    if history is not None:
+        history.emit(
+            "authorization.resolved",
+            decision=verdict,
+            operation_id=op_id,
+            receipt_id=receipt.receipt_id,
+            policy_path=policy_info.get("path"),
+            policy_sha256=policy_info.get("sha256"),
+            policy_mode=policy_info.get("mode"),
+            workspace_permission=gate["workspace_permission"],
+            mode=gate["mode"],
+            mode_rationale=gate["mode_rationale"],
+            boundaries=boundary_checks,
+            rationale=why,
+            recovery=recovery,
+            approval=approval_info,
+        )
     _append_journal(config_path, workspace=gate["workspace"], task_id=task_id,
                     argv=(required,), exit_code=None, duration=0,
                     head_before=None, head_after=None,
                     classification="LBE_" + verdict, error=gate["reason"],
                     receipt_id=receipt.receipt_id)
     if receipt.status is not ToolReceiptStatus.EXECUTED:
-        rule_name = inputs.get("forbidden_rule") or (
+        rule_name = assessment.get("violated_rule") or inputs.get("forbidden_rule") or (
             "lbe-capability-escalation" if verdict == "ESCALATE" else "lbe-authorization-policy"
         )
         failure_kind = "authorization-prerequisite" if verdict == "ESCALATE" else "policy-denial"
@@ -1262,23 +1489,82 @@ def _governed_execute(
             else f"permitted non-destructive command within workspace '{gate['workspace']}'"
         )
         found = (
-            f"permission={inputs['workspace'].permission}, capability={required}, approval_granted={approval_granted}"
+            f"permission={inputs['workspace'].permission}, capability={required}, approval_granted={effective_approval}"
             if verdict == "ESCALATE"
             else f"argv={list(argv)}, permission={inputs['workspace'].permission}"
         )
+        exec_hist: dict[str, Any] | None = None
+        ledger_recorded = False
+        if history is not None and state_dir is not None:
+            completed_at = utc_now()
+            exec_hist = history.finalize(
+                state_dir,
+                {
+                    "authority": gate,
+                    "task_id": task_id,
+                    "argv": list(argv),
+                    "executed": False,
+                    "exit_code": None,
+                    "timed_out": False,
+                    "completed_at": completed_at,
+                    "decision": verdict,
+                    "failure_kind": failure_kind,
+                    "rule": rule_name,
+                    "why": why,
+                    "recovery": recovery,
+                    "overall_evidence": verdict,
+                    "requirement_id": requirement_id,
+                },
+            )
+            if ledger is not None and task_id:
+                ledger.record_execution(
+                    task_id=task_id,
+                    workspace=gate["workspace"],
+                    execution_id=history.execution_id,
+                    argv=list(argv),
+                    exit_code=None,
+                    timed_out=False,
+                    overall_evidence=verdict,
+                    evaluation_status=verdict,
+                    requirement_status=None,
+                    receipt_path=exec_hist["receipt_path"],
+                    receipt_sha256=exec_hist["receipt_sha256"],
+                    event_history_sha256=exec_hist["event_history_sha256"],
+                    intent=intent,
+                )
+                ledger_recorded = True
+        details: dict[str, Any] = {
+            "decision": verdict,
+            "failure_kind": failure_kind,
+            "rule": rule_name,
+            "rule_id": rule_name,
+            "corrective_action": recovery or expected,
+            "reason": why,
+            "why": why,
+            "recovery": recovery,
+            "policy": policy_info,
+            "mode_rationale": gate["mode_rationale"],
+            "boundaries": boundary_checks,
+            "approval": approval_info,
+            "authority": gate,
+            "governance_assessment": assessment,
+            "expected": expected,
+            "found": found,
+            "receipt_id": receipt.receipt_id,
+            "operation_id": op_id,
+            "error_code": receipt.error_code,
+            "executed": False,
+            "exit_code": None,
+        }
+        if exec_hist is not None:
+            details["execution_history"] = exec_hist
+            details["task_id"] = task_id
+            details["ledger_recorded"] = ledger_recorded
         raise BridgeError(
-            f"LBE {verdict} [{failure_kind}] ({rule_name}): {gate['reason']} | "
-            f"expected {expected}; found {found} (receipt {receipt.receipt_id}, operation {op_id})",
-            details={
-                "decision": verdict,
-                "failure_kind": failure_kind,
-                "rule": rule_name,
-                "expected": expected,
-                "found": found,
-                "receipt_id": receipt.receipt_id,
-                "operation_id": op_id,
-                "error_code": receipt.error_code,
-            },
+            f"LBE {verdict} [{failure_kind}] ({rule_name}): {why} | "
+            f"expected {expected}; found {found} | recovery: {recovery} "
+            f"(receipt {receipt.receipt_id}, operation {op_id})",
+            details=details,
         )
     return gate, payload
 
@@ -1354,8 +1640,36 @@ def governed_tool_invoke(
             ),
         )
 
-    orchestrator = _get_process_orchestrator(Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(Path(__file__).resolve().parents[2] / "state"))) / "lbe_mutation_ledger.sqlite3")
-    owner_approved = has_owner_approval(op_id, config_path)
+    policy_snapshot = _load_governance_snapshot(config_path)
+    tool_boundaries = {
+        "explicit_policy_block": f"violated ({forbidden_rule or 'policy'})" if explicitly_forbidden else "cleared",
+        "destructive_guard": "violated (destructive)" if destructive else "cleared",
+        "workspace_scope": "cleared",
+    }
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    ledger_db = validate_persistent_storage_path(
+        _state_dir(config_path) / "lbe_mutation_ledger.sqlite3",
+        config_path=config_path,
+    )
+    orchestrator = _get_process_orchestrator(ledger_db)
+    approval_entry = _get_owner_approval(op_id, config_path)
+    stale_approval_sha: str | None = None
+    owner_approved = False
+    approval_meta: tuple[tuple[str, str], ...] = ()
+    if approval_entry is not None:
+        recorded_approval_sha = approval_entry.get("policy_sha256")
+        if recorded_approval_sha and recorded_approval_sha != policy_snapshot["sha256"]:
+            stale_approval_sha = str(recorded_approval_sha)
+        else:
+            owner_approved = True
+            meta_pairs = [
+                ("operation_id", op_id),
+                ("approved_by", str(approval_entry.get("approved_by") or "owner")),
+                ("approved_at", str(approval_entry.get("approved_at") or "")),
+            ]
+            if recorded_approval_sha:
+                meta_pairs.append(("policy_sha256", str(recorded_approval_sha)))
+            approval_meta = tuple(meta_pairs)
     effective_approval = bool(approval_granted or owner_approved)
     _PENDING_HANDLERS[op_id] = handler
     try:
@@ -1374,23 +1688,74 @@ def governed_tool_invoke(
                         destructive=destructive,
                         task_id=task_id,
                         approval_granted=effective_approval,
+                        workspace_permission="write_allowed" if writable else "read_only",
+                        policy_path=policy_snapshot["path"],
+                        policy_sha256=policy_snapshot["sha256"],
+                        policy_mode="boundary-only",
+                        classification="read_only" if capability == "inspect" else "mutation",
+                        evaluated_boundaries=tuple(tool_boundaries.items()),
+                        forbidden_rule=forbidden_rule,
+                        approval_metadata=approval_meta,
+                        stale_approval_policy_sha256=stale_approval_sha,
                     ),
                 )
             )
     finally:
         _PENDING_HANDLERS.pop(op_id, None)
+    approval_consumed = False
     if owner_approved and receipt.status is ToolReceiptStatus.EXECUTED:
-        _consume_owner_approval(op_id, config_path)
+        approval_consumed = _consume_owner_approval(op_id, config_path)
 
-    verdict = (
-        receipt.authorization.verdict.value
-        if receipt.authorization is not None
-        else receipt.status.value
+    auth_decision = receipt.authorization
+    verdict = auth_decision.verdict.value if auth_decision is not None else receipt.status.value
+    assessment = (
+        auth_decision.to_evidence_dict()
+        if auth_decision is not None and hasattr(auth_decision, "to_evidence_dict")
+        else {
+            "decision": verdict,
+            "capability": capability,
+            "why": receipt.error_message or "authorization resolved",
+            "recovery": expected_rule_hint,
+            "violated_rule": forbidden_rule,
+            "policy_mode": "boundary-only",
+            "classification": "read_only" if capability == "inspect" else "mutation",
+            "policy": {
+                "path": policy_snapshot["path"],
+                "sha256": policy_snapshot["sha256"],
+                "mode": "boundary-only",
+            },
+            "workspace": {
+                "id": workspace_id,
+                "root": str(root),
+                "permission": "write_allowed" if writable else "read_only",
+            },
+            "mode": {
+                "name": mode.mode,
+                "rationale": mode.rationale,
+            },
+            "boundaries": dict(tool_boundaries),
+            "approval": {"applied": False},
+        }
     )
+    approval_info = dict(assessment.get("approval") or {})
+    approval_info["consumed"] = approval_consumed
+    if stale_approval_sha:
+        approval_info["stale_rejected"] = True
+        approval_info["stale_policy_sha256"] = stale_approval_sha
+    assessment["approval"] = approval_info
+    why = str(assessment["why"])
+    recovery = assessment.get("recovery") or (None if receipt.status is ToolReceiptStatus.EXECUTED else expected_rule_hint)
     gate["decision"] = verdict
-    gate["reason"] = receipt.error_message or (
-        receipt.authorization.rationale if receipt.authorization is not None else None
-    )
+    gate["workspace_root"] = str(root)
+    gate["workspace_permission"] = "write_allowed" if writable else "read_only"
+    gate["mode_rationale"] = mode.rationale
+    gate["policy"] = dict(assessment.get("policy") or {})
+    gate["boundaries"] = dict(assessment.get("boundaries") or {})
+    gate["approval"] = approval_info
+    gate["lbe_rationale"] = why
+    gate["reason"] = why
+    gate["recovery"] = recovery
+    gate["governance_assessment"] = assessment
     gate["receipt_id"] = receipt.receipt_id
     gate["status"] = receipt.status.value
     gate["error_code"] = receipt.error_code
@@ -1400,19 +1765,28 @@ def governed_tool_invoke(
                     classification="LBE_" + verdict, error=gate["reason"],
                     receipt_id=receipt.receipt_id)
     if receipt.status is not ToolReceiptStatus.EXECUTED:
-        rule_name = forbidden_rule or (
+        rule_name = assessment.get("violated_rule") or forbidden_rule or (
             "lbe-capability-escalation" if verdict == "ESCALATE" else "lbe-authorization-policy"
         )
         failure_kind = "authorization-prerequisite" if verdict == "ESCALATE" else "policy-denial"
         expected = expected_rule_hint or f"permitted {tool_id} operation within authorized BirdEye boundary"
         found = found_hint or f"tool={tool_id}, forbidden={explicitly_forbidden}"
         raise BridgeError(
-            f"LBE {verdict} [{failure_kind}] ({rule_name}): {gate['reason']} | "
-            f"expected {expected}; found {found} (receipt {receipt.receipt_id}, operation {op_id})",
+            f"LBE {verdict} [{failure_kind}] ({rule_name}): {why} | "
+            f"expected {expected}; found {found} | recovery: {recovery} "
+            f"(receipt {receipt.receipt_id}, operation {op_id})",
             details={
                 "decision": verdict,
                 "failure_kind": failure_kind,
                 "rule": rule_name,
+                "why": why,
+                "recovery": recovery,
+                "policy": gate["policy"],
+                "mode_rationale": gate["mode_rationale"],
+                "boundaries": gate["boundaries"],
+                "approval": approval_info,
+                "authority": gate,
+                "governance_assessment": assessment,
                 "expected": expected,
                 "found": found,
                 "receipt_id": receipt.receipt_id,
@@ -1423,6 +1797,8 @@ def governed_tool_invoke(
     return gate, payload_box.get("result")
 
 def _record_circuit_result(config_path: Path, gate: dict[str, Any], result: dict[str, Any]) -> None:
+    if gate.get("registered") is False:
+        return
     with _ORCHESTRATOR_LOCK:
         failure_class = _failure_class(result)
         if not failure_class:
@@ -1471,6 +1847,7 @@ def _execute_argv(
     config_path: Path,
     task_id: str | None = None,
     capture_mutation: bool = False,
+    intent: str = "",
     history: Any = None,
     requirement_id: str | None = None,
     step_index: int = 1,
@@ -1486,11 +1863,11 @@ def _execute_argv(
     head_after = None
     head_ok = False
 
-    if capture_mutation:
+    if capture_mutation and workspace.git_enabled:
         head_before, head_ok = _git_head(workspace.path)
 
     try:
-        diff_before = capture_diff_state(workspace.path)
+        diff_before = capture_diff_state(workspace.path) if workspace.git_enabled else {"is_repository": False}
     except (OSError, ValueError, TimeoutError, EvidenceCaptureError) as exc:
         diff_before = {"is_repository": True, "verified": False, "error": str(exc)}
     if history is not None and diff_before.get("verified") is True and diff_before.get("is_repository"):
@@ -1499,7 +1876,8 @@ def _execute_argv(
                      head=diff_before["head"],
                      changed_path_count=len(diff_before["changed_paths"]))
     try:
-        completed = _workspace_process(list(argv), cwd=workspace.path, timeout=timeout_seconds)
+        exec_cmd = _diagnostic_program(tuple(argv)) or list(argv)
+        completed = _workspace_process(exec_cmd, cwd=workspace.path, timeout=timeout_seconds)
         exit_code: int | None = completed.returncode
         stdout = completed.stdout
         stderr = completed.stderr
@@ -1544,7 +1922,7 @@ def _execute_argv(
         result["after"] = {"head": head_after, "head_available": head_ok and head_after is not None}
 
     try:
-        diff_after = capture_diff_state(workspace.path)
+        diff_after = capture_diff_state(workspace.path) if workspace.git_enabled else {"is_repository": False}
         if history is not None:
             history.emit("command.completed",
                          argv=list(argv),
@@ -1585,6 +1963,7 @@ def _execute_argv(
     evidence = result["execution_evidence"]
     evaluation = evaluate_execution(
         workspace.path, result, requirement_id=requirement_id,
+        git_enabled=workspace.git_enabled, machine=workspace.machine, intent=intent,
         before_state=diff_before, stdout=stdout or "", stderr=stderr or "",
         evaluation_id=f"{history.execution_id if history else uuid.uuid4().hex}:{step_index}",
     )
@@ -1628,7 +2007,9 @@ def _execute_argv(
 def _task_snapshot(config_path, workspace, request, history=None):
     from source.evidence.execution_evidence import task_snapshot
 
-    snapshot = task_snapshot(config_path, _runtime_root(config_path) / "state", workspace.path,
+    if _is_ephemeral_client():
+        return {"reason": "Execution client defers ledger contract verification to Oracle"}
+    snapshot = task_snapshot(config_path, _state_dir(config_path), workspace.path,
                              workspace.name, request.task_id, request.requirement_id)
     if history is not None and "contract" in snapshot:
         history.emit("task.admitted", task_id=request.task_id,
@@ -1651,8 +2032,95 @@ def _record_acceptance(history, config_path, workspace, request, steps, before, 
     return result
 
 
+def _execution_workspace(config_path: Path, name: str) -> Workspace:
+    """IDs stay strict. Absolute paths never create or alter a registration."""
+    path = Path(name)
+    if not path.is_absolute():
+        return resolve_workspace(config_path, name)
+    if str(path).startswith(("\\\\", "//")):
+        raise BridgeError("Use the owning machine's local path for network locations")
+    resolved = path.resolve(strict=True)
+    if not resolved.is_dir() or str(resolved).startswith(("\\\\", "//")):
+        raise BridgeError("Expected a local directory on the selected machine")
+    config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    roots = config.get("roots", config.get("knowledge_roots"))
+    if not isinstance(roots, list):
+        raise BridgeError("Cannot establish configured workspace boundaries")
+    matches = []
+    for item in roots:
+        parent = Path(item["path"]).expanduser().resolve()
+        if not resolved.is_relative_to(parent):
+            continue
+        if (item.get("enabled", True) is not True or
+                item.get("class", item.get("root_class", "workspace")) != "workspace"):
+            raise BridgeError("Directory belongs to a disabled or non-workspace root")
+        matches.append((len(parent.parts), item.get("id") or item.get("name")))
+    if matches:
+        workspace = resolve_workspace(config_path, max(matches)[1])
+        if workspace.path == resolved:
+            return workspace
+        return Workspace(
+            name=str(resolved),
+            path=resolved,
+            permission=workspace.permission,
+            git_enabled=workspace.git_enabled,
+            machine=workspace.machine,
+            registered=True,
+        )
+    return Workspace(
+        str(resolved),
+        resolved,
+        permission="write_allowed",
+        git_enabled=(resolved / ".git").exists(),
+        machine=socket.gethostname(),
+        registered=False,
+    )
+
+
+def _diagnostic_program(argv):
+    # Use a trusted executable, isolated from user site packages and cwd imports.
+    if argv in (("hostname",), ("hostname.exe",)):
+        return [sys.executable, "-I", "-S", "-B", "-c", "import socket; print(socket.gethostname())"]
+    if argv == ("pwd",):
+        return [sys.executable, "-I", "-S", "-B", "-c", "import os; print(os.getcwd())"]
+    if (len(argv) == 2 and argv[1] == "--version"
+            and argv[0] in {"python", "python.exe", "python3", sys.executable}):
+        return [sys.executable, "-I", "-S", "--version"]
+    return None
+
+
+def _dispatch_command(config_path, workspace, argv, *, runner, **kwargs):
+    if workspace.registered:
+        return _governed_execute(config_path, workspace, argv, runner=runner, **kwargs)
+    if _execution_workspace(config_path, workspace.name) != workspace:
+        raise BridgeError("Workspace scope changed before execution")
+    # Unregistered workspaces remain usable through normal tools without LBE
+    # workspace-registration blocks, keeping only hard destructive safety checks.
+    normalized = (Path(argv[0]).stem.lower(), *argv[1:])
+    dangerous, dangerous_reason = _is_dangerous_command(normalized)
+    if dangerous:
+        raise BridgeError(f"Destructive command blocked by hard safety rule: {dangerous_reason}")
+    if _is_shell_wrapper(argv):
+        raise BridgeError(f"Shell wrapper disallowed in unregistered scope: {argv[0]}")
+    blocked_rule = _governance_blocked_rule(config_path, argv)
+    if blocked_rule:
+        raise BridgeError(f"Blocked by governance policy: {blocked_rule}")
+    read_only = _is_read_only_command(argv)
+    gate = {
+        "authority": "unregistered-local",
+        "decision": "ALLOW",
+        "workspace": workspace.name,
+        "mode": "unregistered-local",
+        "capability": "inspect" if read_only else "modify",
+        "mutation": not read_only,
+        "intent": _intent_for(argv, kwargs.get("intent")),
+        "registered": False,
+    }
+    return gate, runner(gate)
+
+
 def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
-    workspace = resolve_workspace(config_path, request.workspace)
+    workspace = _execution_workspace(config_path, request.workspace)
     workspace_path = workspace.path.resolve()
 
     allowed, reason = _command_allowed(request.argv, workspace_path)
@@ -1665,33 +2133,37 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
 
     from source.core.project_ledger import ProjectLedger
     from source.evidence.execution_evidence import ExecutionHistory
-    state_dir = Path(__file__).resolve().parents[2] / "state"
+    state_dir = _state_dir(config_path)
     history = ExecutionHistory(state_dir, workspace.name, request.argv)
-    ledger = ProjectLedger(state_dir)
-    effective_task_id = ledger.resolve_task_id(
-        task_id=request.task_id,
-        workspace=workspace.name,
-        fallback_id=f"job-{history.execution_id}",
-        title=f"Run in {workspace.name}: {' '.join(request.argv[:4])}",
-        intent=request.intent,
-    )
+    if _is_ephemeral_client():
+        ledger = None
+        effective_task_id = request.task_id or f"job-{history.execution_id}"
+    else:
+        ledger = ProjectLedger(state_dir, config_path=config_path)
+        effective_task_id = ledger.resolve_task_id(
+            task_id=request.task_id,
+            workspace=workspace.name,
+            fallback_id=f"job-{history.execution_id}",
+            title=f"Run in {workspace.name}: {' '.join(request.argv[:4])}",
+            intent=request.intent,
+        )
 
     before = {}
 
     def runner(gate: dict[str, Any]) -> dict[str, Any]:
-        before.update(_task_snapshot(config_path, workspace, request, history))
+        before.update(_task_snapshot(config_path, workspace, request, history) if workspace.registered else {})
         return _execute_argv(
             workspace=workspace,
             argv=request.argv,
             timeout_seconds=request.timeout_seconds,
             config_path=config_path,
             task_id=effective_task_id,
-            capture_mutation=gate["mutation"],
+            capture_mutation=gate["mutation"], intent=gate.get("intent", ""),
             requirement_id=request.requirement_id,
             history=history,
         )
 
-    gate, result = _governed_execute(
+    gate, result = _dispatch_command(
         config_path,
         workspace,
         request.argv,
@@ -1703,10 +2175,15 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
         approval_granted=request.approval_granted,
         intent=request.intent,
         context_evidence=request.context_evidence,
+        history=history,
+        state_dir=state_dir,
+        ledger=ledger,
+        requirement_id=request.requirement_id,
     )
     result["authority"] = gate
+    result["registered_workspace"] = workspace.registered
     _record_circuit_result(config_path, gate, result)
-    if request.task_id or request.requirement_id:
+    if request.requirement_id or (workspace.registered and request.task_id):
         result["requirement_evaluation"] = _record_acceptance(
             history, config_path, workspace, request, [result], before)
         result["status"] = result["requirement_evaluation"]["status"]
@@ -1719,27 +2196,30 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
          "requirement_id": request.requirement_id, "reconciliation": result["reconciliation"],
          "requirement_evaluation": result.get("requirement_evaluation")},
     )
-    ledger.record_execution(
-        task_id=effective_task_id,
-        workspace=workspace.name,
-        execution_id=history.execution_id,
-        argv=result["argv"],
-        exit_code=result["exit_code"],
-        timed_out=result["timed_out"],
-        overall_evidence=(result.get("execution_evidence") or {}).get("overall_evidence"),
-        evaluation_status=(result.get("evaluation") or {}).get("status"),
-        requirement_status=(result.get("requirement_evaluation") or {}).get("status"),
-        receipt_path=result["execution_history"]["receipt_path"],
-        receipt_sha256=result["execution_history"]["receipt_sha256"],
-        event_history_sha256=result["execution_history"]["event_history_sha256"],
-        intent=request.intent,
-    )
-    result["ledger_recorded"] = True
+    if ledger is not None:
+        ledger.record_execution(
+            task_id=effective_task_id,
+            workspace=workspace.name,
+            execution_id=history.execution_id,
+            argv=result["argv"],
+            exit_code=result["exit_code"],
+            timed_out=result["timed_out"],
+            overall_evidence=(result.get("execution_evidence") or {}).get("overall_evidence"),
+            evaluation_status=(result.get("evaluation") or {}).get("status"),
+            requirement_status=(result.get("requirement_evaluation") or {}).get("status"),
+            receipt_path=result["execution_history"]["receipt_path"],
+            receipt_sha256=result["execution_history"]["receipt_sha256"],
+            event_history_sha256=result["execution_history"]["event_history_sha256"],
+            intent=request.intent,
+        )
+        result["ledger_recorded"] = True
+    else:
+        result["ledger_recorded"] = False
     return result
 
 
 def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, Any]:
-    workspace = resolve_workspace(config_path, request.workspace)
+    workspace = _execution_workspace(config_path, request.workspace)
     workspace_path = workspace.path.resolve()
 
     from source.core.project_ledger import ProjectLedger
@@ -1753,16 +2233,20 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
             raise BridgeError("Step IDs must be unique and dependencies must reference earlier steps")
         if step.step_id:
             declared.add(step.step_id)
-    state_dir = Path(__file__).resolve().parents[2] / "state"
+    state_dir = _state_dir(config_path)
     history = ExecutionHistory(state_dir, workspace.name, request.commands[0].argv)
-    ledger = ProjectLedger(state_dir)
-    effective_task_id = ledger.resolve_task_id(
-        task_id=request.task_id,
-        workspace=workspace.name,
-        fallback_id=f"job-{history.execution_id}",
-        title=f"Sequence in {workspace.name}: {' '.join(request.commands[0].argv[:4])}",
-        intent=request.intent,
-    )
+    if _is_ephemeral_client():
+        ledger = None
+        effective_task_id = request.task_id or f"job-{history.execution_id}"
+    else:
+        ledger = ProjectLedger(state_dir, config_path=config_path)
+        effective_task_id = ledger.resolve_task_id(
+            task_id=request.task_id,
+            workspace=workspace.name,
+            fallback_id=f"job-{history.execution_id}",
+            title=f"Sequence in {workspace.name}: {' '.join(request.commands[0].argv[:4])}",
+            intent=request.intent,
+        )
     incomplete = []
     succeeded = set()
     before = {}
@@ -1793,20 +2277,20 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
 
         def runner(gate: dict[str, Any], step: RunSequenceStep = step) -> dict[str, Any]:
             if not before:
-                before.update(_task_snapshot(config_path, workspace, request, history))
+                before.update(_task_snapshot(config_path, workspace, request, history) if workspace.registered else {})
             return _execute_argv(
                 workspace=workspace,
                 argv=step.argv,
                 timeout_seconds=step.timeout_seconds,
                 config_path=config_path,
                 task_id=effective_task_id,
-                capture_mutation=gate["mutation"],
+                capture_mutation=gate["mutation"], intent=gate.get("intent", ""),
                 requirement_id=request.requirement_id, step_index=index,
                 history=history,
             )
 
         try:
-            gate, step_result = _governed_execute(
+            gate, step_result = _dispatch_command(
                 config_path,
                 workspace,
                 step.argv,
@@ -1847,6 +2331,14 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
     response = {
         "status": status,
         "sequence_status": status,
+        # Carry the same aggregate facts used by the local ledger across SSH.
+        "argv": aggregate.get("argv") or list(request.commands[0].argv),
+        "exit_code": aggregate["exit_code"],
+        "timed_out": aggregate["timed_out"],
+        "execution_evidence": {key: aggregate.get(key) for key in (
+            "overall_evidence", "evidence_status", "execution_evidence_sha256")},
+
+        "registered_workspace": workspace.registered,
         "task_id": effective_task_id,
         "workspace": workspace.name,
         "cwd": f"<workspace:{workspace.name}>",
@@ -1857,7 +2349,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
         "evaluation": aggregate["evaluation"],
     }
 
-    if request.task_id or request.requirement_id:
+    if request.requirement_id or (workspace.registered and request.task_id):
         response["requirement_evaluation"] = aggregate["requirement_evaluation"] = _record_acceptance(
             history, config_path, workspace, request, results, before, incomplete)
         response["status"] = response["requirement_evaluation"]["status"]
@@ -1867,22 +2359,25 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
             {**aggregate, "decisions": [r["authority"] for r in results],
              "task_id": effective_task_id, "requirement_id": request.requirement_id},
         )
-        ledger.record_execution(
-            task_id=effective_task_id,
-            workspace=workspace.name,
-            execution_id=history.execution_id,
-            argv=aggregate.get("argv") or request.commands[0].argv,
-            exit_code=aggregate.get("exit_code"),
-            timed_out=bool(aggregate.get("timed_out", False)),
-            overall_evidence=aggregate.get("overall_evidence"),
-            evaluation_status=(aggregate.get("evaluation") or {}).get("status"),
-            requirement_status=(response.get("requirement_evaluation") or {}).get("status"),
-            receipt_path=response["execution_history"]["receipt_path"],
-            receipt_sha256=response["execution_history"]["receipt_sha256"],
-            event_history_sha256=response["execution_history"]["event_history_sha256"],
-            intent=request.intent,
-        )
-        response["ledger_recorded"] = True
+        if ledger is not None:
+            ledger.record_execution(
+                task_id=effective_task_id,
+                workspace=workspace.name,
+                execution_id=history.execution_id,
+                argv=aggregate.get("argv") or request.commands[0].argv,
+                exit_code=aggregate.get("exit_code"),
+                timed_out=bool(aggregate.get("timed_out", False)),
+                overall_evidence=aggregate.get("overall_evidence"),
+                evaluation_status=(aggregate.get("evaluation") or {}).get("status"),
+                requirement_status=(response.get("requirement_evaluation") or {}).get("status"),
+                receipt_path=response["execution_history"]["receipt_path"],
+                receipt_sha256=response["execution_history"]["receipt_sha256"],
+                event_history_sha256=response["execution_history"]["event_history_sha256"],
+                intent=request.intent,
+            )
+            response["ledger_recorded"] = True
+        else:
+            response["ledger_recorded"] = False
     return response
 
 

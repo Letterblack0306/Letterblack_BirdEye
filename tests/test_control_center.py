@@ -290,11 +290,14 @@ def test_letterblack_branding_emblem_and_tokens():
 
 
 def test_ui_integrations_key_and_ledger_actions(tmp_path, monkeypatch):
+    import socket
     from source.adapters import linear_gateway as lg
     from source.control import control_center_modules
     from source.core.project_ledger import ProjectLedger
     from source.evidence.execution_evidence import ExecutionHistory
 
+    monkeypatch.setattr(socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(socket, "getfqdn", lambda *args: "letterblack-oracle")
     monkeypatch.setattr(control_center_api, "STATE", tmp_path)
     monkeypatch.setattr(control_center_modules, "_PROJECT_LEDGER", ProjectLedger(tmp_path))
     store_file = tmp_path / "linear.dpapi"

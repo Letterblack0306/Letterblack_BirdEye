@@ -6,8 +6,8 @@ requires separate approval after local acceptance. No MINI dependency is require
 
 ## Runtime and ownership
 
-The root of this checkout on LETTERBLACK owns the implementation. Z is a
-mapped view of G:/Shared_server_Main/BirdEye. Follow the [startup procedure](../README.md#start-here).
+Oracle (`/srv/Birdeye_MCP/current`, SMB share `\\10.78.0.1\Birdeye_MCP\current`) owns
+the canonical BirdEye implementation and runtime. Follow the [startup procedure](../README.md#start-here).
 
 - http_mcp_server.py serves loopback MCP and Control Center. source/mcp/mcp_server.py owns tool dispatch.
 - source/control/ and ui/control_modules/ implement the UI and registry. config/config.json stores local choices. Only explicitly enabled workspaces are eligible for commands.

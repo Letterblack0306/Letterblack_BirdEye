@@ -62,7 +62,7 @@ def inventory(root, installed):
         for p in root.parent.iterdir():
             if p.name in {"current", "state", ".venv", INSTALLED}:
                 continue
-            if p.is_symlink() or not p.is_dir() or p.name not in {".previous-dfbbcb6", "chat_&_Session"}:
+            if p.is_symlink() or not p.is_dir() or p.name not in {".previous-dfbbcb6", "chat_&_Session", "corrupt-ledger-backup-20261217"}:
                 raise ValueError(f"Unassigned installation path: {p.name}")
             # Other physical sibling directories explicitly allowlisted outside the release.
             # Report them without traversing, registering or indexing them.
@@ -115,7 +115,7 @@ def inventory(root, installed):
             "purpose_by_owner": {"root": "Launch, verify and orient", **{
                 k: v for k, v in AREAS.items() if not installed or k != ".vscode"}},
             "local_only": sorted(prefix + n for n in LOCAL) +
-                          ([".venv", "state", ".previous-dfbbcb6"] if installed else []),
+                          ([".venv", "state", ".previous-dfbbcb6", "corrupt-ledger-backup-20261217"] if installed else []),
             "entries": entries}
 
 

@@ -55,26 +55,7 @@
     "**/workspace.db-shm"
   ],
   "required_files": [],
-  "allowed_commands": [
-    ["git", "status"],
-    ["git", "diff"],
-    ["git", "log"],
-    ["git", "show"],
-    ["git", "branch"],
-    ["git", "rev-parse"],
-    ["git", "ls-files"],
-    ["git", "grep"],
-    ["git", "fetch"],
-    ["node", "--version"],
-    ["npm.cmd", "test"],
-    ["npm.cmd", "run", "test"],
-    ["npm.cmd", "run", "lint"],
-    ["npm.cmd", "run", "check"],
-    ["npm.cmd", "run", "build"],
-    ["python", "--version"],
-    ["python", "-m", "pytest"],
-    ["python", "-m", "unittest"]
-  ],
+  "allowed_commands": [],
   "mutation_commands": [
     ["git", "add"],
     ["git", "commit"],

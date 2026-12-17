@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -12,7 +13,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EYE_DATABASE_DIR = ROOT / "eye_Databa"
+_DEFAULT_STATE_DIR = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(ROOT / "state")))
+EYE_DATABASE_DIR = Path(os.environ.get("BIRDEYE_EYE_DATA_DIR", str(_DEFAULT_STATE_DIR.parent / "eye_Databa")))
 
 
 def path(domain: str, kind: str = "query", number: int = 1) -> Path:
@@ -46,7 +48,13 @@ def backup_file(source: Path, destination: Path) -> None:
 
 def connect_query(domain: str, number: int = 1) -> sqlite3.Connection:
     """Open a domain query database using SQLite WAL and full sync."""
-    target = path(domain, "query", number)
+    from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    from source.indexing.eye_database import _active_eye_config
+    qpath = path(domain, "query", number)
+    target = validate_persistent_storage_path(
+        qpath,
+        config=_active_eye_config(root=ROOT, storage_path=qpath),
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), timeout=60)
     conn.row_factory = sqlite3.Row
@@ -692,6 +700,45 @@ def _memory_root():
                  and r.get("enabled", True) and r.get("index", True)), None)
 
 
+def _memory_state_dir() -> Path:
+    explicit = os.environ.get("BIRDEYE_STATE_ROOT") or os.environ.get("BIRDEYE_LOCAL_STATE_ROOT")
+    if explicit:
+        return Path(explicit)
+    installed_state = ROOT.parent / "state"
+    if (ROOT.parent / "INSTALLATION_MANIFEST.json").is_file() and installed_state.is_dir():
+        return installed_state
+    return _DEFAULT_STATE_DIR
+
+
+def _remote_mcp_memory_sources() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Resolve enabled remote-mcp-memory plan sources without exposing credentials."""
+    from source.adapters.shared_memory_plans import resolve_remote_memory_source
+
+    root = _memory_root()
+    if not root:
+        return [], []
+    state_dir = _memory_state_dir()
+    resolved_list: list[dict[str, Any]] = []
+    statuses: list[dict[str, Any]] = []
+    for raw_source in root.get("sources", []):
+        if not isinstance(raw_source, dict) or not raw_source.get("enabled", True):
+            continue
+        if str(raw_source.get("kind") or "").strip().lower() != "remote-mcp-memory":
+            continue
+        resolved = resolve_remote_memory_source(raw_source, state_dir=state_dir)
+        resolved_list.append(resolved)
+        statuses.append({
+            "id": resolved["id"],
+            "kind": "remote-mcp-memory",
+            "machine": "remote-mcp",
+            "source_category": resolved["source_category"],
+            "source_class": resolved["source_class"],
+            "endpoint": resolved.get("url"),
+            "status": resolved["status"],
+        })
+    return resolved_list, statuses
+
+
 def _memory_canonical_db() -> Path | None:
     root = _memory_root()
     return Path(root["path"]) / "memory.db" if root else None
@@ -717,6 +764,9 @@ def _memory_source_plan() -> tuple[list[tuple[Path, str, dict[str, Any]]], list[
     remote_sources: list[dict[str, Any]] = []
     statuses: list[dict[str, Any]] = []
 
+    resolved_mcp_list, mcp_statuses = _remote_mcp_memory_sources()
+    mcp_by_id = {entry["id"]: entry for entry in mcp_statuses}
+
     for raw_source in root.get("sources", []):
         if not isinstance(raw_source, dict) or not raw_source.get("enabled", True):
             continue
@@ -724,6 +774,10 @@ def _memory_source_plan() -> tuple[list[tuple[Path, str, dict[str, Any]]], list[
         sid = str(source.get("id") or "")
         cat = classify_memory_source(source)
         res_status = str(source.get("resolution_status") or "local")
+        if res_status == "remote-mcp":
+            if sid in mcp_by_id:
+                statuses.append(mcp_by_id[sid])
+            continue
         meta = {
             "id": sid,
             "machine": source.get("machine") or "local",
@@ -737,6 +791,10 @@ def _memory_source_plan() -> tuple[list[tuple[Path, str, dict[str, Any]]], list[
                 "path": source.get("path"), "status": "UNRESOLVED",
                 "error": source.get("resolution_error") or "Unregistered machine identity",
             })
+            continue
+        if res_status == "remote-mcp":
+            # Non-filesystem sources are queried through their MCP adapter.
+            statuses.append({**meta, "status": "REMOTE_MCP", "machine": "remote-mcp"})
             continue
         if res_status == "remote":
             remote_sources.append({**source, **meta})
@@ -1265,6 +1323,7 @@ def memory_query(method, **params):
         if nid:
             where.append("node_id=?")
             sql_params.append(nid)
+        remote_warnings: list[str] = []
 
         if method in ("search", "recall", "related"):
             q = params.get("query", "").strip().casefold()
@@ -1406,6 +1465,40 @@ def memory_query(method, **params):
                 ]
             else:
                 selected = [item[2] for item in sorted(top_heap, key=lambda x: (-x[0], -x[1]))]
+
+            if method in ("recall", "search") and mode != "identifier" and (not cid or str(cid).startswith("project-memory-")) and not nid:
+                remote_cfg_list, _ = _remote_mcp_memory_sources()
+                configured_mcp = [s for s in remote_cfg_list if s.get("configured")]
+                if configured_mcp:
+                    from source.adapters.shared_memory_plans import search_shared_memory_plans
+                    plan_hits: list[dict[str, Any]] = []
+                    for src_cfg in configured_mcp:
+                        res = search_shared_memory_plans(src_cfg, params.get("query", ""), limit=k)
+                        if not res.get("ok"):
+                            remote_warnings.append(f"{src_cfg['id']}: {res.get('error') or 'unavailable'}")
+                            continue
+                        plan_hits.extend(res.get("hits") or [])
+                    if plan_hits:
+                        seen_hashes = {
+                            str(hit.get("content_hash") or hashlib.sha256(str(hit.get("content_text") or "").casefold().encode()).hexdigest())
+                            for hit in selected
+                        } if dedup else set()
+                        unique_plans: list[dict[str, Any]] = []
+                        for phit in plan_hits:
+                            phash = str(phit.get("content_hash") or "")
+                            if dedup and phash and phash in seen_hashes:
+                                continue
+                            if dedup and phash:
+                                seen_hashes.add(phash)
+                            unique_plans.append(phit)
+                        if unique_plans:
+                            plan_quota = min(len(unique_plans), max(2, k // 3))
+                            reserved_plans = unique_plans[:plan_quota]
+                            local_quota = max(0, k - len(reserved_plans))
+                            selected = (selected[:local_quota] + reserved_plans)
+                            selected.sort(key=lambda item: float(item.get("score") or 0.0), reverse=True)
+                            selected = selected[:k]
+
             hits = [
                 _compact_memory_hit(hit, terms=terms, query_text=q, max_chars=max_chars, compact=compact)
                 for hit in selected
@@ -1422,6 +1515,16 @@ def memory_query(method, **params):
                         configured_sources = parsed_statuses
                 except ValueError:
                     pass
+            _, live_mcp_statuses = _remote_mcp_memory_sources()
+            if live_mcp_statuses:
+                live_by_id = {entry["id"]: entry for entry in live_mcp_statuses}
+                configured_sources = [
+                    live_by_id.pop(str(item.get("id")), item)
+                    if isinstance(item, dict)
+                    else item
+                    for item in configured_sources
+                ]
+                configured_sources.extend(live_by_id.values())
             by_id = {
                 str(item.get("id")): item
                 for item in configured_sources
@@ -1446,6 +1549,17 @@ def memory_query(method, **params):
                     "source_category": cfg_meta.get("source_category"),
                     "path": cfg_meta.get("path"),
                     "status": cfg_meta.get("status") or "INDEXED",
+                })
+            for live_entry in live_mcp_statuses:
+                hits.append({
+                    "source_shard": live_entry["id"],
+                    "rows": None,
+                    "earliest": None,
+                    "latest": None,
+                    "machine": "remote-mcp",
+                    "source_category": live_entry.get("source_category"),
+                    "path": live_entry.get("endpoint"),
+                    "status": live_entry.get("status"),
                 })
             return {
                 "ok": True,
@@ -1484,6 +1598,18 @@ def memory_query(method, **params):
                     except ValueError:
                         pass
                 hits.append(r)
+            if not hits and method == "message" and nid:
+                remote_cfg_list, _ = _remote_mcp_memory_sources()
+                for src_cfg in remote_cfg_list:
+                    if not src_cfg.get("configured"):
+                        continue
+                    if cid and not str(cid).startswith("project-memory-") and cid != src_cfg["id"]:
+                        continue
+                    from source.adapters.shared_memory_plans import fetch_shared_memory_plan
+                    fetched = fetch_shared_memory_plan(src_cfg, str(nid))
+                    if fetched.get("ok") and isinstance(fetched.get("record"), dict):
+                        hits.append(fetched["record"])
+                        break
             return {
                 "ok": True,
                 "authority": "historical",
@@ -1496,13 +1622,16 @@ def memory_query(method, **params):
     finally:
         conn.close()
 
-    return {
+    out = {
         "ok": True,
         "authority": "historical",
         "count": len(hits),
         "results": hits,
         "ranking": "lexical token overlap and exact match" if method in ("recall", "search", "related") else None,
     }
+    if remote_warnings:
+        out["warnings"] = remote_warnings
+    return out
 
 
 def read_applied_generation(conn: sqlite3.Connection) -> int:
