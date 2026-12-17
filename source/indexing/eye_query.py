@@ -100,6 +100,19 @@ def initialize_workspace_query(conn: sqlite3.Connection) -> None:
 
 def initialize_vector_query(conn: sqlite3.Connection) -> None:
     """Create the isolated Memory/Skills vector query schema."""
+    existing_tables = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    existing_triggers = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()
+    }
+    has_all_tables = {"meta", "idf", "embeddings", "skill_files", "embeddings_fts"} <= existing_tables
+    has_all_triggers = {"embeddings_ai", "embeddings_ad", "embeddings_au"} <= existing_triggers
+    if has_all_tables and has_all_triggers:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(embeddings)").fetchall()}
+        if "session_context" in cols:
+            return
+
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -129,6 +142,19 @@ def initialize_vector_query(conn: sqlite3.Connection) -> None:
             indexed_at TEXT NOT NULL,
             PRIMARY KEY(namespace, rel_path)
         );
+        """
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO meta(key,value) VALUES('applied_generation','0')"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO meta(key,value) VALUES('projection_contract','UNPROVEN')"
+    )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(embeddings)").fetchall()}
+    if "session_context" not in cols:
+        conn.execute("ALTER TABLE embeddings ADD COLUMN session_context TEXT")
+    conn.executescript(
+        """
         CREATE VIRTUAL TABLE IF NOT EXISTS embeddings_fts USING fts5(
             conversation_id,
             node_id,
@@ -141,16 +167,34 @@ def initialize_vector_query(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    conn.execute(
-        "INSERT OR IGNORE INTO meta(key,value) VALUES('applied_generation','0')"
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO meta(key,value) VALUES('projection_contract','UNPROVEN')"
-    )
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(embeddings)").fetchall()}
-    if "session_context" not in cols:
-        conn.execute("ALTER TABLE embeddings ADD COLUMN session_context TEXT")
+    _sync_memory_fts_triggers(conn, create=True)
     conn.commit()
+
+
+def _sync_memory_fts_triggers(conn: sqlite3.Connection, *, create: bool = True) -> None:
+    """Manage external-content FTS5 triggers so incremental updates stay fast."""
+    for name in ("embeddings_ai", "embeddings_ad", "embeddings_au"):
+        conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+    if not create:
+        return
+    conn.executescript(
+        """
+        CREATE TRIGGER IF NOT EXISTS embeddings_ai AFTER INSERT ON embeddings BEGIN
+            INSERT INTO embeddings_fts(rowid, conversation_id, node_id, title, content_text, session_context)
+            VALUES (new.rowid, new.conversation_id, new.node_id, new.title, new.content_text, new.session_context);
+        END;
+        CREATE TRIGGER IF NOT EXISTS embeddings_ad AFTER DELETE ON embeddings BEGIN
+            INSERT INTO embeddings_fts(embeddings_fts, rowid, conversation_id, node_id, title, content_text, session_context)
+            VALUES ('delete', old.rowid, old.conversation_id, old.node_id, old.title, old.content_text, old.session_context);
+        END;
+        CREATE TRIGGER IF NOT EXISTS embeddings_au AFTER UPDATE ON embeddings BEGIN
+            INSERT INTO embeddings_fts(embeddings_fts, rowid, conversation_id, node_id, title, content_text, session_context)
+            VALUES ('delete', old.rowid, old.conversation_id, old.node_id, old.title, old.content_text, old.session_context);
+            INSERT INTO embeddings_fts(rowid, conversation_id, node_id, title, content_text, session_context)
+            VALUES (new.rowid, new.conversation_id, new.node_id, new.title, new.content_text, new.session_context);
+        END;
+        """
+    )
 
 
 def _memory_generation(number: int = 1) -> int:
@@ -229,15 +273,54 @@ def _referenced_paths(text: str) -> list[str]:
     return seen
 
 
+_HOME_ROOT_RE = re.compile(
+    r"^(?:[a-z]:/users/[^/]+|/home/[^/]+|/Users/[^/]+|/root|[a-z]:|/)$", re.IGNORECASE
+)
+_PROJECT_MARKERS = (
+    "/source/", "/tests/", "/src/", "/ui/", "/docs/", "/config/",
+    "/lbe_guard_inspector/", "/scripts/", "/plans/", "/plan/",
+)
+
+
+def _is_home_like(norm_path: str) -> bool:
+    clean = str(norm_path or "").replace("\\", "/").rstrip("/")
+    return not clean or bool(_HOME_ROOT_RE.match(clean))
+
+
 def _infer_project_path(launch_cwd: str | None, active_cwd: str | None) -> str | None:
     candidate = (active_cwd or launch_cwd or "").strip()
-    if not candidate:
-        return None
-    norm = candidate.replace("\\", "/").rstrip("/")
-    home_like = {"/home/ubuntu", "/root", "c:/users/letterblack", "c:/users/prave", "c:", "d:", ""}
-    if norm.lower() in home_like:
+    if not candidate or _is_home_like(candidate):
         return None
     return candidate
+
+
+def _extract_project_from_text(text: str, known_roots: list[str] | None = None) -> str | None:
+    raw = str(text or "")
+    for pat in (
+        r"Command Working Directory:\s*([^\r\n<]+)",
+        r"Active Workspaces:\s*\r?\n\s*-\s*([^\r\n<]+)",
+    ):
+        m = re.search(pat, raw)
+        if m:
+            found = _infer_project_path(None, m.group(1).strip())
+            if found:
+                return found
+    for ref in _referenced_paths(raw):
+        norm = ref.replace("\\", "/")
+        low = norm.lower()
+        if any(skip in low for skip in ("/.gemini/", "/appdata/local/temp", "/windows/", "/program files", "/.vscode")):
+            continue
+        for root in known_roots or ():
+            rnorm = str(root).replace("\\", "/").rstrip("/")
+            if rnorm and (low == rnorm.lower() or low.startswith(rnorm.lower() + "/")):
+                return str(root)
+        for marker in _PROJECT_MARKERS:
+            idx = low.find(marker)
+            if idx > 0:
+                candidate = norm[:idx]
+                if not _is_home_like(candidate):
+                    return ref[:idx]
+    return None
 
 
 def _rec(cid, nid, title, role, ts, text, meta, default_agent, session_ctx=None):
@@ -433,6 +516,7 @@ def extract_records_for_file(file: Path, meta: dict):
     agy_sid = file.parts[-4] if len(file.parts) >= 4 and file.name == "transcript.jsonl" else file.stem
     agy_cid = f"agy-{machine}-{agy_sid}"
     agy_title = file.stem
+    agy_project_path = None
     claude_cid = f"claude-{machine}-{file.stem}"
     claude_title = file.parent.name
     claude_cwd = None
@@ -457,14 +541,20 @@ def extract_records_for_file(file: Path, meta: dict):
                     stype = str(d.get("type") or "")
                     ts = d.get("created_at")
                     nid = f"step-{d.get('step_index', idx)}-{idx}"
-                    sctx = {"session_id": agy_sid}
+                    explicit_ws = d.get("workspace") or d.get("cwd") or d.get("project_path")
+                    if isinstance(explicit_ws, str):
+                        agy_project_path = _infer_project_path(None, explicit_ws) or agy_project_path
                     if stype == "USER_INPUT":
                         txt = str(d.get("content") or "")
+                        agy_project_path = _extract_project_from_text(txt) or agy_project_path
                         m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", txt, re.S)
                         if m:
                             txt = m.group(1)
                         if agy_title == file.stem and txt.strip():
                             agy_title = " ".join(txt.strip().splitlines()[:2])[:90]
+                        sctx = {"session_id": agy_sid}
+                        if agy_project_path:
+                            sctx["project_path"] = agy_project_path
                         r = _rec(agy_cid, nid, agy_title, "user", ts, txt, meta, "antigravity-cli", sctx)
                         if r:
                             yield r
@@ -480,12 +570,22 @@ def extract_records_for_file(file: Path, meta: dict):
                                 if not isinstance(args, str):
                                     args = json.dumps(args, ensure_ascii=False)
                                 chunks.append(f"[tool:{name}] {args[:320]}")
-                        if chunks:
-                            r = _rec(agy_cid, nid, agy_title, "assistant", ts, "\n".join(chunks), meta, "antigravity-cli", sctx)
+                        joined_chunks = "\n".join(chunks)
+                        if joined_chunks:
+                            agy_project_path = _extract_project_from_text(joined_chunks) or agy_project_path
+                            sctx = {"session_id": agy_sid}
+                            if agy_project_path:
+                                sctx["project_path"] = agy_project_path
+                            r = _rec(agy_cid, nid, agy_title, "assistant", ts, joined_chunks, meta, "antigravity-cli", sctx)
                             if r:
                                 yield r
                     elif stype in ("ERROR", "TASK_BOUNDARY", "CHECKPOINT"):
-                        r = _rec(agy_cid, nid, agy_title, "assistant", ts, f"[{stype}] {d.get('content') or ''}", meta, "antigravity-cli", sctx)
+                        content_txt = f"[{stype}] {d.get('content') or ''}"
+                        agy_project_path = _extract_project_from_text(content_txt) or agy_project_path
+                        sctx = {"session_id": agy_sid}
+                        if agy_project_path:
+                            sctx["project_path"] = agy_project_path
+                        r = _rec(agy_cid, nid, agy_title, "assistant", ts, content_txt, meta, "antigravity-cli", sctx)
                         if r:
                             yield r
                     continue
@@ -878,6 +978,7 @@ def _rebuild_memory_namespace(query_conn: sqlite3.Connection) -> int:
     local_files, remote_sources, source_statuses = _memory_source_plan()
     inputs = _memory_inputs()
     stamp = _memory_stamp(inputs)
+    _sync_memory_fts_triggers(query_conn, create=False)
     query_conn.execute("DELETE FROM embeddings WHERE namespace='memory'")
     query_conn.execute("DELETE FROM idf")
     query_conn.execute("DELETE FROM meta WHERE key IN ('dim','n_docs','include_reasoning','fts_ready')")
@@ -902,7 +1003,225 @@ def _rebuild_memory_namespace(query_conn: sqlite3.Connection) -> int:
         ],
     )
     _ensure_memory_fts(query_conn, force=True)
+    _sync_memory_fts_triggers(query_conn, create=True)
     return count
+
+
+def _runtime_project_roots() -> list[str]:
+    """Return concrete workspace/project root hints without mutating config."""
+    try:
+        from source.indexing.eye import load_config
+        roots = load_config().get("roots") or []
+    except Exception:
+        roots = []
+    hints: list[str] = []
+    for root in roots:
+        if not isinstance(root, dict):
+            continue
+        for key in ("path", "raw_path"):
+            val = str(root.get(key) or "").strip()
+            if val and not val.lower().endswith(("chat_&_session", "/docs", "\\docs")):
+                hints.append(val)
+    return list(dict.fromkeys(hints))
+
+
+def _correlate_session_context(
+    row: dict[str, Any],
+    *,
+    known_roots: list[str],
+    conv_cache: dict[str, str | None],
+    conn: sqlite3.Connection,
+) -> dict[str, Any] | None:
+    """Resolve session project_association using captured metadata and text provenance."""
+    sctx = row.get("session_context")
+    if isinstance(sctx, str):
+        try:
+            sctx = json.loads(sctx)
+        except ValueError:
+            sctx = None
+    if not isinstance(sctx, dict):
+        return None
+    ctx = dict(sctx)
+    if not ctx.get("project_path"):
+        cid = str(row.get("conversation_id") or "")
+        inferred = _LOCAL_EXTRACTOR_NS["_infer_project_path"](ctx.get("launch_cwd"), None)
+        if not inferred:
+            for ref in ctx.get("referenced_paths") or []:
+                inferred = _LOCAL_EXTRACTOR_NS["_extract_project_from_text"](str(ref), known_roots)
+                if inferred:
+                    break
+        if not inferred:
+            inferred = _LOCAL_EXTRACTOR_NS["_extract_project_from_text"](str(row.get("content_text") or ""), known_roots)
+        if not inferred and cid:
+            if cid not in conv_cache:
+                sibling = None
+                for sib in conn.execute(
+                    "SELECT session_context, content_text FROM embeddings "
+                    "WHERE namespace='memory' AND conversation_id=? LIMIT 25",
+                    (cid,),
+                ).fetchall():
+                    sib_ctx_raw = sib[0]
+                    if isinstance(sib_ctx_raw, str):
+                        try:
+                            sib_ctx = json.loads(sib_ctx_raw)
+                            if isinstance(sib_ctx, dict) and sib_ctx.get("project_path"):
+                                sibling = str(sib_ctx["project_path"])
+                                break
+                        except ValueError:
+                            pass
+                    sibling = _LOCAL_EXTRACTOR_NS["_extract_project_from_text"](str(sib[1] or ""), known_roots)
+                    if sibling:
+                        break
+                conv_cache[cid] = sibling
+            inferred = conv_cache[cid]
+        if inferred:
+            ctx["project_path"] = inferred
+            ctx["project_association"] = "RESOLVED"
+        elif "project_association" not in ctx:
+            ctx["project_association"] = "UNRESOLVED"
+    else:
+        ctx.setdefault("project_association", "RESOLVED")
+    return ctx
+
+
+def _compact_memory_hit(
+    r: dict[str, Any],
+    *,
+    terms: set[str],
+    query_text: str,
+    max_chars: int = 480,
+    compact: bool = True,
+) -> dict[str, Any]:
+    """Bound raw message payloads and keep provenance concise for agent callers."""
+    body = str(r.get("content_text") or "")
+    sctx = r.get("session_context")
+    if isinstance(sctx, dict) and compact:
+        compact_ctx = {
+            k: v for k, v in sctx.items()
+            if k in (
+                "machine_id", "user_id", "agent_id", "session_id",
+                "launch_cwd", "project_path", "project_association", "timestamp",
+            ) and (v is not None or k == "project_path")
+        }
+        refs = sctx.get("referenced_paths")
+        if isinstance(refs, list) and refs:
+            compact_ctx["referenced_paths"] = refs[:3]
+        r["session_context"] = compact_ctx
+    if compact and max_chars > 0 and len(body) > max_chars:
+        low = body.casefold()
+        anchor = low.find(query_text) if query_text else -1
+        if anchor < 0 and terms:
+            for tok in sorted(terms, key=lambda t: (-len(t), t)):
+                anchor = low.find(tok)
+                if anchor >= 0:
+                    break
+        if anchor < 0:
+            excerpt = body[:max_chars].rstrip() + "..."
+        else:
+            start = max(0, anchor - max_chars // 3)
+            end = min(len(body), start + max_chars)
+            if end - start < max_chars and start > 0:
+                start = max(0, end - max_chars)
+            prefix = "..." if start > 0 else ""
+            suffix = "..." if end < len(body) else ""
+            excerpt = prefix + body[start:end].strip() + suffix
+        r["content_chars"] = len(body)
+        r["truncated"] = True
+        r["content_text"] = excerpt
+    if compact:
+        r.pop("namespace", None)
+        if not r.get("is_reasoning"):
+            r.pop("is_reasoning", None)
+        if r.get("content_type") is None:
+            r.pop("content_type", None)
+    return r
+
+
+def _apply_incremental_memory_changes(
+    query_conn: sqlite3.Connection,
+    canonical: int,
+    applied: int,
+    number: int = 1,
+) -> dict[str, int]:
+    """Incrementally project changed local Memory sources from canonical data DB."""
+    from source.indexing.eye import classify_memory_source, resolve_memory_source, _load_registry_config
+
+    data_path = path("memory", "data", number)
+    if not data_path.is_file():
+        return {"replayed": 0, "documents": query_conn.execute("SELECT COUNT(*) FROM embeddings WHERE namespace='memory'").fetchone()[0]}
+
+    root = _memory_root()
+    cfg, _ = _load_registry_config()
+    sources_by_id: dict[str, dict[str, Any]] = {}
+    if root:
+        for src in root.get("sources") or []:
+            if isinstance(src, dict) and src.get("id"):
+                resolved = resolve_memory_source(src, registry_config=cfg)
+                if resolved.get("resolution_status") == "local" and resolved.get("path"):
+                    sources_by_id[str(src["id"])] = {
+                        "id": str(src["id"]),
+                        "base": Path(str(resolved["path"])),
+                        "meta": {
+                            "source_category": classify_memory_source(src),
+                            "machine": resolved.get("machine") or "local",
+                            "agent": src.get("agent"),
+                            "user": src.get("user"),
+                        },
+                    }
+
+    dconn = sqlite3.connect(data_path.as_uri() + "?mode=ro", uri=True, timeout=15)
+    try:
+        rows = dconn.execute(
+            "SELECT source_id, relative_path, event FROM changes WHERE generation > ? ORDER BY id",
+            (int(applied),),
+        ).fetchall()
+    finally:
+        dconn.close()
+
+    pending_targets: dict[tuple[str, str], str] = {}
+    for src_id, rel_path, ev in rows:
+        sid = str(src_id or "")
+        if sid.startswith("memory/sources/"):
+            sid = sid[len("memory/sources/"):]
+        pending_targets[(sid, str(rel_path or "."))] = str(ev or "modified")
+
+    replayed = 0
+    for (sid, rel), ev in pending_targets.items():
+        if rel == "memory.db":
+            continue
+        info = sources_by_id.get(sid)
+        if not info:
+            continue
+        base: Path = info["base"]
+        target = base if rel == "." else (base / rel)
+        if ev == "deleted" or not target.exists():
+            query_conn.execute(
+                "DELETE FROM embeddings WHERE namespace='memory' AND source_path=?",
+                (str(target),),
+            )
+            replayed += 1
+            continue
+        if target.is_file() and target in _LOCAL_EXTRACTOR_NS["_eligible_files_under"](target):
+            if target.name.lower() == "events.jsonl" and (target.parent / "receipt.json").is_file():
+                continue
+            query_conn.execute(
+                "DELETE FROM embeddings WHERE namespace='memory' AND source_path=?",
+                (str(target),),
+            )
+            for rec in _memory_records(target, info["meta"]):
+                _insert_memory_record(query_conn, rec, sid, str(target))
+            replayed += 1
+
+    n_docs = query_conn.execute("SELECT COUNT(*) FROM embeddings WHERE namespace='memory'").fetchone()[0]
+    query_conn.executemany(
+        "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+        [
+            ("n_docs", str(n_docs)),
+            ("applied_generation", str(canonical)),
+            ("projection_contract", "PASS"),
+        ],
+    )
+    return {"replayed": replayed, "documents": n_docs}
 
 
 def memory_query(method, **params):
@@ -1029,6 +1348,12 @@ def memory_query(method, **params):
                         [*sql_params, f"%{q}%", f"%{q}%", max(k * 20, 200)],
                     )
 
+            dedup = bool(params.get("deduplicate", True))
+            compact = not bool(params.get("full", False))
+            max_chars = int(params.get("max_chars", 480))
+            known_roots = _runtime_project_roots()
+            conv_cache: dict[str, str | None] = {}
+            best_unique: dict[str, tuple[float, int, int, dict[str, Any]]] = {}
             top_heap: list[tuple[float, int, dict[str, Any]]] = []
             serial = 0
             need_vec = mode in ("semantic", "hybrid")
@@ -1054,19 +1379,37 @@ def memory_query(method, **params):
                 }[mode]
                 if not score:
                     continue
-                if isinstance(r.get("session_context"), str):
-                    try:
-                        r["session_context"] = json.loads(r["session_context"])
-                    except ValueError:
-                        pass
+                correlated = _correlate_session_context(
+                    r, known_roots=known_roots, conv_cache=conv_cache, conn=conn
+                )
+                if correlated is not None:
+                    r["session_context"] = correlated
                 r["score"] = score
                 serial += 1
-                item = (float(score), -serial, r)
-                if len(top_heap) < k:
-                    heapq.heappush(top_heap, item)
-                elif item > top_heap[0]:
-                    heapq.heapreplace(top_heap, item)
-            hits = [item[2] for item in sorted(top_heap, key=lambda x: (-x[0], -x[1]))]
+                if dedup:
+                    dedup_key = str(r.get("content_hash") or hashlib.sha256(body.encode()).hexdigest())
+                    resolved_rank = 1 if isinstance(correlated, dict) and correlated.get("project_association") == "RESOLVED" else 0
+                    candidate = (float(score), resolved_rank, -serial, r)
+                    prev = best_unique.get(dedup_key)
+                    if prev is None or (candidate[0], candidate[1], candidate[2]) > (prev[0], prev[1], prev[2]):
+                        best_unique[dedup_key] = candidate
+                else:
+                    item = (float(score), -serial, r)
+                    if len(top_heap) < k:
+                        heapq.heappush(top_heap, item)
+                    elif item > top_heap[0]:
+                        heapq.heapreplace(top_heap, item)
+            if dedup:
+                selected = [
+                    item[3]
+                    for item in sorted(best_unique.values(), key=lambda x: (-x[0], -x[1], -x[2]))[:k]
+                ]
+            else:
+                selected = [item[2] for item in sorted(top_heap, key=lambda x: (-x[0], -x[1]))]
+            hits = [
+                _compact_memory_hit(hit, terms=terms, query_text=q, max_chars=max_chars, compact=compact)
+                for hit in selected
+            ]
         elif method == "sources" and not cid and not nid:
             status_row = conn.execute(
                 "SELECT value FROM meta WHERE key='memory_sources_status'"
@@ -1355,6 +1698,18 @@ def project_pending_changes(domain: str, number: int = 1) -> dict[str, Any]:
                     "applied_generation": applied,
                     "lag": canonical - applied, "replayed": 0,
                     "documents": row_count,
+                }
+            if row_count > 0 and canonical > applied:
+                query_conn.execute("BEGIN IMMEDIATE")
+                inc = _apply_incremental_memory_changes(query_conn, canonical, applied, number)
+                query_conn.commit()
+                return {
+                    "ok": True, "domain": domain,
+                    "canonical_generation": canonical,
+                    "applied_generation": canonical,
+                    "lag": 0,
+                    "replayed": inc["replayed"],
+                    "documents": inc["documents"],
                 }
             document_count = _rebuild_memory_namespace(query_conn)
             query_conn.execute(

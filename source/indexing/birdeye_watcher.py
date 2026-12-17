@@ -215,10 +215,11 @@ class _IndexHandler(FileSystemEventHandler):
         """Keep the EYES query projection current by replaying the canonical ledger."""
         try:
             if root.root_class == "memory":
-                # Memory and skills vector stores are refreshed by their
-                # canonical Memory/Skills indexers. Do not project heterogeneous
-                # source formats into the workspace query schema here; the
-                # canonical event is already persisted in eye_*_data_01.db.
+                from source.indexing.eye_query import path as eye_path, project_pending_changes
+                if eye_path("memory", "query", 1).is_file():
+                    result = project_pending_changes("memory")
+                    if result.get("ok") is not True:
+                        print(f"[eye] memory projection reported failure for {virtual}: {result.get('error', 'unknown')}", file=sys.stderr, flush=True)
                 return
             domain = "skills" if root.name == "skills" else "workspace"
             from source.indexing.eye_query import project_pending_changes

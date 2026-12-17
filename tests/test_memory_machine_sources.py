@@ -350,3 +350,86 @@ def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_pat
     mismatch_status = {x["id"]: x for x in json.loads(qconn.execute("SELECT value FROM meta WHERE key='memory_sources_status'").fetchone()[0])}
     qconn.close()
     assert mismatch_status["main-codex"]["status"] == "SSH_HOST_IDENTITY_MISMATCH"
+
+
+def test_contextual_dedup_compact_project_correlation_and_incremental_lag_zero(tmp_path: Path, monkeypatch):
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    cfg = _base_config(tmp_path, key)
+    mem_dir = tmp_path / "memory"
+    mem_dir.mkdir(exist_ok=True)
+    mdb = sqlite3.connect(str(mem_dir / "memory.db"))
+    mdb.execute("CREATE TABLE messages(conversation_id TEXT, node_id TEXT, title TEXT, role TEXT, create_time_iso TEXT, content_text TEXT, is_reasoning INTEGER DEFAULT 0)")
+    long_text = ("alpha preamble " * 45) + "UNIQUE_CONTEXTUAL_ANCHOR " + ("omega details " * 45)
+    mdb.execute("INSERT INTO messages VALUES('dup-c1','n1','Dup 1','assistant','2026-12-17T00:00:00Z',?,0)", (long_text,))
+    mdb.execute("INSERT INTO messages VALUES('dup-c2','n2','Dup 2','assistant','2026-12-17T00:01:00Z',?,0)", (long_text,))
+    mdb.commit()
+    mdb.close()
+
+    agy_dir = tmp_path / "agy" / "sess-1" / ".system_generated" / "logs"
+    agy_dir.mkdir(parents=True)
+    transcript = agy_dir / "transcript.jsonl"
+    transcript.write_text("\n".join([
+        json.dumps({
+            "step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-17T01:00:00Z",
+            "content": "Command Working Directory: C:/LBE-TUI-Lab\n<USER_REQUEST>\ninspect LBE-TUI-Lab acceptance\n</USER_REQUEST>",
+        }),
+        json.dumps({
+            "step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-17T01:00:05Z",
+            "response": "Checking UNIQUE_AGY_TOKEN inside LBE runtime",
+        }),
+    ]) + "\n", encoding="utf-8")
+
+    journal = tmp_path / "state" / "workspace_journal.jsonl"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({"timestamp": "2026-12-17T02:00:00Z", "workspace": "main", "classification": "LBE_ALLOW", "argv": ["status"], "receipt_id": "r-inc-1"}) + "\n", encoding="utf-8")
+
+    cfg["roots"][0]["sources"] = [
+        {"id": "oracle-agy", "path": str(tmp_path / "agy"), "source_category": "built-in-agent", "machine": "local", "agent": "antigravity-cli", "enabled": True},
+        {"id": "oracle-journal", "path": str(journal), "source_category": "birdeye-operational", "machine": "local", "enabled": True},
+    ]
+    (tmp_path / "config").mkdir(exist_ok=True)
+    cfg_path = tmp_path / "config" / "config.json"
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    (tmp_path / "config" / "eye_memory.json").write_text(json.dumps({"root": cfg["roots"][0]}), encoding="utf-8")
+    (tmp_path / "config" / "eye_workspace.json").write_text(json.dumps({"roots": []}), encoding="utf-8")
+    (tmp_path / "config" / "eye_skills.json").write_text(json.dumps({"root": None}), encoding="utf-8")
+
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(eye, "EYE_ROOT", tmp_path)
+    monkeypatch.setattr(eye, "EYE_CONFIG_PATH", cfg_path)
+    monkeypatch.setattr(eye, "EYE_WORKSPACE_PATH", tmp_path / "config/eye_workspace.json")
+    monkeypatch.setattr(eye, "EYE_MEMORY_PATH", tmp_path / "config/eye_memory.json")
+    monkeypatch.setattr(eye, "EYE_SKILLS_PATH", tmp_path / "config/eye_skills.json")
+    monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", tmp_path / "eye_Databa")
+    from source.indexing import eye_database
+    monkeypatch.setattr(eye_database, "EYE_DATA_DIR", tmp_path / "eye_Databa")
+
+    eye_query.rebuild_query_projection("memory")
+    # 1. Duplicate content_hash collapsed to 1 result & bounded excerpt centers on query anchor.
+    recalled = eye_query.memory_query("recall", query="UNIQUE_CONTEXTUAL_ANCHOR", k=5)
+    assert recalled["count"] == 1
+    hit = recalled["results"][0]
+    assert hit["truncated"] is True and len(hit["content_text"]) <= 490
+    assert "UNIQUE_CONTEXTUAL_ANCHOR" in hit["content_text"]
+
+    # 2. Antigravity transcript resolves project_path across steps via Command Working Directory.
+    agy_hits = eye_query.memory_query("recall", query="UNIQUE_AGY_TOKEN", k=5)
+    assert agy_hits["count"] >= 1
+    assert agy_hits["results"][0]["session_context"]["project_path"] == "C:/LBE-TUI-Lab"
+    assert agy_hits["results"][0]["session_context"]["project_association"] == "RESOLVED"
+
+    # 3. Canonical generation bump on local journal projects incrementally with lag == 0.
+    journal.write_text(
+        journal.read_text(encoding="utf-8")
+        + json.dumps({"timestamp": "2026-12-17T02:01:00Z", "workspace": "main", "classification": "LBE_ALLOW", "argv": ["check"], "receipt_id": "r-inc-2"}) + "\n",
+        encoding="utf-8",
+    )
+    ev = eye_database.record_file_event(journal, "modified")
+    assert ev["ok"] is True
+
+    proj = eye_query.project_pending_changes("memory")
+    assert proj["ok"] is True and proj["lag"] == 0 and proj["replayed"] >= 1
+    inc_hits = eye_query.memory_query("recall", query="r-inc-2", k=3)
+    assert inc_hits["count"] >= 1
