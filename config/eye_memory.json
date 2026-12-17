@@ -2,5 +2,15 @@
   "schema_version": 1,
   "kind": "eye_memory",
   "description": "Optional local historical Memory root. Register a path through Control Center when needed.",
-  "root": null
+  "root": {
+    "id": "memory",
+    "path": "../chat_&_Session",
+    "class": "memory",
+    "source_class": "historical-memory",
+    "authority": "historical",
+    "enabled": true,
+    "index": true,
+    "git": false,
+    "sources": []
+  }
 }

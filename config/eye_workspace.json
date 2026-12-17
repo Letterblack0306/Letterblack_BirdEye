@@ -23,25 +23,14 @@
       "git": false
     },
     {
-      "id": "agents-memory-tool-v6-integration",
-      "path": "C:\\Agents-Memory-Tool-v6-integration",
-      "class": "workspace",
+      "id": "gpt-knowledge",
+      "path": "docs",
+      "class": "knowledge",
+      "source_class": "knowledge",
+      "authority": "current",
       "enabled": true,
-      "index": true,
-      "hash": "sha256",
-      "git": true,
-      "permission": "write_allowed"
-    },
-    {
-      "id": "brew-rebuild",
-      "path": "D:\\Developement\\_Brew_V02\\Brew_Rebuild",
-      "class": "workspace",
-      "enabled": true,
-      "index": true,
-      "hash": "sha256",
-      "git": true,
-      "machine": "LetterBlack_Min",
-      "permission": "write_allowed"
+      "index": false,
+      "git": false
     }
   ]
 }

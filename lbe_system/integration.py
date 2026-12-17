@@ -151,6 +151,10 @@ def _connect_memory_archive() -> sqlite3.Connection:
 
 
 def _memory_archive_status() -> dict[str, Any]:
+    # Standalone installations may have no historical MINI snapshot.
+    if not LBE_MEMORY_ARCHIVE.is_file():
+        return {"available": False, "read_only": True, "authority": "historical_only",
+                "model_weights": False, "reason": "Historical archive unavailable"}
     with closing(_connect_memory_archive()) as connection:
         try:
             status_counts = {
@@ -167,6 +171,7 @@ def _memory_archive_status() -> dict[str, Any]:
         except sqlite3.Error as exc:
             raise GovernanceError(f"Could not inspect LBE memory archive: {exc}") from exc
     return {
+        "available": True,
         "path": str(LBE_MEMORY_ARCHIVE),
         "bytes": LBE_MEMORY_ARCHIVE.stat().st_size,
         "memory_records": memory_count,

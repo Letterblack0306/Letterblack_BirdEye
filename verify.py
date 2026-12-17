@@ -62,9 +62,9 @@ def inventory(root, installed):
         for p in root.parent.iterdir():
             if p.name in {"current", "state", ".venv", INSTALLED}:
                 continue
-            if p.is_symlink() or not p.is_dir():
+            if p.is_symlink() or not p.is_dir() or p.name not in {".previous-dfbbcb6", "chat_&_Session"}:
                 raise ValueError(f"Unassigned installation path: {p.name}")
-            # Other physical sibling directories are outside the release.
+            # Other physical sibling directories explicitly allowlisted outside the release.
             # Report them without traversing, registering or indexing them.
             print(f"Unmanaged sibling directory excluded: {p.name!r}", file=sys.stderr)
         for name in ("state", ".venv", "current"):

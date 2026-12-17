@@ -85,6 +85,30 @@ def _close_legacy_memory_service() -> None:
         bird._memory_service = None
 
 
+def _tool_annotations(name):
+    """Presentation hints only. Authorization remains in the existing dispatcher."""
+    from mcp.types import ToolAnnotations
+
+    # Mixed operations and tools that can rebuild indexes stay write-capable.
+    read_only = name in {
+        "birdeye_roots", "birdeye_status", "birdeye_verify_hash",
+        "knowledge_read", "knowledge_route", "local_projects", "loop_get", "loop_list",
+        "linear_status", "linear_search_issues", "linear_get_issue", "linear_list_projects",
+        "workspace_identity", "revision_status", "workspace_command_history", "ledger_status",
+        "llm_status", "llm_models",
+    }
+    bounded = read_only or name in {
+        "ledger_record", "ledger_owed", "ledger_complete", "publication_gate", "eyes_rebuild", "eyes_retirement",
+        "loop_register", "loop_remove", "loop_update", "linear_create_issue", "linear_update_issue",
+        "memory_search", "memory_recall", "memory_related", "memory_message", "memory_sources",
+        "memory_conversation", "memory_timeline", "skills", "lbe", "birdeye_search", "birdeye_inspect",
+    }
+    return ToolAnnotations.model_validate({
+        "readOnlyHint": read_only, "destructiveHint": not read_only,
+        "openWorldHint": not bounded,
+    })
+
+
 def build_app():
     from mcp.server.lowlevel import Server
     import mcp.types as types
@@ -95,6 +119,7 @@ def build_app():
             tools=[
                 types.Tool(
                     name=str(tool["name"]),
+                    annotations=_tool_annotations(str(tool["name"])),
                     description=str(tool.get("description") or ""),
                     inputSchema=dict(tool.get("inputSchema") or {"type": "object"}),
                 )
@@ -219,10 +244,15 @@ async def run() -> None:
     listener = socket.socket(socket.AF_INET6 if host == "::1" else socket.AF_INET)
     endpoint = process_lease.path.with_name("http_endpoint.json")
     published = False
+    watcher_state = {"watcher": None}
+    refresh_registered = False
     previous_port = os.environ.get("BIRDEYE_HTTP_PORT")
     try:
         if os.name == "nt":
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # On POSIX permit immediate restart after closed loopback sessions.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             listener.bind((host, port))
         except OSError as exc:
@@ -239,7 +269,6 @@ async def run() -> None:
             file=sys.stderr,
             flush=True,
         )
-        watcher_state = {"watcher": None}
 
         def _refresh_watcher() -> str:
             nonlocal watcher
@@ -276,6 +305,7 @@ async def run() -> None:
                 flush=True,
             )
         bird.register_runtime_refresh_hook(_refresh_watcher)
+        refresh_registered = True
 
         try:
             from source.indexing import oracle_index_sync
@@ -327,7 +357,8 @@ async def run() -> None:
             os.environ["BIRDEYE_HTTP_PORT"] = previous_port
         if gateway is not None:
             gateway.stop()
-        bird.unregister_runtime_refresh_hook(_refresh_watcher)
+        if refresh_registered:
+            bird.unregister_runtime_refresh_hook(_refresh_watcher)
         bird.stop_watcher(watcher_state.get("watcher") or watcher)
         process_lease.release()
         _close_legacy_memory_service()

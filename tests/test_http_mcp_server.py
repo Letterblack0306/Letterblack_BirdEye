@@ -28,6 +28,17 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
     def setUpClass(cls):
         cls.mod = load_module()
 
+    def test_http_tool_hints(self):
+        for name in ("birdeye_status", "birdeye_roots", "birdeye_verify_hash", "loop_list"):
+            hints = self.mod._tool_annotations(name).model_dump(by_alias=True)
+            self.assertTrue(hints["readOnlyHint"])
+            self.assertFalse(hints["destructiveHint"])
+        for name in (*bird._MUTATION_TOOLS, "loop_update", "linear_update_issue",
+                     "publication_gate", "future_operation"):
+            hints = self.mod._tool_annotations(name).model_dump(by_alias=True)
+            self.assertFalse(hints["readOnlyHint"])
+        self.assertTrue(self.mod._tool_annotations("workspace_run").model_dump(by_alias=True)["openWorldHint"])
+
     def test_canonical_defaults(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("BIRDEYE_HTTP_HOST", None)

@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "domains": {
+    "architecture": {
+      "triggers": [
+        "architecture",
+        "contract",
+        "ownership",
+        "boundary",
+        "stage",
+        "overview",
+        "repository guide"
+      ],
+      "canonical": "ARCHITECTURE_CONTRACT.md",
+      "optional": [
+        "REPOSITORY_GUIDE.md",
+        "README.md",
+        "ORIGINAL_PLAN_RECONCILIATION.md"
+      ],
+      "router": "knowledge-index.json"
+    },
+    "eyes": {
+      "triggers": [
+        "eyes",
+        "projection",
+        "replay",
+        "generation",
+        "lag",
+        "watcher",
+        "index",
+        "vector",
+        "hybrid"
+      ],
+      "canonical": "EYES_REPLAY_PROJECTION_CONTRACT.md",
+      "optional": [
+        "BIRDEYE_WATCH.md",
+        "BIRDEYE_HYBRID_INDEX_VECTOR_RETRIEVAL_PLAN.md"
+      ],
+      "router": "knowledge-index.json"
+    },
+    "governance": {
+      "triggers": [
+        "governance",
+        "policy",
+        "rule",
+        "execution",
+        "route",
+        "lbe",
+        "evaluation",
+        "status",
+        "acceptance"
+      ],
+      "canonical": "GOVERNANCE_RULE_ROUTING.md",
+      "optional": [
+        "EXECUTION_ROUTE_MAP.md",
+        "SHARED_EVALUATION_CONTRACT.md",
+        "LOCAL_COMPLETION_STATUS.md",
+        "CURRENT_STATUS.md"
+      ],
+      "router": "knowledge-index.json"
+    },
+    "transport": {
+      "triggers": [
+        "ssh",
+        "tunnel",
+        "remote",
+        "transport",
+        "oracle",
+        "mini",
+        "main",
+        "browser"
+      ],
+      "canonical": "SYSTEM_ACCESS_TUNNEL_SETUP.md",
+      "optional": [
+        "AUTHENTICATED_REMOTE_TRANSPORT.md",
+        "browser-tools.md"
+      ],
+      "router": "knowledge-index.json"
+    }
+  }
+}
