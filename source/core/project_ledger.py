@@ -79,6 +79,7 @@ class ProjectLedger:
                 in_repo = False
             cfg_path = default_cfg if in_repo else None
         validated_dir = validate_persistent_storage_path(state_dir, config_path=cfg_path)
+        self.config_path = cfg_path
         self.state_dir = validated_dir
         self.db_path = validated_dir / "project_ledger.sqlite3"
         self.jsonl_path = validated_dir / "project_ledger.jsonl"
@@ -153,8 +154,32 @@ class ProjectLedger:
         task_id = task_id or str(uuid.uuid4())
         now = utc_now()
         requirements = requirements or []
-        evidence = evidence or {}
+        evidence = dict(evidence or {})
+        task_mode = (
+            "contract"
+            if requirements or "acceptance" in evidence or owner or evidence.get("task_mode") == "contract"
+            else "execution_tracking"
+        )
         with self._lock, self._connect() as db:
+            existing = db.execute(
+                "SELECT owner, requirements_json, evidence_json FROM tasks WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if existing is not None:
+                try:
+                    prior_requirements = json.loads(str(existing["requirements_json"] or "[]"))
+                    prior_evidence = json.loads(str(existing["evidence_json"] or "{}"))
+                    prior_contract = (
+                        bool(existing["owner"])
+                        or bool(prior_requirements)
+                        or "acceptance" in prior_evidence
+                        or prior_evidence.get("task_mode") == "contract"
+                    )
+                except (TypeError, ValueError, AttributeError):
+                    prior_contract = True
+                if prior_contract:
+                    task_mode = "contract"
+            evidence["task_mode"] = task_mode
             db.execute(
                 """
                 INSERT INTO tasks (
@@ -211,7 +236,13 @@ class ProjectLedger:
                 ),
             )
         self._append_event(event)
-        return {"ok": True, "task_id": task_id, "status": "in_progress", "event": event}
+        return {
+            "ok": True,
+            "task_id": task_id,
+            "status": "in_progress",
+            "task_mode": task_mode,
+            "event": event,
+        }
 
     def owe(
         self,
@@ -355,7 +386,7 @@ class ProjectLedger:
         title: str,
         intent: str | None = None,
     ) -> str:
-        """Return an existing task_id or initiate a tracked in_progress task."""
+        """Return an existing task ID or create execution tracking, not an acceptance contract."""
         cleaned = str(task_id or "").strip()
         with self._lock, self._connect() as db:
             if cleaned:
@@ -377,7 +408,10 @@ class ProjectLedger:
             title=title[:240] or f"Task in {workspace}",
             workspace=workspace,
             intent=intent or "governed-execution",
-            evidence={"auto_initiated": not bool(cleaned)},
+            evidence={
+                "auto_initiated": not bool(cleaned),
+                "task_mode": "execution_tracking",
+            },
         )
         return target_id
 
@@ -396,6 +430,7 @@ class ProjectLedger:
         receipt_path: str | None,
         receipt_sha256: str | None,
         event_history_sha256: str | None,
+        requirement_evaluation: dict[str, Any] | None = None,
         title: str | None = None,
         intent: str | None = None,
     ) -> dict[str, Any]:
@@ -419,6 +454,7 @@ class ProjectLedger:
             "overall_evidence": overall_evidence,
             "evaluation_status": evaluation_status,
             "requirement_status": requirement_status,
+            "requirement_evaluation": requirement_evaluation,
             "receipt_path": receipt_path,
             "receipt_sha256": receipt_sha256,
             "event_history_sha256": event_history_sha256,
@@ -462,7 +498,6 @@ class ProjectLedger:
             bool(timed_out)
             or (exit_code is not None and exit_code != 0)
             or evaluation_status == "FAIL"
-            or requirement_status == "NOT WORKING"
         )
         verified_execution = (
             not timed_out
@@ -474,25 +509,41 @@ class ProjectLedger:
             reason = (
                 "timeout" if timed_out
                 else f"exit_code={exit_code}" if exit_code not in (0, None)
-                else f"requirement={requirement_status}" if requirement_status == "NOT WORKING"
                 else f"evaluation={evaluation_status}"
             )
             self.owe(
                 task_id=bound_task_id,
                 area="execution-verification",
                 description=f"Execution {execution_id} failed verification ({reason})",
-                evidence={"execution_id": execution_id, "receipt_sha256": receipt_sha256, "reason": reason},
+                evidence={
+                    "execution_id": execution_id,
+                    "receipt_sha256": receipt_sha256,
+                    "reason": reason,
+                    "requirement_evaluation": requirement_evaluation,
+                },
+            )
+        elif requirement_status == "NOT WORKING":
+            self.owe(
+                task_id=bound_task_id,
+                area="contract-verification",
+                description=f"Execution {execution_id} did not satisfy Oracle task requirements",
+                evidence={
+                    "execution_id": execution_id,
+                    "receipt_sha256": receipt_sha256,
+                    "status": "NOT WORKING",
+                    "requirement_evaluation": requirement_evaluation,
+                },
             )
         elif requirement_status == "UNVERIFIED":
             self.owe(
                 task_id=bound_task_id,
-                area="lbe-acceptance",
-                description=f"Execution {execution_id} awaits LBE requirement acceptance",
+                area="contract-verification",
+                description=f"Execution {execution_id} awaits Oracle requirement verification",
                 evidence={
                     "execution_id": execution_id,
                     "receipt_sha256": receipt_sha256,
                     "status": "UNVERIFIED",
-                    "acceptance_authority": "LBE",
+                    "requirement_evaluation": requirement_evaluation,
                 },
             )
         elif verified_execution:
@@ -500,7 +551,12 @@ class ProjectLedger:
                 open_exec_owed = [
                     str(row["owed_id"])
                     for row in db.execute(
-                        "SELECT owed_id FROM owed_items WHERE task_id=? AND area='execution-verification' AND status='open'",
+                        """
+                        SELECT owed_id FROM owed_items
+                        WHERE task_id=?
+                          AND area IN ('execution-verification', 'contract-verification')
+                          AND status='open'
+                        """,
                         (bound_task_id,),
                     )
                 ]
@@ -512,29 +568,207 @@ class ProjectLedger:
         return {"ok": True, "task_id": bound_task_id, "execution_id": execution_id, "event_id": event["event_id"]}
 
     @staticmethod
-    def _receipt_verified(payload: dict[str, Any]) -> tuple[bool, str | None]:
+    def _receipt_verified(
+        payload: dict[str, Any], *, allow_deferred_execution_tracking: bool = False
+    ) -> tuple[bool, str | None]:
         if payload.get("timed_out"):
             return False, "execution timed out"
         if payload.get("exit_code") != 0:
             return False, f"nonzero exit code {payload.get('exit_code')}"
         if payload.get("overall_evidence") not in {"PROVEN", "REVIEW"}:
             return False, f"overall_evidence is {payload.get('overall_evidence')}"
+        receipt_path = payload.get("receipt_path")
+        if not receipt_path:
+            return False, "persisted receipt path is missing"
+        path = Path(str(receipt_path))
+        if not path.is_file():
+            return False, "persisted receipt file is missing"
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False, "persisted receipt file is unreadable"
+        if not isinstance(saved, dict):
+            return False, "persisted receipt is invalid"
+        digest = saved.pop("receipt_sha256", None)
+        if digest != _canonical_sha256(saved) or digest != payload.get("receipt_sha256"):
+            return False, "persisted receipt hash mismatch"
+        if (
+            saved.get("execution_id") != payload.get("execution_id")
+            or saved.get("task_id") != payload.get("task_id")
+            or saved.get("workspace") != payload.get("workspace")
+            or saved.get("exit_code") != payload.get("exit_code")
+            or bool(saved.get("timed_out", False)) != bool(payload.get("timed_out", False))
+            or saved.get("overall_evidence") != payload.get("overall_evidence")
+            or saved.get("event_history_sha256") != payload.get("event_history_sha256")
+        ):
+            return False, "persisted receipt identity or execution evidence mismatch"
+        event_history_path = path.parent / "events.jsonl"
+        try:
+            event_history_hash = hashlib.sha256(event_history_path.read_bytes()).hexdigest()
+        except OSError:
+            return False, "persisted event history is missing or unreadable"
+        if event_history_hash != payload.get("event_history_sha256"):
+            return False, "persisted event history hash mismatch"
         req_status = payload.get("requirement_status")
         if req_status is not None and req_status != "WORKING":
-            return False, f"requirement_status is {req_status}"
-        receipt_path = payload.get("receipt_path")
-        if receipt_path:
-            path = Path(str(receipt_path))
-            if not path.is_file():
-                return False, "persisted receipt file is missing"
-            try:
-                saved = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return False, "persisted receipt file is unreadable"
-            digest = saved.pop("receipt_sha256", None)
-            if digest != _canonical_sha256(saved) or digest != payload.get("receipt_sha256"):
-                return False, "persisted receipt hash mismatch"
+            deferred = saved.get("requirement_evaluation") or {}
+            if not isinstance(deferred, dict):
+                deferred = {}
+            is_execution_only_defer = (
+                allow_deferred_execution_tracking
+                and req_status in {"NOT WORKING", "UNVERIFIED"}
+                and deferred.get("reason")
+                == "Execution client defers ledger contract verification to Oracle"
+                and not deferred.get("requirements")
+                and saved.get("execution_id") == payload.get("execution_id")
+                and saved.get("task_id") == payload.get("task_id")
+            )
+            if not is_execution_only_defer:
+                return False, f"requirement_status is {req_status}"
         return True, None
+
+    def _contract_acceptance_error(
+        self,
+        *,
+        task_id: str,
+        workspace: str,
+        requirements: list[str],
+        execution: dict[str, Any],
+    ) -> str | None:
+        if self.config_path is None:
+            return "Owner approval policy is unavailable"
+        try:
+            policy = json.loads(
+                self.config_path.with_name("governance.json").read_text(encoding="utf-8-sig")
+            )
+            signatures = policy.get("task_owner_signatures") if isinstance(policy, dict) else None
+            signature = signatures.get(task_id) if isinstance(signatures, dict) else None
+            if not isinstance(signature, str) or len(signature) != 128:
+                return "Owner approval is missing or invalid"
+            approved = self.approved_task(self.state_dir, task_id, workspace, signature)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+            return "Owner approval is invalid or no longer matches the task contract"
+        if approved.get("requirements") != requirements:
+            return "Approved requirements do not match the task contract"
+
+        acceptance = approved.get("acceptance")
+        if (
+            not isinstance(acceptance, dict)
+            or set(acceptance) != {"root", "source_revision", "artifacts"}
+            or not isinstance(acceptance.get("root"), str)
+            or not isinstance(acceptance.get("source_revision"), str)
+            or not isinstance(acceptance.get("artifacts"), dict)
+            or set(acceptance["artifacts"]) != set(requirements)
+        ):
+            return "Approved acceptance criteria are incomplete"
+
+        try:
+            receipt = json.loads(Path(str(execution.get("receipt_path"))).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return "Acceptance receipt is unreadable"
+        evaluation = receipt.get("requirement_evaluation") if isinstance(receipt, dict) else None
+        execution_id = execution.get("execution_id")
+        if (
+            not isinstance(evaluation, dict)
+            or evaluation.get("scope") != "task_acceptance"
+            or evaluation.get("status") != "WORKING"
+            or evaluation.get("task_id") != task_id
+            or evaluation.get("execution_id") != execution_id
+            or evaluation.get("ledger_event_id") != approved.get("event_id")
+            or evaluation.get("task_closed") is not False
+        ):
+            return "LBE requirement evaluation is stale or mismatched"
+
+        gate = evaluation.get("completion_gate")
+        if (
+            not isinstance(gate, dict)
+            or gate.get("status") != "WORKING"
+            or gate.get("claimed_complete") is not False
+            or gate.get("satisfied_requirement_ids") != requirements
+            or gate.get("missing_requirement_ids") != []
+            or gate.get("failed_requirement_ids") != []
+        ):
+            return "LBE completion evidence does not satisfy the approved requirements"
+        expected_outcomes = {f"requirement:{item}": "WORKING" for item in requirements}
+        if evaluation.get("outcomes") != expected_outcomes:
+            return "LBE requirement outcomes do not match the approved requirements"
+
+        records = evaluation.get("requirements")
+        if not isinstance(records, list) or len(records) != len(requirements):
+            return "LBE requirement evidence is incomplete"
+        by_id = {
+            record.get("requirement_id"): record
+            for record in records
+            if isinstance(record, dict) and isinstance(record.get("requirement_id"), str)
+        }
+        if len(by_id) != len(requirements) or set(by_id) != set(requirements):
+            return "LBE requirement evidence does not match the approved requirements"
+        for requirement_id in requirements:
+            record = by_id[requirement_id]
+            if (
+                record.get("status") != "WORKING"
+                or record.get("audit_finding") != "PASS"
+                or record.get("acceptance_satisfied") is not True
+                or record.get("criterion") != acceptance["artifacts"][requirement_id]
+                or record.get("source_revision") != acceptance["source_revision"]
+                or not isinstance(record.get("evidence"), list)
+                or not any(
+                    item.get("kind") == "task_contract"
+                    and item.get("reference") == approved.get("payload_sha256")
+                    for item in record["evidence"]
+                    if isinstance(item, dict)
+                )
+                or not any(
+                    item.get("kind") == "execution"
+                    and item.get("reference") == execution_id
+                    for item in record["evidence"]
+                    if isinstance(item, dict)
+                )
+            ):
+                return f"LBE evidence for requirement {requirement_id} is invalid"
+
+        from source.evidence.execution_evidence import task_snapshot
+
+        snapshot = task_snapshot(
+            self.config_path,
+            self.state_dir,
+            Path(acceptance["root"]),
+            workspace,
+            task_id,
+            None,
+        )
+        if not isinstance(snapshot, dict):
+            return "Current independent observation is unavailable"
+        snapshot_contract = snapshot.get("contract")
+        snapshot_files = snapshot.get("files")
+        if (
+            not isinstance(snapshot_contract, dict)
+            or snapshot_contract.get("event_id") != approved.get("event_id")
+            or not isinstance(snapshot_files, dict)
+        ):
+            reason = snapshot.get("reason")
+            return reason if isinstance(reason, str) else "Current independent observation is unavailable"
+        for requirement_id in requirements:
+            criterion = acceptance["artifacts"][requirement_id]
+            if not isinstance(criterion, dict):
+                return f"Approved artifact criterion for requirement {requirement_id} is invalid"
+            if set(criterion) == {"path", "absent"} and criterion.get("absent") is True:
+                expected_hash = "missing"
+            elif (
+                set(criterion) == {"path", "sha256"}
+                and isinstance(criterion.get("sha256"), str)
+                and len(criterion["sha256"]) == 64
+                and all(character in "0123456789abcdef" for character in criterion["sha256"])
+            ):
+                expected_hash = criterion["sha256"]
+            else:
+                return f"Approved artifact criterion for requirement {requirement_id} is invalid"
+            observed_hash = snapshot_files.get(requirement_id)
+            if observed_hash != expected_hash:
+                return f"Current observation does not satisfy requirement {requirement_id}"
+            if by_id[requirement_id].get("after") != observed_hash:
+                return f"LBE evidence for requirement {requirement_id} is stale"
+        return None
 
     def complete_task(
         self,
@@ -552,6 +786,13 @@ class ProjectLedger:
             task = db.execute("SELECT * FROM tasks WHERE task_id=?", (cleaned,)).fetchone()
             if task is None:
                 return {"ok": False, "status": "NOT WORKING", "error": "task not found", "task_id": cleaned}
+            if task["status"] != "in_progress":
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "task_not_in_progress",
+                    "task_id": cleaned,
+                }
             open_owed = [
                 dict(row)
                 for row in db.execute(
@@ -566,6 +807,47 @@ class ProjectLedger:
                     (cleaned,),
                 )
             ]
+        try:
+            task_evidence = json.loads(str(task["evidence_json"] or "{}"))
+            task_requirements = json.loads(str(task["requirements_json"] or "[]"))
+        except (TypeError, ValueError):
+            task_evidence = {}
+            task_requirements = ["invalid-contract"]
+        if not isinstance(task_evidence, dict) or not isinstance(task_requirements, list):
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "invalid_task_contract",
+                "reason": "Task contract data is not valid JSON object/list data",
+                "task_id": cleaned,
+            }
+        task_mode = task_evidence.get("task_mode")
+        if task_mode in {"execution_tracking", "contract"}:
+            execution_tracking = task_mode == "execution_tracking"
+        else:
+            execution_tracking = (
+                not task_requirements
+                and not task["owner"]
+                and "acceptance" not in task_evidence
+            )
+        if not execution_tracking and not task_requirements:
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "invalid_task_contract",
+                "reason": "A contract task must have at least one requirement",
+                "task_id": cleaned,
+            }
+        if not execution_tracking and task_requirements and exec_rows:
+            latest_requirements = exec_rows[-1].get("requirement_status")
+            if latest_requirements != "WORKING":
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "contract_requirements_unverified",
+                    "reason": f"Contract requirements are {latest_requirements or 'unverified'}",
+                    "task_id": cleaned,
+                }
         if open_owed:
             return {
                 "ok": False,
@@ -584,7 +866,10 @@ class ProjectLedger:
                 "task_id": cleaned,
             }
         latest = exec_rows[-1]
-        ok_receipt, reason = self._receipt_verified(latest)
+        ok_receipt, reason = self._receipt_verified(
+            latest,
+            allow_deferred_execution_tracking=execution_tracking,
+        )
         if not ok_receipt:
             return {
                 "ok": False,
@@ -594,12 +879,30 @@ class ProjectLedger:
                 "task_id": cleaned,
                 "execution_id": latest.get("execution_id"),
             }
+        if not execution_tracking:
+            acceptance_error = self._contract_acceptance_error(
+                task_id=cleaned,
+                workspace=str(task["workspace"] or ""),
+                requirements=task_requirements,
+                execution=latest,
+            )
+            if acceptance_error:
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "invalid_task_acceptance_evidence",
+                    "reason": acceptance_error,
+                    "task_id": cleaned,
+                    "execution_id": latest.get("execution_id"),
+                }
         now = utc_now()
         execution_ids = [row.get("execution_id") for row in exec_rows if row.get("execution_id")]
         receipt_sha256s = [row.get("receipt_sha256") for row in exec_rows if row.get("receipt_sha256")]
         payload = {
             "task_id": cleaned,
             "workspace": task["workspace"],
+            "completion_scope": "execution_tracking" if execution_tracking else "contract",
+            "acceptance_status": "NOT_APPLICABLE" if execution_tracking else "WORKING",
             "summary": (summary or "").strip() or None,
             "execution_ids": execution_ids,
             "receipt_sha256s": receipt_sha256s,
@@ -637,6 +940,8 @@ class ProjectLedger:
             "ok": True,
             "task_id": cleaned,
             "status": "completed",
+            "completion_scope": payload["completion_scope"],
+            "acceptance_status": payload["acceptance_status"],
             "execution_ids": execution_ids,
             "receipt_sha256s": receipt_sha256s,
             "event": event,

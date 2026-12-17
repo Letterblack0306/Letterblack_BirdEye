@@ -1,17 +1,25 @@
+<!-- cspell:ignore birdeye -->
 # BirdEye MCP agent operating instructions
+
+## Architecture & authority boundaries
+
+- **Oracle (`/srv/BirdEye_MCP/current`)** is the authoritative BirdEye provider for governance, task ledger, execution receipts, and memory.
+- **MAIN and MINI** are consumer / execution endpoints. Neither machine holds authority over BirdEye's ledger or completion gates.
+- **MAIN has no Git access** (Git access has been removed). Run Git-free verification and manifest checks on MAIN, and keep `git_enabled: false` for non-Git roots.
+- **Deferred verification:** When a remote execution endpoint (`main` or `mini`) returns a `PROVEN` / `PASS` receipt with deferred ledger contract verification, Oracle evaluates the contract locally against its own `ProjectLedger`. Only genuinely unmet requirements open owed items or block `ledger_complete`.
 
 ## MAIN checkout
 
-Follow README.md and run `python -B verify.py` from the application root.
-Use WORKSPACE_MANIFEST.json on MAIN and ../INSTALLATION_MANIFEST.json on Oracle.
-Keep code under source/, UI assets under ui/, and host settings under config/.
-Review drift, test and update the manifest alongside intentional file changes.
-Never deploy local data or overwrite another host's settings. Use
-docs/ARCHITECTURE_CONTRACT.md for architecture, docs/LOCAL_COMPLETION_STATUS.md
-for local task state and handoffs, and tests/ for BirdEye regressions.
-The operational manifest, acceptance and template paths below belong to
-the separate operational-record workspace. Never import or run historical
-recovery copies to fill missing paths.
+Follow `README.md` and run `python -B verify.py` from the application root.
+Use `WORKSPACE_MANIFEST.json` on MAIN and `../INSTALLATION_MANIFEST.json` on Oracle.
+Keep active code under `source/`, UI assets under `ui/`, and host settings under `config/`.
+Review drift, test, and update the manifest alongside intentional file changes.
+Keep local data local and preserve each host's own settings. Use
+`docs/ARCHITECTURE_CONTRACT.md` for architecture, `docs/LOCAL_COMPLETION_STATUS.md`
+for local task state and handoffs, and `tests/` for BirdEye regressions.
+The operational manifest, acceptance, and template paths below belong to
+the separate operational-record workspace. Rely on active workspace sources
+rather than importing or running historical recovery copies to fill missing paths.
 
 ## Separate operational-record workspace only
 
@@ -27,7 +35,7 @@ Every agent or CLI session must read:
 4. `evidence/acceptance/main-pc-reconciliation-2026-11-24.md`
 5. Relevant files under `decisions/`, `patterns/`, `known-issues/`, `runbooks/`, and `changes/`
 
-Do not assume that `.tmp/` or chat history is authoritative.
+Treat `.tmp/` and chat history as non-authoritative reference material only.
 
 ## Execution order
 
@@ -41,27 +49,26 @@ Do not assume that `.tmp/` or chat history is authoritative.
 
 ## Repository boundary
 
-- `C:\Birdeye_MCP` is an operational-record and evidence workspace.
-- It is not the active BirdEye service source or MCP server implementation.
+- The separate operational-record workspace is strictly for evidence and documentation—not the active BirdEye service source or MCP server implementation.
 - Registered scripts, scheduled tasks, OCI resources, credentials, DNS, tunnels, services, mounts, and remote resources remain external unless the user explicitly authorizes the mutation.
-- Do not execute `local-runtime/birdeye_audit_script.ps1`.
+- Keep `local-runtime/birdeye_audit_script.ps1` unexecuted.
 
 ## Evidence rules
 
 - Keep Main PC and Mini Laptop evidence separate.
 - Include machine identity, UTC timestamp or confirmed offset, source, and exact result.
 - Preserve exact failures and timestamps.
-- Never paraphrase a transport error as success.
-- Configuration, resolved names, open ports, and task result `0` are not proof of successful effect.
+- Report transport errors literally—do not paraphrase them as success.
+- Treat configuration, resolved names, open ports, and task result `0` as partial signals, not proof of successful effect.
 - When new evidence supersedes an older claim, add a dated reconciliation addendum rather than rewriting history.
 - Update `MANIFEST.md` and the relevant acceptance summary for every indexed record.
 
 ## Secret rules
 
-- Never display or copy API keys, bearer tokens, private keys, OCI signer material, passwords, or authorized-key contents.
+- Keep API keys, bearer tokens, private keys, OCI signer material, passwords, and authorized-key contents out of outputs, logs, and files.
 - Treat previously exposed credentials as compromised until revocation or rotation evidence exists.
 - Prefer references and secret managers over plaintext environment files.
-- Never add secret values to Markdown, JSON, logs, source, screenshots, or handoff records.
+- Keep secret values out of Markdown, JSON, logs, source, screenshots, and handoff records.
 
 ## Editing rules
 

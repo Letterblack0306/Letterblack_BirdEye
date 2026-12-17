@@ -32,9 +32,16 @@ class _RuntimeWorkspaceRoot:
 def _workspace_root(ctx: Context, workspace: str | None = None):
     roots = [root for root in ctx.roots if root.root_class == "workspace"]
     if workspace is not None:
+        from source.adapters.machine_ssh_target import resolve_local_machine_alias_root, unwrap_local_machine_workspace
+        cfg_path = Path(__file__).resolve().parents[2] / "config" / "config.json"
+        workspace = str(unwrap_local_machine_workspace(workspace, cfg_path))
         for root in roots:
             if root.name == workspace:
                 return root
+
+        alias_root = resolve_local_machine_alias_root(workspace, cfg_path, cfg_path.parent.parent)
+        if alias_root is not None and alias_root.is_dir():
+            return _RuntimeWorkspaceRoot(workspace.strip().lower(), alias_root)
 
         candidate = Path(workspace).expanduser()
         if candidate.is_absolute():

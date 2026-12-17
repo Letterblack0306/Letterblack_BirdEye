@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -193,16 +194,25 @@ def test_oracle_ingestion_ignores_only_successful_deferred_requirement_placehold
     monkeypatch.setattr(bird, "CONFIG_PATH", oracle_cfg)
     monkeypatch.setattr(bird, "_project_ledger", None)
 
-    def ingest(eid: str, task_id: str, *, exit_code: int, overall: str, evaluation: str) -> None:
+    def ingest(eid: str, task_id: str, *, exit_code: int, overall: str, evaluation: str) -> dict:
+        events_path = oracle_root / "state" / "executions" / eid / "events.jsonl"
+        events_path.parent.mkdir(parents=True, exist_ok=True)
+        event_text = json.dumps({"execution_id": eid}) + "\n"
+        events_path.write_bytes(event_text.encode("utf-8"))
+        event_history_hash = hashlib.sha256(events_path.read_bytes()).hexdigest()
         saved_receipt = {
             "execution_id": eid, "task_id": task_id, "workspace": "client-ws",
             "exit_code": exit_code, "timed_out": False, "overall_evidence": overall,
+            "event_history_sha256": event_history_hash,
+            "requirement_evaluation": {
+                "status": "NOT WORKING",
+                "reason": "Execution client defers ledger contract verification to Oracle",
+                "requirements": [],
+            },
         }
-        import hashlib
         embedded_hash = hashlib.sha256(json.dumps(saved_receipt, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         saved_receipt["receipt_sha256"] = embedded_hash
         receipt_path = oracle_root / "state" / "executions" / eid / "receipt.json"
-        receipt_path.parent.mkdir(parents=True, exist_ok=True)
         receipt_path.write_text(json.dumps(saved_receipt), encoding="utf-8")
         receipt = {
             "workspace": "client-ws", "task_id": task_id,
@@ -215,15 +225,18 @@ def test_oracle_ingestion_ignores_only_successful_deferred_requirement_placehold
                 "reason": "Execution client defers ledger contract verification to Oracle",
             },
             "execution_history": {
-                "execution_id": eid, "receipt_path": str(receipt_path),
-                "receipt_sha256": embedded_hash, "event_history_sha256": "events-" + eid,
+                "execution_id": eid, "receipt_path": str(receipt_path), "events_path": str(events_path),
+                "receipt_sha256": embedded_hash, "event_history_sha256": event_history_hash,
+            },
+            "_remote_artifacts": {
+                eid: {"events": event_text, "receipt": json.dumps(saved_receipt)},
             },
         }
-        bird._ingest_remote_execution_receipt(
+        return bird._ingest_remote_execution_receipt(
             "workspace_run", {"workspace": "client-ws", "task_id": task_id}, receipt
         )
 
-    ingest("deferred-success", "deferred-success-task", exit_code=0, overall="PROVEN", evaluation="PASS")
+    success_result = ingest("deferred-success", "deferred-success-task", exit_code=0, overall="PROVEN", evaluation="PASS")
     ingest("deferred-failure", "deferred-failure-task", exit_code=1, overall="FAILED", evaluation="FAIL")
 
     ledger = ProjectLedger(oracle_root / "state")
@@ -240,11 +253,196 @@ def test_oracle_ingestion_ignores_only_successful_deferred_requirement_placehold
             "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded'",
             ("deferred-success-task",),
         ).fetchone()
-    assert success_owed
+    assert not success_owed
     assert failure_owed
     success_payload = json.loads(success_event["payload_json"])
-    assert success_payload["requirement_status"] == "UNVERIFIED"
-    assert bird._active_project_ledger().complete_task(task_id="deferred-success-task")["ok"] is False
+    success_task = ledger.status(task_id="deferred-success-task")["tasks"][0]
+    assert json.loads(success_task["evidence_json"])["task_mode"] == "execution_tracking"
+    assert success_payload["requirement_status"] is None
+    assert success_payload["requirement_evaluation"]["status"] == "NOT_APPLICABLE"
+    assert success_result["requirement_evaluation"]["contract_applicable"] is False
+    assert success_result["status"] == "completed" and success_result["ok"] is True
+    completed = bird._active_project_ledger().complete_task(task_id="deferred-success-task")
+    assert completed["ok"] is True
+    assert completed["acceptance_status"] == "NOT_APPLICABLE"
+
+
+def test_oracle_keeps_approved_deferred_contract_unverified_until_local_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from source.core import project_ledger
+    from source.evidence.execution_evidence import ExecutionHistory
+
+    oracle_root = tmp_path / "oracle-contract"
+    config_dir = oracle_root / "config"
+    config_dir.mkdir(parents=True)
+    oracle_cfg = config_dir / "config.json"
+    oracle_cfg.write_text(json.dumps({"schema_version": 2, "roots": [], "ssh_targets": []}), encoding="utf-8")
+    monkeypatch.delenv("BIRDEYE_EPHEMERAL_EXECUTION", raising=False)
+    monkeypatch.delenv("BIRDEYE_EXECUTION_CLIENT", raising=False)
+    monkeypatch.setenv("BIRDEYE_LOCAL_STATE_ROOT", str(oracle_root / "state"))
+    monkeypatch.setattr(bird, "CONFIG_PATH", oracle_cfg)
+    monkeypatch.setattr(bird, "_project_ledger", None)
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(project_ledger, "_owner_public_key", key.public_key().public_bytes_raw)
+    ledger = bird._active_project_ledger()
+    task_id = "approved-deferred-task"
+    recorded = ledger.record_task(
+        task_id=task_id,
+        title="Verify remote artifact",
+        workspace="client-ws",
+        owner="LBE",
+        requirements=["artifact"],
+        evidence={"acceptance": {"artifacts": {"artifact": {"path": "result.txt"}}}},
+    )
+    event = recorded["event"]
+    signed_message = json.dumps(
+        ["BirdEye/task-approval/v1", event["event_id"], event["payload_sha256"]],
+        separators=(",", ":"),
+    ).encode("ascii")
+    (config_dir / "governance.json").write_text(
+        json.dumps({"task_owner_signatures": {task_id: key.sign(signed_message).hex()}}),
+        encoding="utf-8",
+    )
+
+    event_text = json.dumps({"execution_id": "deferred-contract"}) + "\n"
+    event_dir = oracle_root / "state" / "executions" / "deferred-contract"
+    event_dir.mkdir(parents=True)
+    events_path = event_dir / "events.jsonl"
+    events_path.write_text(event_text, encoding="utf-8")
+    event_hash = hashlib.sha256(events_path.read_bytes()).hexdigest()
+    saved = {
+        "execution_id": "deferred-contract",
+        "task_id": task_id,
+        "workspace": "client-ws",
+        "exit_code": 0,
+        "timed_out": False,
+        "overall_evidence": "PROVEN",
+        "event_history_sha256": event_hash,
+        "requirement_evaluation": {
+            "status": "NOT WORKING",
+            "reason": "Execution client defers ledger contract verification to Oracle",
+            "requirements": [],
+        },
+    }
+    receipt_hash = hashlib.sha256(
+        json.dumps(saved, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    saved["receipt_sha256"] = receipt_hash
+    receipt_path = event_dir / "receipt.json"
+    receipt_path.write_text(json.dumps(saved), encoding="utf-8")
+    payload = {
+        "workspace": "client-ws",
+        "task_id": task_id,
+        "argv": ["python", "--version"],
+        "exit_code": 0,
+        "timed_out": False,
+        "status": "completed",
+        "execution_evidence": {"overall_evidence": "PROVEN"},
+        "evaluation": {"status": "PASS"},
+        "requirement_evaluation": {
+            "status": "NOT WORKING",
+            "reason": "Execution client defers ledger contract verification to Oracle",
+        },
+        "execution_history": {
+            "execution_id": "deferred-contract",
+            "receipt_path": str(receipt_path),
+            "events_path": str(events_path),
+            "receipt_sha256": receipt_hash,
+            "event_history_sha256": event_hash,
+        },
+    }
+    bad_receipt_status, bad_receipt = bird._evaluate_deferred_remote_requirement(
+        {"workspace": "client-ws", "task_id": task_id},
+        payload,
+        {**payload["execution_history"], "receipt_sha256": "0" * 64},
+        ledger,
+    )
+    assert bad_receipt_status == "NOT WORKING"
+    assert bad_receipt["reason"] == "Modified receipt hash detected"
+    governance_path = config_dir / "governance.json"
+    governance_path.write_text(json.dumps({"task_owner_signatures": {}}), encoding="utf-8")
+    invalid_approval_status, invalid_approval = bird._evaluate_deferred_remote_requirement(
+        {"workspace": "client-ws", "task_id": task_id},
+        payload,
+        payload["execution_history"],
+        ledger,
+    )
+    assert invalid_approval_status == "NOT WORKING"
+    assert "owner approval is invalid" in invalid_approval["reason"]
+    governance_path.write_text(
+        json.dumps({"task_owner_signatures": {task_id: key.sign(signed_message).hex()}}),
+        encoding="utf-8",
+    )
+    ingested = bird._ingest_remote_execution_receipt(
+        "workspace_run", {"workspace": "client-ws", "task_id": task_id}, payload
+    )
+    assert ingested["requirement_evaluation"]["status"] == "UNVERIFIED"
+    assert ingested["status"] == "UNVERIFIED" and ingested["ok"] is False
+    assert ingested["requirement_evaluation"]["requirements"] == [
+        {
+            "requirement_id": "artifact",
+            "status": "UNVERIFIED",
+            "reason": "Oracle has no independent requirement evidence for the deferred remote execution",
+        }
+    ]
+    assert ingested["requirement_evaluation"]["contract_sha256"] == event["payload_sha256"]
+    with ledger._connect() as db:
+        owed = db.execute(
+            "SELECT area, status FROM owed_items WHERE task_id=?",
+            (task_id,),
+        ).fetchall()
+    assert [(row["area"], row["status"]) for row in owed] == [("contract-verification", "open")]
+    assert ledger.complete_task(task_id=task_id)["ok"] is False
+
+    history = ExecutionHistory(oracle_root / "state", "client-ws", ["python", "--version"])
+    verified = history.finalize(
+        oracle_root / "state",
+        {
+            "task_id": task_id,
+            "exit_code": 0,
+            "timed_out": False,
+            "overall_evidence": "PROVEN",
+            "requirement_evaluation": {"status": "WORKING"},
+        },
+    )
+    ledger.record_execution(
+        task_id=task_id,
+        workspace="client-ws",
+        execution_id=history.execution_id,
+        argv=["python", "--version"],
+        exit_code=0,
+        timed_out=False,
+        overall_evidence="PROVEN",
+        evaluation_status="PASS",
+        requirement_status="WORKING",
+        requirement_evaluation={"status": "WORKING", "requirements": [{"requirement_id": "artifact"}]},
+        receipt_path=verified["receipt_path"],
+        receipt_sha256=verified["receipt_sha256"],
+        event_history_sha256=verified["event_history_sha256"],
+    )
+    assert ledger.status(task_id=task_id)["open_owed_count"] == 0
+    completion = ledger.complete_task(task_id=task_id)
+    assert completion["ok"] is False
+    assert completion["error"] == "invalid_task_acceptance_evidence"
+
+
+def test_execution_tracking_deferred_result_does_not_fail_invoke_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = {
+        "ok": True,
+        "status": "completed",
+        "registered_workspace": True,
+        "requirement_evaluation": {
+            "status": "NOT_APPLICABLE",
+            "contract_applicable": False,
+            "deferred_to_oracle": True,
+        },
+    }
+    monkeypatch.setattr(bird, "_contract_invoke", lambda _tool, _params: dict(result))
+    actual = bird.invoke("workspace_run", {"task_id": "diagnostic-task"})
+    assert actual["ok"] is True
+    assert actual["status"] == "completed"
 
 
 def test_deferred_receipt_replay_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2213,28 +2213,68 @@ def _invoke_keyed(tool: str, params: dict[str, Any], key: str) -> dict[str, Any]
     return result
 
 
-def _evaluate_deferred_remote_requirement(params: dict[str, Any], result: dict[str, Any], hist: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """Validate receipt provenance without making LBE's acceptance decision."""
+def _evaluate_deferred_remote_requirement(
+    params: dict[str, Any],
+    result: dict[str, Any],
+    hist: dict[str, Any],
+    ledger: ProjectLedger,
+) -> tuple[str | None, dict[str, Any]]:
+    """Validate remote provenance and reconcile any approved Oracle task contract."""
     receipt_path = str(hist.get("receipt_path") or "")
     execution_id = str(hist.get("execution_id") or "")
     task_id = str(result.get("task_id") or params.get("task_id") or "")
+
+    def failed(reason: str, *, requirements: list[str] | None = None) -> tuple[str, dict[str, Any]]:
+        return "NOT WORKING", {
+            "status": "NOT WORKING",
+            "reason": reason,
+            "requirements": [
+                {"requirement_id": requirement_id, "status": "NOT WORKING", "reason": reason}
+                for requirement_id in (requirements or [])
+            ],
+            "contract_applicable": True,
+            "oracle_verified": False,
+        }
+
     if not receipt_path:
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Oracle deferred verification lacks persisted receipt", "requirements": [], "oracle_verified": False}
+        return failed("Oracle deferred verification lacks persisted receipt")
     try:
         saved = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Oracle could not read the original receipt", "requirements": [], "oracle_verified": False}
+        return failed("Oracle could not read the original receipt")
     if not isinstance(saved, dict):
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Invalid original receipt identity", "requirements": [], "oracle_verified": False}
+        return failed("Invalid original receipt identity")
     embedded_hash = saved.pop("receipt_sha256", None)
     canonical_payload = json.dumps(saved, sort_keys=True, ensure_ascii=False)
     canonical_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
-    if not isinstance(embedded_hash, str) or embedded_hash != canonical_hash:
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Modified receipt hash detected", "requirements": [], "oracle_verified": False}
+    if (
+        not isinstance(embedded_hash, str)
+        or embedded_hash != canonical_hash
+        or embedded_hash != hist.get("receipt_sha256")
+    ):
+        return failed("Modified receipt hash detected")
     if str(saved.get("execution_id") or "") != execution_id:
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Receipt execution identity mismatch", "requirements": [], "oracle_verified": False}
+        return failed("Receipt execution identity mismatch")
     if str(saved.get("task_id") or "") != task_id:
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Receipt task identity mismatch", "requirements": [], "oracle_verified": False}
+        return failed("Receipt task identity mismatch")
+    workspace_name = result.get("workspace") or params.get("workspace")
+    if saved.get("workspace") != workspace_name:
+        return failed("Receipt workspace identity mismatch")
+    event_history_hash = hist.get("event_history_sha256")
+    event_path = str(hist.get("events_path") or "")
+    if (
+        not isinstance(event_history_hash, str)
+        or len(event_history_hash) != 64
+        or saved.get("event_history_sha256") != event_history_hash
+        or not event_path
+    ):
+        return failed("Oracle deferred verification lacks a bound event history")
+    try:
+        actual_event_history_hash = hashlib.sha256(Path(event_path).read_bytes()).hexdigest()
+    except OSError:
+        return failed("Oracle could not read the original event history")
+    if actual_event_history_hash != event_history_hash:
+        return failed("Modified event history hash detected")
     exit_code = saved.get("exit_code")
     timed_out = bool(saved.get("timed_out", False))
     overall = saved.get("overall_evidence")
@@ -2244,15 +2284,104 @@ def _evaluate_deferred_remote_requirement(params: dict[str, Any], result: dict[s
         or timed_out != bool(result.get("timed_out", False))
         or overall != execution_evidence.get("overall_evidence")
     ):
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Receipt evidence does not match the ingested result", "requirements": [], "oracle_verified": False}
+        return failed("Receipt evidence does not match the ingested result")
     if exit_code != 0 or timed_out:
-        return "NOT WORKING", {"status": "NOT WORKING", "reason": "Original execution receipt records a failed command", "requirements": [],
-                               "receipt_sha256": embedded_hash, "execution_id": execution_id}
+        return failed("Original execution receipt records a failed command")
+    if overall not in ("PROVEN", "REVIEW"):
+        return failed("Original execution receipt lacks verified execution evidence")
+    if (result.get("evaluation") or {}).get("status") == "FAIL":
+        return failed("Oracle execution evaluation reports failure")
+
+    task_status = ledger.status(task_id=task_id)
+    tasks = task_status.get("tasks") or []
+    if len(tasks) != 1:
+        return failed("Oracle task record is missing or ambiguous")
+    task = tasks[0]
+    if task.get("workspace") != workspace_name:
+        return failed("Receipt workspace does not match the Oracle task")
+    try:
+        requirements = json.loads(str(task.get("requirements_json") or "[]"))
+        task_evidence = json.loads(str(task.get("evidence_json") or "{}"))
+    except (TypeError, ValueError):
+        return failed("Oracle task contract is unreadable")
+    if not isinstance(requirements, list) or not isinstance(task_evidence, dict):
+        return failed("Oracle task contract is invalid")
+
+    has_acceptance = "acceptance" in task_evidence
+    is_contract = (
+        task_evidence.get("task_mode") == "contract"
+        or bool(requirements)
+        or has_acceptance
+        or bool(task.get("owner"))
+    )
+    receipt_requirement_id = saved.get("requirement_id")
+    requested_requirement_id = params.get("requirement_id") or receipt_requirement_id
+    if (
+        params.get("requirement_id")
+        and receipt_requirement_id
+        and params["requirement_id"] != receipt_requirement_id
+    ):
+        return failed("Receipt requirement identity mismatch")
+    if not is_contract:
+        if requested_requirement_id:
+            return failed("Requested requirement is not registered with Oracle")
+        return None, {
+            "status": "NOT_APPLICABLE",
+            "reason": "No Oracle acceptance contract is registered for this execution-tracking task",
+            "requirements": [],
+            "contract_applicable": False,
+            "oracle_verified": False,
+            "receipt_sha256": embedded_hash,
+            "execution_id": execution_id,
+        }
+
+    requirement_ids = [
+        value for value in requirements
+        if isinstance(value, str) and value.strip()
+    ]
+    if (
+        not requirement_ids
+        or len(requirement_ids) != len(requirements)
+        or len(set(requirement_ids)) != len(requirement_ids)
+        or not isinstance(task_evidence.get("acceptance"), dict)
+    ):
+        return failed("Oracle task contract has incomplete requirement acceptance criteria",
+                      requirements=requirement_ids)
+    if requested_requirement_id and requested_requirement_id not in requirement_ids:
+        return failed("Requested requirement is not part of the Oracle task contract",
+                      requirements=requirement_ids)
+
+    try:
+        governance = json.loads(
+            CONFIG_PATH.with_name("governance.json").read_text(encoding="utf-8-sig")
+        )
+        if not isinstance(governance, dict):
+            raise ValueError("Invalid governance policy")
+        signatures = governance.get("task_owner_signatures")
+        signature = signatures.get(task_id) if isinstance(signatures, dict) else None
+        if not isinstance(signature, str) or len(signature) != 128:
+            raise ValueError("Missing or invalid owner approval")
+        approved = ProjectLedger.approved_task(
+            ledger.state_dir, task_id, str(task["workspace"]), signature
+        )
+        if approved.get("requirements") != requirement_ids:
+            raise ValueError("Approved requirements do not match the contract")
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+        return failed(f"Oracle task owner approval is invalid: {exc}",
+                      requirements=requirement_ids)
+
+    reason = "Oracle has no independent requirement evidence for the deferred remote execution"
     return "UNVERIFIED", {
         "status": "UNVERIFIED",
-        "reason": "Execution receipt is valid; requirement acceptance remains with LBE",
-        "requirements": [],
-        "acceptance_authority": "LBE",
+        "reason": reason,
+        "requirements": [
+            {"requirement_id": requirement_id, "status": "UNVERIFIED", "reason": reason}
+            for requirement_id in requirement_ids
+        ],
+        "contract_applicable": True,
+        "oracle_verified": False,
+        "contract_event_id": approved["event_id"],
+        "contract_sha256": approved["payload_sha256"],
         "receipt_sha256": embedded_hash,
         "execution_id": execution_id,
     }
@@ -2293,11 +2422,11 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             folder.mkdir(parents=True, exist_ok=True)
             if isinstance(art.get("events"), str):
                 ev_path = folder / "events.jsonl"
-                ev_path.write_text(art["events"], encoding="utf-8")
+                ev_path.write_bytes(art["events"].encode("utf-8"))
                 hist["events_path"] = str(ev_path)
             if isinstance(art.get("receipt"), str):
                 rp_path = folder / "receipt.json"
-                rp_path.write_text(art["receipt"], encoding="utf-8")
+                rp_path.write_bytes(art["receipt"].encode("utf-8"))
                 hist["receipt_path"] = str(rp_path)
 
         _write_hist(result.get("execution_history"))
@@ -2320,7 +2449,7 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
         argv = result.get("argv") or params.get("argv") or []
         if not argv and isinstance(result.get("commands"), list) and result["commands"]:
             argv = result["commands"][0].get("argv") or []
-        # A deferred result is pending LBE acceptance, not success or failure.
+        # Deferred contract results are reconciled against Oracle's own task ledger.
         requirement_evaluation = result.get("requirement_evaluation") or {}
         requirement_status = requirement_evaluation.get("status")
         execution_evidence = result.get("execution_evidence") or {}
@@ -2328,14 +2457,22 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
         if (
             requirement_evaluation.get("reason")
             == "Execution client defers ledger contract verification to Oracle"
-            and requirement_status == "NOT WORKING"
+            and requirement_status in {"NOT WORKING", "UNVERIFIED"}
         ):
-            requirement_status, deferred_evaluation = _evaluate_deferred_remote_requirement(params, result, hist)
+            requirement_status, deferred_evaluation = _evaluate_deferred_remote_requirement(
+                params, result, hist, ledger
+            )
             result["requirement_evaluation"] = {
                 **requirement_evaluation,
                 **deferred_evaluation,
-                "deferred_to_lbe": True,
+                "deferred_to_oracle": True,
             }
+            if requirement_status is None:
+                result.update(status="completed", ok=True)
+            elif requirement_status == "UNVERIFIED":
+                result.update(status="UNVERIFIED", ok=False)
+            else:
+                result.update(status="NOT WORKING", ok=False)
 
         ledger.record_execution(
             task_id=task_id,
@@ -2348,6 +2485,7 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             or result.get("status"),
             evaluation_status=evaluation.get("status"),
             requirement_status=requirement_status,
+            requirement_evaluation=result.get("requirement_evaluation"),
             receipt_path=hist.get("receipt_path"),
             receipt_sha256=hist.get("receipt_sha256"),
             event_history_sha256=hist.get("event_history_sha256"),
@@ -2710,10 +2848,22 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
 
 def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
     result = _contract_invoke(tool, params)
-    if tool in {"workspace_run", "workspace_run_sequence"} and (params.get("requirement_id") or (params.get("task_id") and result.get("registered_workspace") is not False)):
-        acceptance = result.get("requirement_evaluation") or {}
-        passed = acceptance.get("status") == "WORKING" and not result.get("idempotent_replay")
-        result = dict(result, status="WORKING" if passed else "NOT WORKING", ok=passed)
+    acceptance = result.get("requirement_evaluation") or {}
+    deferred_to_oracle = acceptance.get("deferred_to_oracle") is True
+    contract_applicable = acceptance.get("contract_applicable") is not False
+    task_contract_requested = (
+        params.get("task_id")
+        and result.get("registered_workspace") is not False
+        and contract_applicable
+    )
+    if tool in {"workspace_run", "workspace_run_sequence"} and (
+        params.get("requirement_id") or task_contract_requested or deferred_to_oracle and contract_applicable
+    ):
+        if acceptance.get("status") == "UNVERIFIED":
+            result = dict(result, status="UNVERIFIED", ok=False)
+        else:
+            passed = acceptance.get("status") == "WORKING" and not result.get("idempotent_replay")
+            result = dict(result, status="WORKING" if passed else "NOT WORKING", ok=passed)
     return result
 
 
@@ -3003,6 +3153,8 @@ def birdeye_inspect(path: str, start_line: int | None = None, end_line: int | No
     if inspect_file is None:
         return {"ok": False, "error": "inspect_file unavailable"}
     try:
+        from source.adapters.machine_ssh_target import unwrap_local_machine_workspace
+        path = str(unwrap_local_machine_workspace(path, CONFIG_PATH))
         if not Path(path).expanduser().is_absolute():
             _ensure_roots_reconciled([_root_from_virtual_path(path)])
         return inspect_file(_load_ctx(), path, start_line=start_line, end_line=end_line)

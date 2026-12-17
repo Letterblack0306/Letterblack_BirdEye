@@ -356,25 +356,83 @@ def _is_windows_abs(value: Any) -> bool:
     return isinstance(value, str) and len(value) >= 3 and value[1:3] == ":\\" and "\x00" not in value
 
 
+def _split_machine_prefix(workspace: str) -> tuple[str, str] | None:
+    text = str(workspace or "")
+    if "::" in text:
+        prefix, _, remainder = text.partition("::")
+        prefix_clean = prefix.strip()
+        if prefix_clean and remainder:
+            return prefix_clean, remainder
+        return None
+    if ":" in text and not _is_windows_abs(text):
+        prefix, _, remainder = text.partition(":")
+        prefix_clean = prefix.strip()
+        if (
+            len(prefix_clean) >= 2
+            and remainder
+            and all(ch.isalnum() or ch in "-_" for ch in prefix_clean)
+        ):
+            return prefix_clean, remainder
+    return None
+
+
+def unwrap_local_machine_workspace(workspace: Any, config_path: Path | None = None) -> Any:
+    """Strip a local machine prefix (e.g. oracle::/path or mini:C:\\...) when executing locally."""
+    if not isinstance(workspace, str):
+        return workspace
+    split = _split_machine_prefix(workspace)
+    if split is None:
+        return workspace
+    prefix, remainder = split
+    identity = resolve_machine_identity(prefix, config_path=config_path)
+    if identity.get("status") == "local":
+        return remainder
+    return workspace
+
+
+def resolve_local_machine_alias_root(name: str, config_path: Path, default_root: Path) -> Path | None:
+    """Return default_root when name matches a registered local machine alias."""
+    cfg, _ = _load_config_result(config_path)
+    if not isinstance(cfg, dict):
+        return None
+    norm = str(name or "").strip().casefold()
+    if not norm:
+        return None
+    local_names = _local_host_identities()
+    for machine in cfg.get("machines", []):
+        if not isinstance(machine, dict):
+            continue
+        aliases = {
+            str(machine.get("id") or "").strip().casefold(),
+            str(machine.get("hostname") or "").strip().casefold(),
+            *(str(a).strip().casefold() for a in (machine.get("aliases") or []) if a),
+        }
+        aliases.discard("")
+        if norm in aliases and (_host_tokens(machine.get("hostname")) & local_names):
+            return default_root.resolve()
+    return None
+
+
 def _match_prefix_target(
     workspace: str,
     targets: list[dict[str, Any]],
     config: dict[str, Any],
     caller_ok: Any,
 ) -> tuple[dict[str, Any], str] | None:
-    if "::" not in workspace:
+    split = _split_machine_prefix(workspace)
+    if split is None:
         return None
-    prefix, _, remainder = workspace.partition("::")
-    prefix_key = prefix.strip().casefold()
+    prefix, remainder = split
+    prefix_key = prefix.casefold()
     if not prefix_key or not remainder:
         return None
     local_names = _local_host_identities()
     target_by_id = {str(t.get("id") or "").strip().casefold(): t for t in targets if t.get("id")}
-    # Direct ssh_target alias match (e.g. main-host::C:\...)
+    # Direct ssh_target alias match (e.g. main-host::C:\... or main-host:C:\...)
     direct = target_by_id.get(prefix_key)
     if direct and caller_ok(direct) and not (_host_tokens(direct.get("expected_hostname")) & local_names):
         return direct, remainder
-    # Machine ID / alias match (e.g. main::C:\..., mini::C:\...)
+    # Machine ID / alias match (e.g. main::C:\..., mini::C:\..., main:C:\...)
     for machine in config.get("machines", []):
         if not isinstance(machine, dict):
             continue

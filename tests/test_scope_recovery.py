@@ -1,5 +1,7 @@
 import json
 import socket
+import sys
+from pathlib import Path
 import pytest
 from source.workspace import workspace_bridge as bridge
 from source.mcp import mcp_server as bird
@@ -23,7 +25,7 @@ def test_native_scope(local_workspace, monkeypatch):
     assert seq["exit_code"] == 0 and not seq["timed_out"]
     assert seq["execution_evidence"]["overall_evidence"] == "PROVEN"
     assert cfg.read_bytes() == saved and not list(other.iterdir())
-    for argv in [["sh", "-c", "echo unsafe"], ["hostname", "newname"], ["git", "reset", "--hard"]]:
+    for argv in [["format", "C:"], ["hostname", "newname"], ["git", "reset", "--hard"]]:
         with pytest.raises(bridge.BridgeError):
             bridge.run_command(bridge.RunRequest(str(other), tuple(argv)), cfg)
 
@@ -102,3 +104,96 @@ def test_remote_mcp_source_is_never_a_local_file(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "CONFIG_PATH", cfg)
     monkeypatch.setenv("BIRDEYE_EYES_ACTIVE", "0")
     assert not agent.Context.load().roots[0].sources
+
+
+def test_machine_scoped_write_allowed_permits_external_paths_and_shells(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import socket
+    from source.adapters import machine_ssh_target
+    from source.mcp import mcp_server as bird
+
+    ws = tmp_path / "machine_ws"
+    ws.mkdir()
+    outside = tmp_path / "other_project"
+    outside.mkdir()
+    sample = outside / "file.txt"
+    sample.write_text("cross-path-ok", encoding="utf-8")
+
+    (tmp_path / "governance.json").write_text(
+        json.dumps({"blocked_commands": ["EncodedCommand", "git reset --hard", "format"]}),
+        encoding="utf-8",
+    )
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "machines": [
+                {"id": "mini", "hostname": socket.gethostname(), "aliases": ["mini", socket.gethostname()]},
+                {"id": "main", "hostname": "Letterblack", "ssh_target_id": "main-host", "aliases": ["main", "Letterblack"]},
+            ],
+            "roots": [
+                {
+                    "id": "mini",
+                    "path": str(ws),
+                    "class": "workspace",
+                    "permission": "write_allowed",
+                    "allow_external_paths": True,
+                    "enabled": True,
+                    "git": False,
+                }
+            ],
+            "ssh_targets": [
+                {
+                    "id": "main-host",
+                    "caller": socket.gethostname(),
+                    "host": "127.0.0.1",
+                    "port": 22010,
+                    "user": "Letterblack",
+                    "expected_hostname": "Letterblack",
+                    "identity_file": str(tmp_path / "id_ed25519"),
+                    "default_workspace": r"C:\\",
+                    "birdeye_root": str(tmp_path),
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
+
+    # 1. Machine-scoped root with allow_external_paths executes commands touching external paths cleanly.
+    out = bird.invoke("workspace_run", {
+        "workspace": "mini",
+        "argv": [sys.executable, "-c", f"print(open({str(sample)!r}).read())"],
+    })
+    assert out["ok"] is True and out["stdout"].strip() == "cross-path-ok", out
+
+    # 2. Local machine prefixes (both :: and :) unwrap cleanly when targeting local host.
+    assert machine_ssh_target.unwrap_local_machine_workspace(f"mini::{outside}", cfg) == str(outside)
+    assert machine_ssh_target.unwrap_local_machine_workspace(f"mini:{outside}", cfg) == str(outside)
+    prefixed = bird.invoke("workspace_run", {
+        "workspace": f"mini:{outside}",
+        "argv": [sys.executable, "-c", "import os; print(os.getcwd())"],
+    })
+    assert prefixed["ok"] is True and prefixed["stdout"].strip() == str(outside.resolve()), prefixed
+
+    # 3. Bare local machine ID (e.g. 'mini' / 'oracle') resolves cleanly even without a matching root entry.
+    cfg_no_root = tmp_path / "config_alias_only.json"
+    cfg_no_root.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "machines": [{"id": "oracle", "hostname": socket.gethostname(), "aliases": ["oracle"]}],
+            "roots": [],
+            "ssh_targets": [],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bird, "CONFIG_PATH", cfg_no_root)
+    alias_run = bird.invoke("workspace_run", {
+        "workspace": "oracle",
+        "argv": [sys.executable, "-c", f"print(open({str(sample)!r}).read())"],
+    })
+    assert alias_run["ok"] is True and alias_run["stdout"].strip() == "cross-path-ok", alias_run
+
+    # 4. Single-colon remote machine prefix resolves to SSH target cleanly without colliding with C:\ drive paths.
+    route_main = machine_ssh_target._route(r"main:C:\Projects\Demo", cfg)
+    assert route_main is not None and route_main[0] == "target" and route_main[2] == r"C:\Projects\Demo"
+    assert machine_ssh_target._route(r"C:\Projects\Demo", cfg) is None

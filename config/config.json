@@ -18,6 +18,7 @@
       "remote_id": "main",
       "class": "workspace",
       "permission": "write_allowed",
+      "allow_external_paths": true,
       "enabled": true,
       "index": false,
       "git": false
@@ -29,6 +30,7 @@
       "remote_id": "mini",
       "class": "workspace",
       "permission": "write_allowed",
+      "allow_external_paths": true,
       "enabled": true,
       "index": false,
       "git": false

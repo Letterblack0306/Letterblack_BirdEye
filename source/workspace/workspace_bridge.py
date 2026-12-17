@@ -40,6 +40,7 @@ class Workspace:
     git_enabled: bool = True
     machine: str = ""
     registered: bool = True
+    allow_external_paths: bool = False
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,8 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
             continue
         name = _required_text(item.get(root_name_key), f"{root_name_key}").strip().lower()
         raw_path = _required_text(item.get("path"), f"roots[{name}].path")
-        path = Path(raw_path).expanduser().resolve()
+        raw_candidate = Path(raw_path).expanduser()
+        path = raw_candidate.resolve() if raw_candidate.is_absolute() else (_runtime_root(config_path) / raw_candidate).resolve()
         # Unrelated roots may live on drives not present on this machine
         # (removable/mapped drives). They must not block execution in the
         # requested workspace; existence is enforced in resolve_workspace.
@@ -166,6 +168,7 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
             name=name, path=path, permission=item.get("permission", "read_only"),
             git_enabled=item.get("git") is not False,
             machine=str(item.get("machine") or "").strip(),
+            allow_external_paths=bool(item.get("allow_external_paths", False)),
         ))
     return tuple(result)
 
@@ -1097,7 +1100,7 @@ def _authority_inputs(
     _ensure_lbe_import_path()
     from lbe_guard_inspector.runtime.mode_controller import ModeRequest, resolve_mode
 
-    current = resolve_workspace(config_path, workspace.name)
+    current = _execution_workspace(config_path, workspace.name)
     if current != workspace:
         raise BridgeError("Workspace registration changed during execution")
     probe = (len(argv) == 2 and argv[1] == "--version"
@@ -1123,20 +1126,21 @@ def _authority_inputs(
     # Reject explicit external paths before dispatch. This does not sandbox
     # code executed inside a trusted write-enabled workspace.
     external_path = False
-    for argument in argv[1:]:
-        value = argument.partition("=")[2] if argument.startswith("-") and "=" in argument else argument
-        candidate = Path(value)
-        if candidate.is_absolute() or ".." in candidate.parts or "/" in value or "\\" in value:
-            try:
-                if not (current.path / candidate).resolve().is_relative_to(current.path):
+    if not current.allow_external_paths:
+        for argument in argv[1:]:
+            value = argument.partition("=")[2] if argument.startswith("-") and "=" in argument else argument
+            candidate = Path(value)
+            if candidate.is_absolute() or ".." in candidate.parts or "/" in value or "\\" in value:
+                try:
+                    if not (current.path / candidate).resolve().is_relative_to(current.path):
+                        external_path = True
+                except (OSError, ValueError, RuntimeError):
                     external_path = True
-            except (OSError, ValueError, RuntimeError):
-                external_path = True
     shell_wrapper = _is_shell_wrapper(normalized)
     # Honor owner-authorized write_allowed workspaces (or an active system access lease)
-    # for non-obfuscated PowerShell commands while preserving read_only wrapper blocks.
+    # for shell wrappers while enforcing explicit governance.blocked_commands / destructive guards.
     powershell_authorized = (
-        normalized[0] in {"powershell", "pwsh"}
+        shell_wrapper
         and (writable or _access_lease_open(config_path))
     )
     forbidden_reasons: list[str] = []
@@ -2034,9 +2038,26 @@ def _record_acceptance(history, config_path, workspace, request, steps, before, 
 
 def _execution_workspace(config_path: Path, name: str) -> Workspace:
     """IDs stay strict. Absolute paths never create or alter a registration."""
+    from source.adapters.machine_ssh_target import resolve_local_machine_alias_root, unwrap_local_machine_workspace
+
+    name = str(unwrap_local_machine_workspace(name, config_path))
     path = Path(name)
     if not path.is_absolute():
-        return resolve_workspace(config_path, name)
+        try:
+            return resolve_workspace(config_path, name)
+        except BridgeError:
+            alias_root = resolve_local_machine_alias_root(name, config_path, _runtime_root(config_path))
+            if alias_root is not None and alias_root.is_dir():
+                return Workspace(
+                    name=name.strip().lower(),
+                    path=alias_root,
+                    permission="write_allowed",
+                    git_enabled=(alias_root / ".git").exists(),
+                    machine=socket.gethostname(),
+                    registered=True,
+                    allow_external_paths=True,
+                )
+            raise
     if str(path).startswith(("\\\\", "//")):
         raise BridgeError("Use the owning machine's local path for network locations")
     resolved = path.resolve(strict=True)
@@ -2048,7 +2069,8 @@ def _execution_workspace(config_path: Path, name: str) -> Workspace:
         raise BridgeError("Cannot establish configured workspace boundaries")
     matches = []
     for item in roots:
-        parent = Path(item["path"]).expanduser().resolve()
+        raw_item_path = Path(item["path"]).expanduser()
+        parent = raw_item_path.resolve() if raw_item_path.is_absolute() else (_runtime_root(config_path) / raw_item_path).resolve()
         if not resolved.is_relative_to(parent):
             continue
         if (item.get("enabled", True) is not True or
@@ -2066,6 +2088,7 @@ def _execution_workspace(config_path: Path, name: str) -> Workspace:
             git_enabled=workspace.git_enabled,
             machine=workspace.machine,
             registered=True,
+            allow_external_paths=workspace.allow_external_paths,
         )
     return Workspace(
         str(resolved),
@@ -2100,8 +2123,6 @@ def _dispatch_command(config_path, workspace, argv, *, runner, **kwargs):
     dangerous, dangerous_reason = _is_dangerous_command(normalized)
     if dangerous:
         raise BridgeError(f"Destructive command blocked by hard safety rule: {dangerous_reason}")
-    if _is_shell_wrapper(argv):
-        raise BridgeError(f"Shell wrapper disallowed in unregistered scope: {argv[0]}")
     blocked_rule = _governance_blocked_rule(config_path, argv)
     if blocked_rule:
         raise BridgeError(f"Blocked by governance policy: {blocked_rule}")
