@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import base64
+import gzip
+import json
+import sqlite3
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from source.adapters import machine_ssh_target
+from source.control import control_center_api as api
+from source.indexing import eye, eye_query
+
+
+def _base_config(tmp_path: Path, key_path: Path) -> dict:
+    return {
+        "schema_version": 2,
+        "machine_hosts": {"main": "LETTERBLACK", "mini": "LetterBlack_Min", "oracle": "letterblack-oracle"},
+        "machines": [
+            {"id": "oracle", "hostname": "letterblack-oracle", "os": "Linux", "users": ["ubuntu"]},
+            {"id": "main", "hostname": "LETTERBLACK", "os": "Windows", "ssh_target_id": "main-host", "users": ["Letterblack"]},
+            {"id": "mini", "hostname": "LetterBlack_Min", "os": "Windows", "ssh_target_id": "mini-host-oracle", "users": ["prave"]},
+        ],
+        "roots": [
+            {
+                "id": "memory",
+                "path": str(tmp_path / "memory"),
+                "class": "memory",
+                "source_class": "historical-memory",
+                "authority": "historical",
+                "enabled": True,
+                "index": True,
+                "git": False,
+                "sources": [],
+            }
+        ],
+        "ssh_targets": [
+            {
+                "id": "main-host",
+                "caller": "letterblack-oracle",
+                "host": "127.0.0.1",
+                "port": 22010,
+                "user": "Letterblack",
+                "expected_hostname": "Letterblack",
+                "identity_file": str(key_path),
+                "default_workspace": "C:\\",
+                "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
+                "transport": "lan-ssh",
+            },
+            {
+                "id": "mini-host-oracle",
+                "caller": "letterblack-oracle",
+                "host": "127.0.0.1",
+                "port": 22011,
+                "user": "prave",
+                "expected_hostname": "LetterBlack_Min",
+                "identity_file": str(key_path),
+                "default_workspace": "C:\\",
+                "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
+                "transport": "lan-ssh",
+            },
+        ],
+    }
+
+
+def test_machine_identity_local_remote_and_explicit_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    cfg = _base_config(tmp_path, key)
+
+    # MAIN source on MAIN -> local
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "LETTERBLACK")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "LETTERBLACK.local")
+    assert machine_ssh_target.resolve_machine_identity("main", config=cfg)["status"] == "local"
+    assert machine_ssh_target.resolve_machine_identity("Letterblack", config=cfg)["status"] == "local"
+
+    # Arbitrary unknown hostname or IP must NOT be classified local or remote.
+    unknown = machine_ssh_target.resolve_machine_identity("192.168.99.250", config=cfg)
+    assert unknown["status"] == "unresolved"
+    assert unknown["error"] == "SSH_TARGET_UNAVAILABLE"
+
+    # Missing/corrupt configuration must report explicit error (never silent empty config).
+    missing = machine_ssh_target.resolve_machine_identity("main", config_path=tmp_path / "missing.json")
+    assert missing["status"] == "unresolved"
+    assert missing["error"] == "SSH_TARGET_CONFIGURATION"
+    assert "Failed to load configuration" in missing["message"]
+
+    # Oracle source on Oracle -> local; MAIN & MINI on Oracle -> remote with preserved paths.
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    assert machine_ssh_target.resolve_machine_identity("oracle", config=cfg)["status"] == "local"
+    assert machine_ssh_target.resolve_machine_identity("main", config=cfg)["status"] == "remote"
+    assert machine_ssh_target.resolve_machine_identity("mini", config=cfg)["status"] == "remote"
+
+    win_src = eye.resolve_memory_source(
+        {"id": "main-codex", "machine": "main", "path": r"C:\Users\Letterblack\.codex\sessions", "source_class": "agent-runtime"},
+        registry_config=cfg,
+    )
+    assert win_src["resolution_status"] == "remote"
+    assert win_src["path"] == r"C:\Users\Letterblack\.codex\sessions"
+    assert win_src["source_category"] == "built-in-agent"
+
+    # Linux path preserved when pointing at a remote Linux machine.
+    cfg_from_win = _base_config(tmp_path, key)
+    cfg_from_win["ssh_targets"].append({
+        "id": "oracle-ssh", "caller": "LETTERBLACK", "host": "84.12.191.195", "port": 22,
+        "user": "ubuntu", "expected_hostname": "letterblack-oracle", "identity_file": str(key),
+    })
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "LETTERBLACK")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "LETTERBLACK")
+    linux_src = eye.resolve_memory_source(
+        {"id": "oracle-codex", "machine": "oracle", "path": "/home/ubuntu/.codex/sessions", "source_class": "agent-runtime"},
+        registry_config=cfg_from_win,
+    )
+    assert linux_src["resolution_status"] == "remote"
+    assert linux_src["path"] == "/home/ubuntu/.codex/sessions"
+
+
+def test_builtin_definitions_multiple_users_agents_and_missing_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    cfg = _base_config(tmp_path, key)
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+
+    # Local multi-user probe with existing Codex for alice and missing agents for bob -> NOT FOUND cleanly.
+    home_root = tmp_path / "homes"
+    alice = home_root / "alice"
+    bob = home_root / "bob"
+    (alice / ".codex" / "sessions").mkdir(parents=True)
+    bob.mkdir(parents=True)
+    orig_path = eye.Path
+
+    res = eye.resolve_builtin_agent_sources("oracle", users=["alice", "bob"], config=cfg)
+    assert res["ok"] is True
+    assert res["definitions_version"] == 1
+    assert set(res["users"]) == {"alice", "bob"}
+    assert all(item["status"] in {"FOUND", "NOT FOUND"} for item in res["sources"])
+    assert any(item["status"] == "NOT FOUND" for item in res["sources"])
+
+    # Unregistered machine -> explicit UNRESOLVED.
+    unres = eye.resolve_builtin_agent_sources("unknown-box", config=cfg)
+    assert unres["ok"] is False and unres["status"] == "UNRESOLVED"
+
+    # SSH unavailable -> explicit SSH_TRANSPORT_UNAVAILABLE.
+    def fail_ssh(*args, **kwargs):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(machine_ssh_target.subprocess, "run", fail_ssh)
+    down = eye.resolve_builtin_agent_sources("main", config=cfg)
+    assert down["ok"] is False and down["error"] == "SSH_TRANSPORT_UNAVAILABLE"
+
+
+def test_source_categories_idempotent_registration_and_custom_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "memory").mkdir()
+    custom_dir = tmp_path / "my-logs"
+    custom_dir.mkdir()
+    cfg = _base_config(tmp_path, key)
+    (tmp_path / "config/config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    (tmp_path / "config/eye_memory.json").write_text(json.dumps({"root": cfg["roots"][0]}), encoding="utf-8")
+    (tmp_path / "config/eye_workspace.json").write_text(json.dumps({"roots": []}), encoding="utf-8")
+    (tmp_path / "config/eye_skills.json").write_text(json.dumps({"root": None}), encoding="utf-8")
+
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    monkeypatch.setattr(api, "STATE", tmp_path / "state")
+    (tmp_path / "state").mkdir()
+
+    # Repeated registration produces zero duplicates.
+    entries = [
+        {"id": "oracle-ledger", "path": "state/project_ledger.sqlite3", "source_category": "birdeye-operational", "source_class": "decision-ledger"},
+        {"id": "oracle-codex", "path": str(tmp_path / "codex"), "machine": "oracle", "source_category": "built-in-agent", "agent": "codex"},
+    ]
+    first = eye.upsert_memory_sources(entries, config_path=tmp_path / "config/config.json")
+    second = eye.upsert_memory_sources(entries, config_path=tmp_path / "config/config.json")
+    assert first["added"] == 2 and second["added"] == 0 and second["total"] == 2
+
+    # Custom user source via control_center_api preserves custom-user category and rejects unknown machine.
+    rev = api.root_revision((tmp_path / "config/config.json").read_bytes())
+    bad = api.update_registry({"action": "add_source", "root_id": "memory", "id": "bad-src", "machine": "ghost-pc", "path": "/tmp", "revision": rev})
+    assert bad["ok"] is False
+
+    good_local = api.update_registry({"action": "add_source", "root_id": "memory", "id": "custom-local", "path": str(custom_dir), "revision": rev})
+    assert good_local["ok"] is True
+
+    rev2 = api.root_revision((tmp_path / "config/config.json").read_bytes())
+    good_remote = api.update_registry({"action": "add_source", "root_id": "memory", "id": "custom-main", "machine": "main", "path": r"D:\CustomAgentLogs", "revision": rev2})
+    assert good_remote["ok"] is True
+
+    saved_sources = json.loads((tmp_path / "config/config.json").read_text(encoding="utf-8"))["roots"][0]["sources"]
+    cats = {s["id"]: eye.classify_memory_source(s) for s in saved_sources}
+    assert cats == {"oracle-ledger": "birdeye-operational", "oracle-codex": "built-in-agent", "custom-local": "custom-user", "custom-main": "custom-user"}
+
+
+def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "state").mkdir()
+    (tmp_path / "eye_Databa").mkdir()
+    mem_dir = tmp_path / "memory"
+    mem_dir.mkdir()
+
+    # Preserve existing canonical memory.db record.
+    mdb = sqlite3.connect(str(mem_dir / "memory.db"))
+    mdb.execute("CREATE TABLE messages(conversation_id TEXT, node_id TEXT, title TEXT, role TEXT, create_time_iso TEXT, content_text TEXT, is_reasoning INTEGER DEFAULT 0)")
+    mdb.execute("INSERT INTO messages VALUES('legacy-conv','n1','Prior Chat','user','2026-10-01T00:00:00Z','Legacy orchid canonical record',0)")
+    mdb.commit()
+    mdb.close()
+
+    # Active WAL operational ledger + journal.
+    ledger = sqlite3.connect(str(tmp_path / "state/project_ledger.sqlite3"))
+    ledger.execute("PRAGMA journal_mode=WAL")
+    ledger.execute("CREATE TABLE tasks(task_id TEXT PRIMARY KEY, title TEXT, workspace TEXT, status TEXT, owner TEXT, intent TEXT, requirements_json TEXT, evidence_json TEXT, created_at TEXT, updated_at TEXT)")
+    ledger.execute("CREATE TABLE owed_items(owed_id TEXT PRIMARY KEY, task_id TEXT, area TEXT, description TEXT, status TEXT, created_at TEXT, resolved_at TEXT)")
+    ledger.execute("CREATE TABLE ledger_events(event_id TEXT PRIMARY KEY, task_id TEXT, event_type TEXT, payload_json TEXT, created_at TEXT)")
+    ledger.execute("INSERT INTO tasks VALUES('task-1','Stabilize Memory','main','in_progress','agent','Operational decision test','[]','{}','2026-12-17T00:00:00Z','2026-12-17T00:00:00Z')")
+    ledger.execute("INSERT INTO ledger_events VALUES('ev-1','task-1','recorded','{\"ok\":true}','2026-12-17T00:00:00Z')")
+    ledger.commit()
+
+    (tmp_path / "state/workspace_journal.jsonl").write_text(
+        json.dumps({"timestamp": "2026-12-17T00:10:00Z", "workspace": "main", "task_id": "task-1", "argv": ["git", "status"], "classification": "LBE_ALLOW", "receipt_id": "receipt-1"}) + "\n",
+        encoding="utf-8",
+    )
+
+    # Codex local rollout starting in home (/home/ubuntu -> UNRESOLVED project), then moving to project dir.
+    codex_dir = tmp_path / "codex_local"
+    codex_dir.mkdir()
+    (codex_dir / "rollout-1.jsonl").write_text(
+        json.dumps({"timestamp": "2026-12-17T00:20:00Z", "type": "session_meta", "payload": {"session_id": "cx-1", "cwd": "/home/ubuntu"}}) + "\n"
+        + json.dumps({"timestamp": "2026-12-17T00:20:01Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "text", "text": "Check startup at C:\\Users\\prave\\.ssh\\birdeye_startup.py"}]}}) + "\n"
+        + json.dumps({"timestamp": "2026-12-17T00:20:05Z", "type": "turn_context", "cwd": "/srv/Birdeye_MCP/current"}) + "\n"
+        + json.dumps({"timestamp": "2026-12-17T00:20:06Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "text", "text": "Moved into /srv/Birdeye_MCP/current and verified."}]}}) + "\n",
+        encoding="utf-8",
+    )
+
+    # Local agent transcript with secret + oversized text (>2400 chars).
+    agy = tmp_path / "agy" / "sess-abc" / ".system_generated" / "logs"
+    agy.mkdir(parents=True)
+    secret_tok = "lin_api_1234567890ABCDEFGHIJKLMN"
+    huge = "alpha " * 700
+    (agy / "transcript.jsonl").write_text(
+        json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-17T01:00:00Z", "content": f"Use key {secret_tok} and {huge}"}) + "\n"
+        + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-17T01:00:05Z", "content": "Analyzed decision history cleanly."}) + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = _base_config(tmp_path, key)
+    cfg["roots"][0]["sources"] = [
+        {"id": "oracle-ledger", "path": "state/project_ledger.sqlite3", "source_category": "birdeye-operational", "source_class": "decision-ledger"},
+        {"id": "oracle-journal", "path": "state/workspace_journal.jsonl", "source_category": "birdeye-operational", "source_class": "decision-ledger"},
+        {"id": "oracle-codex", "path": str(codex_dir), "machine": "oracle", "source_category": "built-in-agent", "agent": "codex"},
+        {"id": "oracle-agy", "path": str(tmp_path / "agy"), "source_category": "built-in-agent", "agent": "antigravity-cli"},
+        {"id": "missing-src", "path": str(tmp_path / "does-not-exist"), "source_category": "built-in-agent", "agent": "cline"},
+        {"id": "main-codex", "machine": "main", "path": r"C:\Users\Letterblack\.codex\sessions", "source_category": "built-in-agent", "agent": "codex"},
+        {"id": "bad-machine", "machine": "mystery-host", "path": "/tmp/logs", "source_category": "custom-user"},
+    ]
+    (tmp_path / "config/config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    (tmp_path / "config/eye_memory.json").write_text(json.dumps({"root": cfg["roots"][0]}), encoding="utf-8")
+    (tmp_path / "config/eye_workspace.json").write_text(json.dumps({"roots": []}), encoding="utf-8")
+    (tmp_path / "config/eye_skills.json").write_text(json.dumps({"root": None}), encoding="utf-8")
+
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(eye, "EYE_ROOT", tmp_path)
+    monkeypatch.setattr(eye, "EYE_CONFIG_PATH", tmp_path / "config/config.json")
+    monkeypatch.setattr(eye, "EYE_WORKSPACE_PATH", tmp_path / "config/eye_workspace.json")
+    monkeypatch.setattr(eye, "EYE_MEMORY_PATH", tmp_path / "config/eye_memory.json")
+    monkeypatch.setattr(eye, "EYE_SKILLS_PATH", tmp_path / "config/eye_skills.json")
+    monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", tmp_path / "eye_Databa")
+    from source.indexing import eye_database
+    monkeypatch.setattr(eye_database, "EYE_DATA_DIR", tmp_path / "eye_Databa")
+
+    # Remote payload via verified SSH target.
+    remote_rec = {"conversation_id": "codex-main-s1", "node_id": "msg-0", "title": "[main/built-in-agent/codex] Codex Main Run", "role": "assistant", "create_time_iso": "2026-12-17T02:00:00Z", "content_text": "Codex executed acceptance check on MAIN", "is_reasoning": 0, "_sid": "main-codex", "_spath": r"remote://main/C:\Users\Letterblack\.codex\sessions\r.jsonl"}
+    payload_b64 = base64.b64encode(gzip.compress(json.dumps(remote_rec).encode())).decode("ascii")
+    ok_env = json.dumps({"hostname": "Letterblack", "result": {"ok": True, "statuses": [{"id": "main-codex", "status": "FOUND", "files": 1, "records": 1}], "payload_b64": payload_b64}})
+
+    monkeypatch.setattr(machine_ssh_target.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=f"BIRDEYE_SSH_MCP_RESULT_V1:{ok_env}\n", stderr=""))
+    res1 = eye_query.rebuild_query_projection("memory")
+    # Run twice -> incremental / zero duplicates.
+    res2 = eye_query.rebuild_query_projection("memory")
+    ledger.close()
+
+    assert res1["ok"] is True and res1["documents"] == res2["documents"] == 9
+    qconn = sqlite3.connect(str(tmp_path / "eye_Databa/eye_memory_query_01.db"))
+    rows = qconn.execute("SELECT conversation_id, content_text, source_shard, session_context FROM embeddings WHERE namespace='memory'").fetchall()
+    meta_status = {x["id"]: x for x in json.loads(qconn.execute("SELECT value FROM meta WHERE key='memory_sources_status'").fetchone()[0])}
+    qconn.close()
+
+    assert len(rows) == 9
+    joined = "\n".join(r[1] for r in rows)
+    assert "Legacy orchid canonical record" in joined
+    assert "Operational decision test" in joined
+    assert "LBE_ALLOW" in joined
+    assert "Codex executed acceptance check on MAIN" in joined
+    assert secret_tok not in joined and "[REDACTED]" in joined
+    assert "...[truncated]" in joined
+    assert meta_status["missing-src"]["status"] == "NOT FOUND"
+    assert meta_status["bad-machine"]["status"] == "UNRESOLVED"
+
+    # Session context preserves launch_cwd without inventing project_path, and captures cwd transition.
+    cx_contexts = [json.loads(r[3]) for r in rows if r[2] == "oracle-codex" and r[3]]
+    assert cx_contexts[0]["launch_cwd"] == "/home/ubuntu"
+    assert cx_contexts[0]["project_association"] == "UNRESOLVED"
+    assert cx_contexts[0]["project_path"] is None
+    assert r"C:\Users\prave\.ssh\birdeye_startup.py" in cx_contexts[0]["referenced_paths"]
+    assert cx_contexts[1]["project_path"] == "/srv/Birdeye_MCP/current"
+    assert cx_contexts[1]["project_association"] == "RESOLVED"
+
+    # Live query must serve from existing DB without triggering SSH when row_count > 0.
+    monkeypatch.setattr(machine_ssh_target.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("SSH should not run on recall")))
+    recalled = eye_query.memory_query("recall", query="LBE_ALLOW", k=3)
+    assert recalled["ok"] is True and recalled["count"] >= 1
+    assert any(r["source_shard"] == "oracle-journal" for r in recalled["results"])
+
+    # Unscoped memory_sources returns bounded per-shard provenance summary (never unbounded row dump).
+    summary = eye_query.memory_query("sources")
+    assert summary["ok"] is True
+    assert summary["scope"] == "summary"
+    assert summary["total_rows"] >= 3
+    shards = {item["source_shard"]: item for item in summary["results"]}
+    assert "oracle-journal" in shards and shards["oracle-journal"]["rows"] >= 1
+    assert "main-codex" in shards and shards["main-codex"]["rows"] >= 1
+    assert isinstance(summary["configured_sources"], list) and summary["configured_sources"]
+
+    # Scoped memory_sources returns bounded provenance rows for the requested conversation.
+    first_cid = recalled["results"][0]["conversation_id"]
+    scoped = eye_query.memory_query("sources", conversation_id=first_cid)
+    assert scoped["ok"] is True and scoped["count"] >= 1
+    assert all(r["conversation_id"] == first_cid for r in scoped["results"])
+    assert all("content_text" not in r and "vec" not in r for r in scoped["results"])
+    assert scoped["truncated"] is False
+
+    # Unscoped timeline/conversation queries remain strictly bounded by limit.
+    bounded = eye_query.memory_query("timeline", limit=1)
+    assert bounded["ok"] is True and bounded["count"] == 1 and bounded["truncated"] is True
+
+    # SSH failure and hostname mismatch both fail explicitly without claiming remote indexed.
+    mismatch_env = json.dumps({"hostname": "WRONGHOST", "result": {"ok": True}})
+    monkeypatch.setattr(machine_ssh_target.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=f"BIRDEYE_SSH_MCP_RESULT_V1:{mismatch_env}\n", stderr=""))
+    eye_query.rebuild_query_projection("memory")
+    qconn = sqlite3.connect(str(tmp_path / "eye_Databa/eye_memory_query_01.db"))
+    mismatch_status = {x["id"]: x for x in json.loads(qconn.execute("SELECT value FROM meta WHERE key='memory_sources_status'").fetchone()[0])}
+    qconn.close()
+    assert mismatch_status["main-codex"]["status"] == "SSH_HOST_IDENTITY_MISMATCH"

@@ -307,6 +307,9 @@ class MemorySource:
     path: Path
     source_class: str = "agent-runtime"
     agent: str | None = None
+    machine: str | None = None
+    source_category: str = "built-in-agent"
+    resolution_status: str = "local"
 
 
 @dataclass(frozen=True)
@@ -394,12 +397,33 @@ class Context:
                 source_path_text = str(source.get("path", "")).strip()
                 if not source_path_text:
                     raise GovernanceError(f"Memory source '{source_name}' has no path")
-                source_path = configured_path(source_path_text)
+                source_machine = source.get("machine")
+                if source_machine is not None:
+                    source_machine = str(source_machine).strip() or None
                 source_class_value = str(source.get("source_class", "agent-runtime") or "agent-runtime").strip().lower()
+                source_category = str(source.get("source_category") or "").strip().lower()
+                if source_category not in {"built-in-agent", "custom-user", "birdeye-operational"}:
+                    if source_class_value in {"birdeye-operational", "decision-ledger"}:
+                        source_category = "birdeye-operational"
+                    elif source_class_value in {"user-path", "custom-user"}:
+                        source_category = "custom-user"
+                    else:
+                        source_category = "built-in-agent"
+                if source_machine:
+                    from source.adapters.machine_ssh_target import resolve_machine_identity
+                    identity = resolve_machine_identity(source_machine, config=config)
+                    res_status = str(source.get("resolution_status") or identity["status"])
+                    source_path = configured_path(source_path_text) if identity["status"] == "local" else Path(source_path_text)
+                else:
+                    res_status = "local"
+                    source_path = configured_path(source_path_text)
                 source_agent = source.get("agent")
                 if source_agent is not None:
                     source_agent = str(source_agent).strip().lower() or None
-                sources.append(MemorySource(source_name, source_path, source_class_value, source_agent))
+                sources.append(MemorySource(
+                    source_name, source_path, source_class_value, source_agent,
+                    source_machine, source_category, res_status,
+                ))
             roots.append(KnowledgeRoot(name, path, root_class, enabled, index_enabled, hash_policy, git_enabled, exclusions, source_class, agent, authority, tuple(sources)))
             names.add(name)
             paths.add(key)
@@ -479,7 +503,11 @@ def iter_files(ctx: Context, root: KnowledgeRoot) -> Iterable[tuple[Path, str]]:
     allowed = list(ctx.governance.get("allowed_read_paths", ["."]))
     scan_roots = [(root.path, "")]
     if root.root_class == "memory":
-        scan_roots.extend((source.path, f"sources/{source.name}") for source in root.sources)
+        scan_roots.extend(
+            (source.path, f"sources/{source.name}")
+            for source in root.sources
+            if source.resolution_status == "local"
+        )
     try:
         for scan_root, virtual_prefix in scan_roots:
             if not scan_root.is_dir():
@@ -1337,7 +1365,11 @@ def _iter_live_search_files(
 
     scan_roots: list[tuple[Path, str]] = [(root.path, "")]
     if root.root_class == "memory":
-        scan_roots.extend((source.path, f"sources/{source.name}") for source in root.sources)
+        scan_roots.extend(
+            (source.path, f"sources/{source.name}")
+            for source in root.sources
+            if source.resolution_status == "local"
+        )
 
     for scan_root, virtual_prefix in scan_roots:
         if not scan_root.is_dir():

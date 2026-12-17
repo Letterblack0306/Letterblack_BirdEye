@@ -52,7 +52,189 @@
       "enabled": true,
       "index": true,
       "git": false,
-      "sources": []
+      "sources": [
+        {
+          "id": "oracle-project-ledger",
+          "path": "state/project_ledger.sqlite3",
+          "source_category": "birdeye-operational",
+          "source_class": "decision-ledger",
+          "agent": "birdeye",
+          "enabled": true
+        },
+        {
+          "id": "oracle-workspace-journal",
+          "path": "state/workspace_journal.jsonl",
+          "source_category": "birdeye-operational",
+          "source_class": "decision-ledger",
+          "agent": "birdeye",
+          "enabled": true
+        },
+        {
+          "id": "oracle-execution-receipts",
+          "path": "state/executions",
+          "source_category": "birdeye-operational",
+          "source_class": "decision-ledger",
+          "agent": "birdeye",
+          "enabled": true
+        },
+        {
+          "id": "oracle-config-changes",
+          "path": "state/config_changes.jsonl",
+          "source_category": "birdeye-operational",
+          "source_class": "decision-ledger",
+          "agent": "birdeye",
+          "enabled": true
+        },
+        {
+          "id": "oracle-codex-sessions",
+          "path": "/home/ubuntu/.codex/sessions",
+          "machine": "oracle",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "codex",
+          "enabled": true
+        },
+        {
+          "id": "main-antigravity-cli",
+          "path": "C:\\Users\\Letterblack\\.gemini\\antigravity-cli\\brain",
+          "machine": "main",
+          "user": "Letterblack",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "antigravity-cli",
+          "enabled": true
+        },
+        {
+          "id": "main-codex-sessions",
+          "path": "C:\\Users\\Letterblack\\.codex\\sessions",
+          "machine": "main",
+          "user": "Letterblack",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "codex",
+          "enabled": true
+        },
+        {
+          "id": "main-codex-logs",
+          "path": "C:\\Users\\Letterblack\\Documents\\Codex",
+          "machine": "main",
+          "user": "Letterblack",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "codex-logs",
+          "enabled": true
+        },
+        {
+          "id": "main-claude-sessions",
+          "path": "C:\\Users\\Letterblack\\.claude\\projects",
+          "machine": "main",
+          "user": "Letterblack",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "claude",
+          "enabled": true
+        },
+        {
+          "id": "main-cline-sessions",
+          "path": "C:\\Users\\Letterblack\\.cline\\data",
+          "machine": "main",
+          "user": "Letterblack",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "cline",
+          "enabled": true
+        },
+        {
+          "id": "main-terminal-history",
+          "path": "C:\\Users\\Letterblack\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt",
+          "machine": "main",
+          "user": "Letterblack",
+          "source_category": "built-in-agent",
+          "source_class": "terminal-history",
+          "agent": "powershell-terminal",
+          "enabled": true
+        },
+        {
+          "id": "mini-antigravity-cli",
+          "path": "C:\\Users\\prave\\.gemini\\antigravity-cli\\brain",
+          "machine": "mini",
+          "user": "prave",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "antigravity-cli",
+          "enabled": true
+        },
+        {
+          "id": "mini-codex-sessions",
+          "path": "C:\\Users\\prave\\.codex\\sessions",
+          "machine": "mini",
+          "user": "prave",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "codex",
+          "enabled": true
+        },
+        {
+          "id": "mini-claude-sessions",
+          "path": "C:\\Users\\prave\\.claude\\projects",
+          "machine": "mini",
+          "user": "prave",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "claude",
+          "enabled": true
+        },
+        {
+          "id": "mini-cline-sessions",
+          "path": "C:\\Users\\prave\\.cline\\data",
+          "machine": "mini",
+          "user": "prave",
+          "source_category": "built-in-agent",
+          "source_class": "agent-runtime",
+          "agent": "cline",
+          "enabled": true
+        },
+        {
+          "id": "mini-terminal-history",
+          "path": "C:\\Users\\prave\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt",
+          "machine": "mini",
+          "user": "prave",
+          "source_category": "built-in-agent",
+          "source_class": "terminal-history",
+          "agent": "powershell-terminal",
+          "enabled": true
+        }
+      ]
+    }
+  ],
+  "machine_hosts": {
+    "main": "LETTERBLACK",
+    "mini": "LetterBlack_Min",
+    "oracle": "letterblack-oracle"
+  },
+  "machines": [
+    {
+      "id": "oracle",
+      "hostname": "letterblack-oracle",
+      "os": "Linux",
+      "aliases": ["oracle", "letterblack-oracle"],
+      "users": ["ubuntu"]
+    },
+    {
+      "id": "main",
+      "hostname": "LETTERBLACK",
+      "os": "Windows",
+      "aliases": ["main", "main-host", "Letterblack"],
+      "ssh_target_id": "main-host",
+      "users": ["Letterblack"]
+    },
+    {
+      "id": "mini",
+      "hostname": "LetterBlack_Min",
+      "os": "Windows",
+      "aliases": ["mini", "mini-host", "mini-host-oracle", "LetterBlack_Min"],
+      "ssh_target_id": "mini-host-oracle",
+      "users": ["prave"]
     }
   ],
   "ssh_targets": [

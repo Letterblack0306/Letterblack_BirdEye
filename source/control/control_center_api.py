@@ -441,9 +441,24 @@ async def storage(request):
         return failure("local authorization required", 403)
     config = await asyncio.to_thread(read_config)
     root = next((r for r in config.get("roots", []) if r.get("class") == "memory"), {})
-    sources = [{"id": r.get("id"), "path": r.get("path"), "source_class": r.get("source_class"),
-                "exists": bool(r.get("path")) and _configured_path(r["path"]).exists()}
-               for r in root.get("sources", [])]
+    from source.adapters.machine_ssh_target import resolve_machine_identity
+    from source.indexing.eye import classify_memory_source
+    sources = []
+    for r in root.get("sources", []):
+        raw_machine = r.get("machine")
+        identity = resolve_machine_identity(raw_machine, config=config)
+        res_status = identity["status"]
+        exists = bool(r.get("path")) and _configured_path(r["path"]).exists() if res_status == "local" else False
+        sources.append({
+            "id": r.get("id"),
+            "path": r.get("path"),
+            "machine": raw_machine,
+            "source_class": r.get("source_class"),
+            "source_category": classify_memory_source(r),
+            "resolution_status": res_status,
+            "remote_target_configured": res_status == "remote",
+            "exists": exists,
+        })
     stores = [
         ("EYES workspace data", ROOT / "eye_Databa" / "eye_workspace_data_01.db", "Canonical indexed file metadata"),
         ("Workspace search projection", ROOT / "eye_Databa" / "eye_workspace_query_01.db", "Rebuildable query projection"),
@@ -1142,12 +1157,48 @@ def update_registry(payload: dict) -> dict:
             if action == "add_source":
                 if any(x.get("id") == rid for x in sources):
                     return {"ok": False, "error": "Source ID already registered"}
-                path = _valid_registry_path(payload.get("path"))
-                if not path:
-                    return {"ok": False, "error": "Enter an existing file or directory path on this machine"}
-                if any(Path(x.get("path", "")).resolve() == Path(path) for x in sources):
-                    return {"ok": False, "error": "Source path already registered"}
-                sources.append({"id": rid, "path": path, "source_class": "user-path"})
+                raw_machine = payload.get("machine")
+                raw_path = str(payload.get("path") or "").strip()
+                if raw_machine is not None:
+                    if not isinstance(raw_machine, str) or not _MACHINE_NAME.fullmatch(raw_machine.strip()):
+                        return {"ok": False, "error": "Invalid machine owner name"}
+                    raw_machine = raw_machine.strip()
+                from source.adapters.machine_ssh_target import resolve_machine_identity
+                identity = resolve_machine_identity(raw_machine, config=data)
+                if identity["status"] == "unresolved":
+                    return {"ok": False, "error": identity.get("message") or "Unregistered machine identity"}
+                if identity["status"] == "remote":
+                    win_abs = bool(len(raw_path) >= 3 and raw_path[1:3] == ":\\")
+                    posix_abs = raw_path.startswith("/")
+                    if not raw_path or len(raw_path) > 2048 or (not win_abs and not posix_abs):
+                        return {"ok": False, "error": "Enter an absolute file or directory path on the target machine"}
+                    if any(
+                        str(x.get("path", "")).casefold() == raw_path.casefold()
+                        and str(x.get("machine") or "").strip().casefold() == raw_machine.casefold()
+                        for x in sources
+                    ):
+                        return {"ok": False, "error": "Source path already registered"}
+                    entry = {
+                        "id": rid, "path": raw_path, "machine": raw_machine,
+                        "source_category": "custom-user", "source_class": "user-path",
+                    }
+                    if isinstance(payload.get("agent"), str) and payload["agent"].strip():
+                        entry["agent"] = payload["agent"].strip().lower()
+                    sources.append(entry)
+                else:
+                    path = _valid_registry_path(raw_path)
+                    if not path:
+                        return {"ok": False, "error": "Enter an existing file or directory path on this machine"}
+                    if any(
+                        resolve_machine_identity(x.get("machine"), config=data)["status"] == "local"
+                        and Path(x.get("path", "")).resolve() == Path(path)
+                        for x in sources
+                    ):
+                        return {"ok": False, "error": "Source path already registered"}
+                    entry = {"id": rid, "path": path, "source_category": "custom-user", "source_class": "user-path"}
+                    if raw_machine:
+                        entry["machine"] = raw_machine
+                    sources.append(entry)
             else:
                 source = next((x for x in sources if x.get("id") == rid), None)
                 if source is None:

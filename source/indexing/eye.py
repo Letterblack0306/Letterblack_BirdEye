@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+import os
+import platform
+import socket
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 
@@ -19,6 +22,291 @@ EYE_ROOT = Path(__file__).resolve().parents[2]
 EYE_WORKSPACE_PATH = EYE_ROOT / "config" / "eye_workspace.json"
 EYE_MEMORY_PATH = EYE_ROOT / "config" / "eye_memory.json"
 EYE_SKILLS_PATH = EYE_ROOT / "config" / "eye_skills.json"
+EYE_CONFIG_PATH = EYE_ROOT / "config" / "config.json"
+
+SOURCE_CATEGORIES = ("built-in-agent", "custom-user", "birdeye-operational")
+AGENT_SOURCE_DEFINITIONS_VERSION = 1
+AGENT_SOURCE_DEFINITIONS: tuple[dict[str, Any], ...] = (
+    {
+        "agent": "antigravity-cli",
+        "source_category": "built-in-agent",
+        "source_class": "agent-runtime",
+        "windows": (".gemini", "antigravity-cli", "brain"),
+        "linux": (".gemini", "antigravity-cli", "brain"),
+    },
+    {
+        "agent": "codex",
+        "source_category": "built-in-agent",
+        "source_class": "agent-runtime",
+        "windows": (".codex", "sessions"),
+        "linux": (".codex", "sessions"),
+    },
+    {
+        "agent": "codex-logs",
+        "source_category": "built-in-agent",
+        "source_class": "agent-runtime",
+        "windows": ("Documents", "Codex"),
+        "linux": None,
+    },
+    {
+        "agent": "claude",
+        "source_category": "built-in-agent",
+        "source_class": "agent-runtime",
+        "windows": (".claude", "projects"),
+        "linux": (".claude", "projects"),
+    },
+    {
+        "agent": "cline",
+        "source_category": "built-in-agent",
+        "source_class": "agent-runtime",
+        "windows": (".cline", "data"),
+        "linux": (".cline", "data"),
+    },
+    {
+        "agent": "opencode",
+        "source_category": "built-in-agent",
+        "source_class": "agent-runtime",
+        "windows": (".local", "share", "opencode"),
+        "linux": (".local", "share", "opencode"),
+    },
+    {
+        "agent": "powershell-terminal",
+        "source_category": "built-in-agent",
+        "source_class": "terminal-history",
+        "windows": ("AppData", "Roaming", "Microsoft", "Windows", "PowerShell", "PSReadLine", "ConsoleHost_history.txt"),
+        "linux": None,
+    },
+)
+
+
+def classify_memory_source(source: dict[str, Any]) -> str:
+    explicit = str(source.get("source_category") or "").strip().lower()
+    if explicit in SOURCE_CATEGORIES:
+        return explicit
+    sclass = str(source.get("source_class") or "").strip().lower()
+    if sclass in {"birdeye-operational", "decision-ledger"}:
+        return "birdeye-operational"
+    if sclass in {"user-path", "custom-user"}:
+        return "custom-user"
+    return "built-in-agent"
+
+
+def _load_registry_config(config_path: Path | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    target = config_path or EYE_CONFIG_PATH
+    from source.adapters.machine_ssh_target import _load_config_result
+    return _load_config_result(target)
+
+
+def resolve_memory_source(
+    source: dict[str, Any],
+    *,
+    registry_config: dict[str, Any] | None = None,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """Resolve a single Memory source preserving remote paths and diagnosing unresolved machines."""
+    raw_path = str(source.get("path") or "").strip()
+    machine = source.get("machine")
+    source_category = classify_memory_source(source)
+    if machine is None or (isinstance(machine, str) and not machine.strip()):
+        resolved = str(_configured_path(raw_path)) if raw_path else raw_path
+        return {
+            **source,
+            "source_category": source_category,
+            "path": resolved,
+            "resolution_status": "local",
+        }
+
+    cfg = registry_config
+    cfg_err: str | None = None
+    if cfg is None:
+        cfg, cfg_err = _load_registry_config(config_path)
+    if cfg is None:
+        return {
+            **source,
+            "source_category": source_category,
+            "path": raw_path,
+            "resolution_status": "unresolved",
+            "resolution_error": cfg_err or "Machine configuration unavailable",
+        }
+    from source.adapters.machine_ssh_target import resolve_machine_identity
+    identity = resolve_machine_identity(machine, config=cfg)
+    status = identity["status"]
+    if status == "local":
+        resolved = str(_configured_path(raw_path)) if raw_path else raw_path
+        return {**source, "source_category": source_category, "path": resolved, "resolution_status": "local"}
+    if status == "remote":
+        return {**source, "source_category": source_category, "path": raw_path, "resolution_status": "remote"}
+    return {
+        **source,
+        "source_category": source_category,
+        "path": raw_path,
+        "resolution_status": "unresolved",
+        "resolution_error": identity.get("message") or f"Unregistered machine identity '{machine}'",
+    }
+
+
+def _agent_definition_subpath(defn: dict[str, Any], os_name: str) -> tuple[str, ...] | None:
+    key = "windows" if os_name.casefold().startswith("win") else "linux"
+    sub = defn.get(key)
+    return tuple(sub) if sub else None
+
+
+def _join_os_path(base: str, parts: tuple[str, ...], os_name: str) -> str:
+    if os_name.casefold().startswith("win"):
+        return str(PureWindowsPath(base).joinpath(*parts))
+    return str(PurePosixPath(base).joinpath(*parts))
+
+
+def resolve_builtin_agent_sources(
+    machine: Any,
+    *,
+    users: list[str] | None = None,
+    definitions: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
+    config: dict[str, Any] | None = None,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """Resolve versioned built-in agent directories for a registered machine and user profiles."""
+    cfg = config
+    if cfg is None:
+        cfg, cfg_err = _load_registry_config(config_path)
+        if cfg is None:
+            return {"ok": False, "status": "UNRESOLVED", "error": "SSH_TARGET_CONFIGURATION", "message": cfg_err}
+
+    from source.adapters.machine_ssh_target import resolve_machine_identity, run_ssh_program
+
+    identity = resolve_machine_identity(machine, config=cfg)
+    if identity["status"] == "unresolved":
+        return {
+            "ok": False,
+            "status": "UNRESOLVED",
+            "error": identity.get("error", "SSH_TARGET_UNAVAILABLE"),
+            "message": identity.get("message"),
+            "machine": machine,
+        }
+
+    defs = list(definitions if definitions is not None else AGENT_SOURCE_DEFINITIONS)
+    serial_defs = [
+        {"agent": d["agent"], "source_category": d["source_category"], "source_class": d["source_class"],
+         "windows": list(d["windows"]) if d.get("windows") else None,
+         "linux": list(d["linux"]) if d.get("linux") else None}
+        for d in defs
+    ]
+    req_users = [str(u).strip() for u in (users or []) if isinstance(u, str) and str(u).strip()]
+
+    probe_py = (
+        "import os, platform, socket\n"
+        "from pathlib import Path\n"
+        f"defs = {serial_defs!r}\n"
+        f"req_users = {req_users!r}\n"
+        "sysname = platform.system()\n"
+        "is_win = sysname.lower().startswith('win')\n"
+        "home = Path.home()\n"
+        "homes = []\n"
+        "if req_users:\n"
+        "    for u in req_users:\n"
+        "        cand = (Path('C:/Users') / u) if is_win else (Path('/home') / u)\n"
+        "        if u.lower() == home.name.lower() or cand == home:\n"
+        "            homes.append((u, home))\n"
+        "        else:\n"
+        "            homes.append((u, cand))\n"
+        "else:\n"
+        "    homes.append((home.name, home))\n"
+        "resolved = []\n"
+        "for uname, uhome in homes:\n"
+        "    for d in defs:\n"
+        "        sub = d['windows'] if is_win else d['linux']\n"
+        "        if not sub:\n"
+        "            continue\n"
+        "        target = uhome.joinpath(*sub)\n"
+        "        exists = target.exists()\n"
+        "        resolved.append({\n"
+        "            'agent': d['agent'],\n"
+        "            'user': uname,\n"
+        "            'source_category': d['source_category'],\n"
+        "            'source_class': d['source_class'],\n"
+        "            'path': str(target),\n"
+        "            'exists': exists,\n"
+        "            'status': 'FOUND' if exists else 'NOT FOUND',\n"
+        "        })\n"
+        "return {'ok': True, 'hostname': socket.gethostname(), 'os': sysname, 'users': [u for u, _ in homes], 'sources': resolved}\n"
+    )
+
+    if identity["status"] == "local":
+        ns: dict[str, Any] = {}
+        exec("def _run_probe():\n" + "\n".join("    " + ln for ln in probe_py.splitlines()), ns)
+        res = ns["_run_probe"]()
+        res["transport"] = "local"
+        res["machine"] = identity["machine"]
+        res["definitions_version"] = AGENT_SOURCE_DEFINITIONS_VERSION
+        return res
+
+    run_res = run_ssh_program(identity["target"], probe_py, timeout=30)
+    if not run_res.get("ok"):
+        return run_res
+    out = dict(run_res["result"])
+    out["transport"] = "lan-ssh"
+    out["machine"] = identity["machine"]
+    out["definitions_version"] = AGENT_SOURCE_DEFINITIONS_VERSION
+    return out
+
+
+def upsert_memory_sources(
+    entries: list[dict[str, Any]],
+    *,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """Idempotently register built-in, custom, or operational memory sources without duplicates."""
+    target_cfg = config_path or EYE_CONFIG_PATH
+    original = target_cfg.read_bytes()
+    data = json.loads(original.decode("utf-8-sig"))
+    mem_root = next((r for r in data.get("roots", []) if isinstance(r, dict) and r.get("id") == "memory"), None)
+    if mem_root is None:
+        raise EyeConfigError("memory root must be configured before registering sources")
+    existing = list(mem_root.get("sources") or [])
+
+    def _norm_key(item: dict[str, Any]) -> tuple[str, str, str]:
+        return (
+            classify_memory_source(item),
+            str(item.get("machine") or "").strip().casefold(),
+            str(item.get("path") or "").strip().casefold(),
+        )
+
+    by_id = {str(x.get("id")): idx for idx, x in enumerate(existing) if x.get("id")}
+    by_key = {_norm_key(x): idx for idx, x in enumerate(existing)}
+    added, updated = 0, 0
+    for entry in entries:
+        sid = str(entry.get("id") or "").strip()
+        if not sid or not str(entry.get("path") or "").strip():
+            raise EyeConfigError("Memory source entry requires non-empty 'id' and 'path'")
+        clean = dict(entry)
+        clean["source_category"] = classify_memory_source(clean)
+        key = _norm_key(clean)
+        idx = by_id.get(sid)
+        if idx is None:
+            idx = by_key.get(key)
+        if idx is not None:
+            existing[idx] = {**existing[idx], **clean}
+            by_id[sid] = idx
+            by_key[key] = idx
+            updated += 1
+        else:
+            existing.append(clean)
+            idx = len(existing) - 1
+            by_id[sid] = idx
+            by_key[key] = idx
+            added += 1
+
+    mem_root["sources"] = existing
+    from source.control import control_center_api as api
+    orig_root = api.ROOT
+    try:
+        api.ROOT = target_cfg.parents[1]
+        saved, err = api._persist_config_and_eyes(original, data)
+    finally:
+        api.ROOT = orig_root
+    if err:
+        raise EyeConfigError(err)
+    return {"ok": True, "added": added, "updated": updated, "total": len(existing), "changed": saved != original}
 
 
 class EyeConfigError(RuntimeError):
@@ -73,6 +361,7 @@ def load_config() -> dict[str, Any]:
         else root
         for root in workspace_roots
     ]
+    registry_cfg, _ = _load_registry_config()
     if memory_root is not None:
         memory_root = {
             **memory_root,
@@ -80,7 +369,7 @@ def load_config() -> dict[str, Any]:
             if isinstance(memory_root.get("path"), str) and memory_root["path"].strip()
             else memory_root.get("path"),
             "sources": [
-                {**source, "path": str(_configured_path(source["path"]))}
+                resolve_memory_source(source, registry_config=registry_cfg)
                 if isinstance(source, dict) and isinstance(source.get("path"), str) and source["path"].strip()
                 else source
                 for source in memory_root.get("sources", [])
