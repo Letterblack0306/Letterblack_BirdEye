@@ -105,6 +105,50 @@ following distinctions resolve conflicts and identify remaining evidence
 gaps; historical OCR and architecture claims are documentary evidence, not
 current runtime verification.
 
+## Continuous LBE lifecycle behavior
+
+LBE intelligence must remain available throughout the agent lifecycle:
+task initiation, investigation, reasoning, planning, pre-execution,
+during-execution, post-execution, failure recovery and completion. Its
+governance responsibility applies at consequential execution boundaries.
+Agents may use the existing LBE interface dynamically to establish current
+truth and identify applicable rules before acting.
+
+This behavior is preventive rather than reactive: ordinary in-scope read-only
+discovery and authorized work should continue without needless barriers,
+protected boundaries and unknown authority remain fail-closed, and agents
+retain independent reasoning and tool selection.
+
+The BirdEye adapter is the read-only inspection and retrieval surface. The
+embedded LBE package supplies broader guard, authorization, orchestration,
+evidence and completion capabilities. Both sides must preserve their existing
+authority roles: BirdEye supplies evidence and execution surfaces; LBE/A1
+resolves authorization and completion. Historical memory and planning records
+do not replace live runtime or current source evidence.
+
+This is a lifecycle requirement, not authorization to add new tools,
+services, agents, ledgers or duplicate governance infrastructure.
+
+### Shared planning-memory reference
+
+Historical BirdEye planning conversations and the implementation assessment
+are available through the read-only shared-memory service:
+
+- Service: `https://memory.letterblack.chatgpt.site/shared`
+- Interface: JSON-RPC tools `query_history`, `search_memory`,
+  `get_history_record`, and `trace_history`
+- Access: open the complete owner-provided shared-memory link, which includes
+  the access fragment; do not copy credentials or access fragments into source,
+  configuration, logs, or planning documents
+- Authority: historical transcript and context only; it is subordinate to live
+  runtime evidence, current source, repository contracts, and indexed evidence
+- Query intent: search for BirdEye plans, Stage 0A/0B/0C reconciliation,
+  implementation gaps, source provenance, and recorded decisions
+
+Do not treat shared-memory passages as implemented behavior or current owner
+authorization. Record the workspace document or runtime evidence that actually
+establishes the claim.
+
 | Topic | Agreements across sources | Conflict, outdated assumption, or gap | Consolidated requirement and stage |
 |---|---|---|---|
 | Governance authority | Current owner direction is BirdEye master plus its existing independent clone, which must contain the complete LBE CLI feature/tool set and govern all execution. Workspace registration defines workspace scope only. | The current clone's source-to-runtime route and feature parity are not yet evidenced. | 0A records universal governance; 0B inventories clone parity and routes; 0C verifies enforcement and isolation before source execution. |

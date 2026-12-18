@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STORE = Path.home() / "AppData" / "Local" / "BirdEye" / "connections" / "linear.dpapi"
 API = "https://api.linear.app/graphql"
 POLICY = STORE.with_name("linear-policy.json")
+SYSTEMD_CREDENTIAL_NAME = "linear_api_key"
 
 
 def _decode_text_bytes(raw: bytes) -> str:
@@ -25,9 +26,30 @@ SCHEMAS = [
 ]
 
 def credential_present() -> bool:
-    return STORE.is_file()
+    credential_path = _systemd_credential_path()
+    return credential_path.is_file() if credential_path is not None else STORE.is_file()
+
+
+def _systemd_credential_path() -> Path | None:
+    directory = os.environ.get("CREDENTIALS_DIRECTORY")
+    return Path(directory) / SYSTEMD_CREDENTIAL_NAME if directory else None
+
+
+def _credential_backend() -> str:
+    credential_path = _systemd_credential_path()
+    if credential_path is not None and credential_path.is_file():
+        return "systemd credential"
+    return "Windows DPAPI" if os.name == "nt" else "unconfigured"
 
 def _key() -> str | None:
+    credential_path = _systemd_credential_path()
+    if credential_path is not None:
+        if not credential_path.is_file():
+            return None
+        try:
+            return credential_path.read_text(encoding="utf-8").strip() or None
+        except (OSError, UnicodeError):
+            return None
     if not STORE.is_file():
         return None
     if os.name != "nt":
@@ -93,7 +115,7 @@ def _team_of_issue(issue_id: str) -> str | None:
 def _request(query: str, variables: dict) -> dict:
     token = _key()
     if not token:
-        return {"ok":False,"error":"LINEAR_NOT_CONNECTED","message":"Configure Linear once in the BirdEye gateway owner's Windows account. No per-agent authentication is needed."}
+        return {"ok":False,"error":"LINEAR_NOT_CONNECTED","message":"Configure Linear once in the BirdEye gateway owner's protected credential store. No per-agent authentication is needed."}
     req = urllib.request.Request(API, json.dumps({"query":query,"variables":variables}).encode("utf-8"),
         {"Content-Type":"application/json","Authorization":token, "User-Agent":"BirdEye-Linear/1"},method="POST")
     try:
@@ -112,7 +134,8 @@ def invoke(name: str, params: dict) -> dict:
         return {"ok":False,"error":"UNKNOWN_LINEAR_TOOL"}
     if name == "linear_status":
         return {"ok":True,"provider":"linear","connection_scope":"BirdEye gateway owner","credential_stored":credential_present(),
-                "credential_usable":bool(_key()),"write_enabled":bool(_write_policy()),"authentication":"Windows DPAPI"}
+                "credential_usable":bool(_key()),"write_enabled":bool(_write_policy()),
+                "authentication":_credential_backend()}
     if name in ("linear_create_issue","linear_update_issue"):
         policy = _write_policy()
         if not policy:

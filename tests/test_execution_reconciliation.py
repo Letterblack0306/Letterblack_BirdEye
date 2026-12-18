@@ -230,6 +230,23 @@ def test_approved_task_effects_and_stale_retry(local_workspace, sequence):
     assert receipt(result)["requirement_evaluation"] == task
 
 
+def test_handler_failure_is_not_reported_as_policy_denial(local_workspace, monkeypatch):
+    root, _ = local_workspace
+    init(root)
+
+    def fail_runner(*args, **kwargs):
+        raise RuntimeError("runner failed")
+
+    monkeypatch.setattr(bridge, "_workspace_process", fail_runner)
+    result = invoke([sys.executable, "-c", "pass"], sequence=False)
+
+    assert result["decision"] == "ALLOW"
+    assert result["failure_kind"] == "tool-execution-failure"
+    assert result["error_code"] == "TOOL_EXECUTION_FAILED"
+    assert result["receipt_error_message"] == "RuntimeError: runner failed"
+    assert result["executed"] is False
+
+
 def test_independent_task_results(local_workspace):
     root, cfg = local_workspace
     init(root)

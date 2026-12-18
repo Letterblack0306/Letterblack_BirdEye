@@ -73,6 +73,42 @@ The user/resource owner retains the project-by-project registration decision.
 
 Steps may be revisited as evidence changes; this is not a fixed tool-call script. A task does not restart merely because a session or agent changes.
 
+### Continuous LBE lifecycle availability
+
+LBE intelligence and applicable governance must remain available throughout
+the full agent lifecycle, not only after a failure or boundary encounter.
+Agents may use the existing LBE interface dynamically to establish current
+truth and identify applicable constraints before consequential action.
+
+| Lifecycle stage | LBE responsibility |
+|---|---|
+| Task initiation | Understand the objective, applicable workspace, requirements, rules and authority. |
+| Investigation | Discover existing implementations, historical decisions, dependencies and relevant evidence. |
+| Reasoning | Establish supported facts before decisions and distinguish source, runtime, plan and historical authority. |
+| Planning | Identify applicable constraints, dependencies, risks and acceptance requirements before implementation. |
+| Before execution | Apply existing capabilities and rules so ordinary and protected boundaries are known before acting. |
+| During execution | Preserve the existing authorization, target, scope and receipt lifecycle for each operation. |
+| After execution | Evaluate observed effects against requirements, independently where required. |
+| Failure recovery | Supply relevant evidence, historical failure patterns and applicable correction rules. |
+| Completion | Determine whether mandatory requirements have been satisfied; do not infer completion from tool success or producer claims. |
+
+LBE provides intelligence and governance as two complementary responsibilities:
+
+- **Intelligence:** discover, inspect, retrieve, understand, diagnose and
+  establish truth; use throughout the lifecycle.
+- **Governance:** resolve applicable rules, authorize operation boundaries,
+  evaluate evidence and enforce the existing execution lifecycle.
+
+This does not require a new task contract, manual approval, every guard, or
+exhaustive investigation for every ordinary operation. Read-only discovery and
+authorized in-scope work remain dynamic and non-blocking unless a protected
+boundary or unknown authority requires escalation.
+
+The objective is preventive intelligence, not reactive obstruction. Agents
+retain independent reasoning and tool selection. LBE and BirdEye must expose
+relevant knowledge, rules and constraints early, while preserving the existing
+execution boundary and not allowing intelligence to bypass governance.
+
 ## 4. Controls against drift, repetition and sprawl
 - Before rebuilding, retrieve prior attempts, accepted/rejected variants, existing implementation and current revision. Historical claims are context, not proof.
 - Preserve approved parts of deliverables; target the rejected or failed portion. Full regeneration or broad refactor needs justified impact.

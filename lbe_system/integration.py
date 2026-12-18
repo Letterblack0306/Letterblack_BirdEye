@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+import hashlib
 import sqlite3
 import sys
 import uuid
@@ -445,11 +446,107 @@ def lbe_memory_search(
     }
 
 
+def lbe_lifecycle_context(workspace: str, intent: str) -> dict[str, Any]:
+    """Build one bounded LBE context snapshot for an agent task lifecycle."""
+    if not isinstance(workspace, str) or not workspace.strip():
+        raise ValueError("workspace must not be empty")
+    if not isinstance(intent, str) or not intent.strip():
+        raise ValueError("intent must not be empty")
+    if len(intent) > 500:
+        raise ValueError("intent must be no longer than 500 characters")
+
+    status = lbe_status()
+    profile = lbe_workspace_profile(workspace.strip())
+
+    return {
+        "ok": True,
+        "workspace": workspace.strip(),
+        "intent": intent.strip(),
+        "lifecycle": {
+            "task_initiation": "Establish objective, workspace, requirements and authority.",
+            "investigation": "Use current source, runtime evidence and indexed evidence before historical memory.",
+            "planning": "Identify applicable guards and protected boundaries before consequential action.",
+            "pre_execution": "Honor BirdEye workspace policy and the existing governed execution lifecycle.",
+            "during_execution": "Preserve operation, target, receipt and idempotency evidence.",
+            "after_execution": "Compare observed effects with requirements; do not infer completion from exit code.",
+            "failure_recovery": "Review the failure signature and evidence before retrying.",
+            "completion": "Required evidence must be independently verified before task closure.",
+        },
+        "authority": status["authority"],
+        "source_revision": status["source_revision"],
+        "package_status": "loaded",
+        "profile": profile["profile"],
+        "guard_catalog": profile["guard_catalog"],
+        "historical_memory": status["memory_archive"],
+        "read_only": True,
+    }
+
+
+def lbe_preflight(workspace: str, intent: str, task_id: str) -> dict[str, Any]:
+    """Build immutable preflight evidence for a prospective registered mutation."""
+    for name, value in (("workspace", workspace), ("intent", intent), ("task_id", task_id)):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must not be empty")
+    if len(intent) > 500:
+        raise ValueError("intent must be no longer than 500 characters")
+
+    status = lbe_status()
+    profile = lbe_workspace_profile(workspace.strip())
+    evidence = lbe_evidence_search(workspace.strip(), intent.strip(), max_results=10)
+    payload = {
+        "workspace": workspace.strip(),
+        "intent": intent.strip(),
+        "task_id": task_id.strip(),
+        "source_revision": status.get("source_revision"),
+        "profile": profile["profile"],
+        "guard_catalog": profile["guard_catalog"],
+        "evidence": evidence["evidence_package"],
+        "status": "PASS",
+    }
+    payload["sha256"] = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return {
+        "ok": True,
+        "preflight": payload,
+        "read_only": True,
+    }
+
+
+def lbe_capabilities() -> dict[str, Any]:
+    """Return the complete current LBE operation catalog through the one MCP tool."""
+    status = lbe_status()
+    operations = []
+    for name in lbe_operations():
+        operations.append({
+            "operation": name,
+            "required_arguments": sorted(
+                set(_LBE_OPERATIONS[name][1])
+            ),
+            "optional_arguments": sorted(
+                set(_LBE_OPERATIONS[name][2])
+            ),
+            "read_only": True,
+        })
+    return {
+        "ok": True,
+        "interface": "lbe",
+        "source_revision": status["source_revision"],
+        "operations": operations,
+        "authority": status["authority"],
+        "read_only": True,
+        "historical_only_operations": ["memory"],
+    }
+
+
 # One agent-facing LBE entry point. Each operation maps to one of the read-only
 # projections above; the argument contract is enforced here so the single MCP
 # tool fails closed instead of accepting free-form parameters.
 _LBE_OPERATIONS: dict[str, tuple[Any, tuple[str, ...], tuple[str, ...]]] = {
     "status": (lbe_status, (), ()),
+    "capabilities": (lbe_capabilities, (), ()),
+    "context": (lbe_lifecycle_context, ("workspace", "intent"), ()),
+    "preflight": (lbe_preflight, ("workspace", "intent", "task_id"), ()),
     "profile": (lbe_workspace_profile, ("workspace",), ()),
     "evidence": (
         lbe_evidence_search,

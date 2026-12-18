@@ -7,6 +7,7 @@
 - **MAIN and MINI** are consumer / execution endpoints. Neither machine holds authority over BirdEye's ledger or completion gates.
 - **MAIN has no Git access** (Git access has been removed). Run Git-free verification and manifest checks on MAIN, and keep `git_enabled: false` for non-Git roots.
 - **Deferred verification:** When a remote execution endpoint (`main` or `mini`) returns a `PROVEN` / `PASS` receipt with deferred ledger contract verification, Oracle evaluates the contract locally against its own `ProjectLedger`. Only genuinely unmet requirements open owed items or block `ledger_complete`.
+- **LBE lifecycle availability:** Use the existing LBE intelligence dynamically across task initiation, investigation, reasoning, planning, execution, failure recovery and completion. Use it to establish current truth and applicable rules before consequential action. Preserve independent agent reasoning and the existing authorization/execution boundary; do not treat the read-only LBE adapter as completion authority or invent duplicate governance infrastructure.
 
 ## MAIN checkout
 

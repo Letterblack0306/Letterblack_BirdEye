@@ -761,6 +761,111 @@ def _intent_for(argv: tuple[str, ...], explicit: str | None = None) -> str:
     return " ".join(argv[:3]).strip().lower()
 
 
+def _validate_registered_mutation_contract(
+    config_path: Path,
+    workspace: "Workspace",
+    argv: tuple[str, ...],
+    *,
+    intent: str | None,
+    task_id: str | None,
+    ledger: Any,
+) -> None:
+    """Require an explicit task and PASSed LBE preflight for registered mutations."""
+    if not workspace.registered:
+        return
+    if _is_read_only_command(argv):
+        return
+    if not isinstance(intent, str) or not intent.strip():
+        raise BridgeError(
+            "MUTATION_INTENT_REQUIRED",
+            details={
+                "decision": "DENIED",
+                "reason": "Registered-workspace mutations require an explicit intent.",
+                "required": ["intent", "task_id", "ledger requirements", "lbe preflight PASS"],
+            },
+        )
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise BridgeError(
+            "MUTATION_TASK_REQUIRED",
+            details={
+                "decision": "DENIED",
+                "reason": "Registered-workspace mutations require an existing ledger task contract.",
+                "required": ["intent", "task_id", "ledger requirements", "lbe preflight PASS"],
+            },
+        )
+
+    status = ledger.status(task_id=task_id.strip())
+    tasks = status.get("tasks") or []
+    if len(tasks) != 1:
+        raise BridgeError(
+            "MUTATION_TASK_NOT_FOUND",
+            details={
+                "decision": "DENIED",
+                "task_id": task_id.strip(),
+                "reason": "Mutation task contract is missing or ambiguous.",
+            },
+        )
+    task = tasks[0]
+    if str(task.get("workspace") or "") != workspace.name:
+        raise BridgeError(
+            "MUTATION_TASK_WORKSPACE_MISMATCH",
+            details={"decision": "DENIED", "reason": "Task workspace does not match the execution workspace."},
+        )
+    if str(task.get("intent") or "").strip().lower() != intent.strip().lower():
+        raise BridgeError(
+            "MUTATION_INTENT_MISMATCH",
+            details={"decision": "DENIED", "reason": "Task intent does not match the mutation intent."},
+        )
+    try:
+        requirements = json.loads(str(task.get("requirements_json") or "[]"))
+        evidence = json.loads(str(task.get("evidence_json") or "{}"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        raise BridgeError(
+            "MUTATION_CONTRACT_INVALID",
+            details={"decision": "DENIED", "reason": "Mutation task contract is unreadable."},
+        )
+    if not isinstance(requirements, list) or not requirements or not all(
+        isinstance(item, str) and item.strip() for item in requirements
+    ):
+        raise BridgeError(
+            "MUTATION_REQUIREMENTS_REQUIRED",
+            details={"decision": "DENIED", "reason": "The mutation task must define named requirements."},
+        )
+    if not isinstance(evidence, dict):
+        raise BridgeError(
+            "MUTATION_CONTRACT_INVALID",
+            details={"decision": "DENIED", "reason": "Mutation task evidence must be an object."},
+        )
+
+    preflight = evidence.get("preflight")
+    if not isinstance(preflight, dict) or preflight.get("status") != "PASS":
+        raise BridgeError(
+            "MUTATION_PREFLIGHT_REQUIRED",
+            details={"decision": "DENIED", "reason": "A PASSed LBE preflight is required before mutation."},
+        )
+    if preflight.get("workspace") != workspace.name or str(preflight.get("intent") or "").strip().lower() != intent.strip().lower():
+        raise BridgeError(
+            "MUTATION_PREFLIGHT_MISMATCH",
+            details={"decision": "DENIED", "reason": "LBE preflight workspace or intent does not match the mutation."},
+        )
+    if preflight.get("task_id") != task_id.strip():
+        raise BridgeError(
+            "MUTATION_PREFLIGHT_TASK_MISMATCH",
+            details={"decision": "DENIED", "reason": "LBE preflight task does not match the mutation task."},
+        )
+    embedded_hash = preflight.get("sha256")
+    payload = dict(preflight)
+    payload.pop("sha256", None)
+    actual_hash = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    if not isinstance(embedded_hash, str) or embedded_hash != actual_hash:
+        raise BridgeError(
+            "MUTATION_PREFLIGHT_HASH_INVALID",
+            details={"decision": "DENIED", "reason": "LBE preflight evidence hash is invalid."},
+        )
+
+
 def _failure_class(result: dict[str, Any]) -> str | None:
     if result.get("timed_out"):
         return "timeout"
@@ -1477,23 +1582,38 @@ def _governed_execute(
             recovery=recovery,
             approval=approval_info,
         )
+    receipt_failed = receipt.status is ToolReceiptStatus.FAILED
     _append_journal(config_path, workspace=gate["workspace"], task_id=task_id,
                     argv=(required,), exit_code=None, duration=0,
                     head_before=None, head_after=None,
-                    classification="LBE_" + verdict, error=gate["reason"],
+                    classification=("TOOL_EXECUTION_FAILED" if receipt_failed else "LBE_" + verdict),
+                    error=(receipt.error_message if receipt_failed else gate["reason"]),
                     receipt_id=receipt.receipt_id)
     if receipt.status is not ToolReceiptStatus.EXECUTED:
-        rule_name = assessment.get("violated_rule") or inputs.get("forbidden_rule") or (
-            "lbe-capability-escalation" if verdict == "ESCALATE" else "lbe-authorization-policy"
+        rule_name = (
+            receipt.error_code or "tool-execution-failure"
+            if receipt_failed
+            else assessment.get("violated_rule") or inputs.get("forbidden_rule") or (
+                "lbe-capability-escalation" if verdict == "ESCALATE" else "lbe-authorization-policy"
+            )
         )
-        failure_kind = "authorization-prerequisite" if verdict == "ESCALATE" else "policy-denial"
+        failure_kind = (
+            "tool-execution-failure" if receipt_failed
+            else "authorization-prerequisite" if verdict == "ESCALATE"
+            else "policy-denial"
+        )
         expected = (
-            f"write_allowed permission or Control Center owner approval for operation_id={op_id}"
+            f"registered tool handler to complete successfully for operation_id={op_id}"
+            if receipt_failed
+            else f"write_allowed permission or Control Center owner approval for operation_id={op_id}"
             if verdict == "ESCALATE"
             else f"permitted non-destructive command within workspace '{gate['workspace']}'"
         )
         found = (
-            f"permission={inputs['workspace'].permission}, capability={required}, approval_granted={effective_approval}"
+            f"receipt_status={receipt.status.value}, error_code={receipt.error_code}, "
+            f"error_message={receipt.error_message}"
+            if receipt_failed
+            else f"permission={inputs['workspace'].permission}, capability={required}, approval_granted={effective_approval}"
             if verdict == "ESCALATE"
             else f"argv={list(argv)}, permission={inputs['workspace'].permission}"
         )
@@ -1514,9 +1634,9 @@ def _governed_execute(
                     "decision": verdict,
                     "failure_kind": failure_kind,
                     "rule": rule_name,
-                    "why": why,
+                    "why": receipt.error_message if receipt_failed else why,
                     "recovery": recovery,
-                    "overall_evidence": verdict,
+                    "overall_evidence": "FAILED" if receipt_failed else verdict,
                     "requirement_id": requirement_id,
                 },
             )
@@ -1528,8 +1648,8 @@ def _governed_execute(
                     argv=list(argv),
                     exit_code=None,
                     timed_out=False,
-                    overall_evidence=verdict,
-                    evaluation_status=verdict,
+                    overall_evidence="FAILED" if receipt_failed else verdict,
+                    evaluation_status="FAIL" if receipt_failed else verdict,
                     requirement_status=None,
                     receipt_path=exec_hist["receipt_path"],
                     receipt_sha256=exec_hist["receipt_sha256"],
@@ -1543,8 +1663,8 @@ def _governed_execute(
             "rule": rule_name,
             "rule_id": rule_name,
             "corrective_action": recovery or expected,
-            "reason": why,
-            "why": why,
+            "reason": receipt.error_message if receipt_failed else why,
+            "why": receipt.error_message if receipt_failed else why,
             "recovery": recovery,
             "policy": policy_info,
             "mode_rationale": gate["mode_rationale"],
@@ -1557,6 +1677,7 @@ def _governed_execute(
             "receipt_id": receipt.receipt_id,
             "operation_id": op_id,
             "error_code": receipt.error_code,
+            "receipt_error_message": receipt.error_message,
             "executed": False,
             "exit_code": None,
         }
@@ -1565,7 +1686,8 @@ def _governed_execute(
             details["task_id"] = task_id
             details["ledger_recorded"] = ledger_recorded
         raise BridgeError(
-            f"LBE {verdict} [{failure_kind}] ({rule_name}): {why} | "
+            f"LBE {verdict} [{failure_kind}] ({rule_name}): "
+            f"{receipt.error_message if receipt_failed else why} | "
             f"expected {expected}; found {found} | recovery: {recovery} "
             f"(receipt {receipt.receipt_id}, operation {op_id})",
             details=details,
@@ -2161,6 +2283,14 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
         effective_task_id = request.task_id or f"job-{history.execution_id}"
     else:
         ledger = ProjectLedger(state_dir, config_path=config_path)
+        _validate_registered_mutation_contract(
+            config_path,
+            workspace,
+            request.argv,
+            intent=request.intent,
+            task_id=request.task_id,
+            ledger=ledger,
+        )
         effective_task_id = ledger.resolve_task_id(
             task_id=request.task_id,
             workspace=workspace.name,
@@ -2261,6 +2391,15 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
         effective_task_id = request.task_id or f"job-{history.execution_id}"
     else:
         ledger = ProjectLedger(state_dir, config_path=config_path)
+        for step in request.commands:
+            _validate_registered_mutation_contract(
+                config_path,
+                workspace,
+                step.argv,
+                intent=request.intent,
+                task_id=request.task_id,
+                ledger=ledger,
+            )
         effective_task_id = ledger.resolve_task_id(
             task_id=request.task_id,
             workspace=workspace.name,

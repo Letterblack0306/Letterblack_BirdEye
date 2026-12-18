@@ -183,7 +183,7 @@ def refresh_live_runtime(
 
 BIRDEYE_MCP_INSTRUCTIONS = (
     "BirdEye is the user's shared local MCP gateway for current workspace evidence, governed commands with receipts, and user-configured local Memory, Skills, and knowledge roots.\n"
-    "The single `lbe` tool is the agent-facing LBE Guard Inspector interface: operation=status|profile|evidence|guard inspect registered BirdEye workspaces through BirdEye governance and reuse BirdEye's local search/index; operation=memory exposes MINI LBE memory as historical evidence only. It is read-only and never uses Oracle. Workspace, desktop, browser and image execution is authorized by the same embedded LBE orchestrator; use workspace_run/workspace_run_sequence for governed commands.\n"
+    "The single `lbe` tool is the complete agent-facing LBE interface. Use operation=capabilities to discover the current operation catalog; then use status, context, profile, evidence, guard or memory as applicable. Before any registered-workspace mutation, call lbe operation=context, establish an explicit task contract with ledger_record, and call lbe operation=preflight with workspace, intent and task_id. Mutation execution requires matching intent/task evidence; PASS proves only the recorded preflight evidence and never replaces independent post-change verification. Refresh context or preflight after scope or evidence changes and failures. Memory is historical evidence only. Use workspace_run/workspace_run_sequence for governed commands.\n"
     "For tasks involving the user's local files, repositories, workspaces, history, or commands, discover and use BirdEye tools instead of asking the user to paste or execute what BirdEye can access.\n"
     "Always supply a registered workspace ID or an explicitly configured machine-qualified SSH target. Never guess a workspace or switch machines when a remote target fails.\n"
     "Trust current files and fresh runtime output before Git state, execution receipts, historical Memory, or configured knowledge. Verify effects independently: exit code 0 alone is not proof.\n"
@@ -505,19 +505,23 @@ _LBE_SCHEMA = {
     "name": "lbe",
     "description": (
         "Single agent-facing interface to the embedded LBE Guard Inspector. "
-        "operation=status reports the package, BirdEye root authority and read-only "
-        "historical memory archive; profile, evidence and guard run read-only "
-        "inspections over one enabled BirdEye workspace root through BirdEye "
-        "governance; memory searches the read-only MINI LBE historical snapshot."
+        "Use context at task initiation and preflight before registered-workspace "
+        "mutations. Status reports package/root authority; capabilities expands "
+        "the operation catalog; context returns lifecycle guidance; preflight "
+        "binds intent and task identity to current workspace evidence; profile, "
+        "evidence and guard run read-only inspections; memory searches the "
+        "read-only MINI LBE historical snapshot."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
             "operation": {
                 "type": "string",
-                "enum": ["status", "profile", "evidence", "guard", "memory"],
+                "enum": ["status", "capabilities", "context", "preflight", "profile", "evidence", "guard", "memory"],
             },
             "workspace": {"type": "string"},
+            "intent": {"type": "string", "maxLength": 500},
+            "task_id": {"type": "string", "maxLength": 200},
             "query": {"type": "string"},
             "problem": {"type": "string"},
             "guard_id": {"type": "string"},
@@ -924,7 +928,7 @@ _TOOL_REGISTRY = {
     "memory_message": ("conversation_id", "node_id"),
     "memory_related": ("conversation_id", "node_id", "k"),
     "memory_sources": ("conversation_id", "node_id", "memory_id"),
-    "lbe": ("operation", "workspace", "query", "problem", "guard_id", "max_results", "validation_status", "limit"),
+    "lbe": ("operation", "workspace", "intent", "task_id", "query", "problem", "guard_id", "max_results", "validation_status", "limit"),
     "ledger_status": ("task_id",),
     "ledger_record": ("task_id", "title", "workspace", "owner", "intent", "requirements", "evidence"),
     "ledger_owed": ("action", "task_id", "owed_id", "area", "description", "evidence"),

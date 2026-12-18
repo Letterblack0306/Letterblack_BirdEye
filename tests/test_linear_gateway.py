@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 from source.mcp import mcp_server
@@ -18,6 +21,15 @@ class LinearGatewayTests(unittest.TestCase):
             r=mcp_server.invoke("linear_status",{})
             self.assertNotIn("do-not-reveal",str(r))
             self.assertTrue(r["credential_usable"])
+    def test_reads_systemd_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, linear_gateway.SYSTEMD_CREDENTIAL_NAME).write_text("linear-test-token", encoding="utf-8")
+            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory}):
+                self.assertEqual(linear_gateway._key(), "linear-test-token")
+                status = mcp_server.invoke("linear_status", {})
+                self.assertTrue(status["credential_stored"])
+                self.assertTrue(status["credential_usable"])
+                self.assertEqual(status["authentication"], "systemd credential")
     def test_query_parameterized(self):
         with patch.object(linear_gateway,"_request",return_value={"ok":True,"data":{}}) as stub:
             r=mcp_server.invoke("linear_search_issues",{"query":"a\"bad", "limit":25})

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -176,6 +177,104 @@ def test_lbe_evidence_search_uses_birdeye_index_callback(
             "verify_freshness": True,
         }
     ]
+
+
+def test_lbe_lifecycle_context_is_bounded_and_available(tmp_path, monkeypatch):
+    from source.mcp import mcp_server
+
+    ctx = _context(tmp_path)
+    monkeypatch.setattr(integration, "_load_context", lambda: ctx)
+    monkeypatch.setattr(integration, "inspect_file", lambda _ctx, path: {"content": ""})
+
+    result = integration.lbe_lifecycle_context("project", "Implement and verify lifecycle guidance")
+
+    assert result["ok"] is True
+    assert result["workspace"] == "project"
+    assert result["intent"] == "Implement and verify lifecycle guidance"
+    assert result["read_only"] is True
+    assert set(result["lifecycle"]) == {
+        "task_initiation",
+        "investigation",
+        "planning",
+        "pre_execution",
+        "during_execution",
+        "after_execution",
+        "failure_recovery",
+        "completion",
+    }
+    assert mcp_server.validate_tool_arguments(
+        "lbe",
+        {"operation": "context", "workspace": "project", "intent": "Implement and verify lifecycle guidance"},
+    ) == []
+    assert "lbe operation=context" in mcp_server.BIRDEYE_MCP_INSTRUCTIONS
+
+
+def test_registered_mutation_requires_intent(tmp_path):
+    from source.workspace import workspace_bridge
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        '{"roots":[{"id":"project","class":"workspace","permission":"write_allowed","path":"'
+        + str(tmp_path / "project").replace("\\", "\\\\")
+        + '"}]}',
+        encoding="utf-8",
+    )
+    root = tmp_path / "project"
+    root.mkdir()
+    workspace = workspace_bridge.Workspace(
+        name="project",
+        path=root,
+        permission="write_allowed",
+        git_enabled=False,
+        machine="",
+        registered=True,
+        allow_external_paths=False,
+    )
+
+    class Ledger:
+        pass
+
+    with pytest.raises(workspace_bridge.BridgeError, match="MUTATION_INTENT_REQUIRED"):
+        workspace_bridge._validate_registered_mutation_contract(
+            cfg,
+            workspace,
+            (sys.executable, "-c", "print('change')"),
+            intent=None,
+            task_id=None,
+            ledger=Ledger(),
+        )
+
+
+def test_lbe_preflight_is_bound_to_workspace_intent_and_task(tmp_path, monkeypatch):
+    ctx = _context(tmp_path)
+    monkeypatch.setattr(integration, "_load_context", lambda: ctx)
+    monkeypatch.setattr(integration, "inspect_file", lambda _ctx, path: {"content": ""})
+    monkeypatch.setattr(
+        integration,
+        "lbe_evidence_search",
+        lambda workspace, query, max_results=10: {
+            "ok": True,
+            "evidence_package": {
+                "workspace": workspace,
+                "query": query,
+                "current_workspace_evidence": [],
+            },
+        },
+    )
+
+    result = integration.lbe_preflight(
+        "project",
+        "implement lifecycle enforcement",
+        "task-lifecycle-1",
+    )
+
+    assert result["ok"] is True
+    preflight = result["preflight"]
+    assert preflight["status"] == "PASS"
+    assert preflight["workspace"] == "project"
+    assert preflight["intent"] == "implement lifecycle enforcement"
+    assert preflight["task_id"] == "task-lifecycle-1"
+    assert len(preflight["sha256"]) == 64
 
 
 def test_single_lbe_tool_is_registered_and_unconfigured_roots_fail_closed(
