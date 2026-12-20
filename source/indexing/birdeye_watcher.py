@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 import sys
 import time
 import uuid
@@ -140,6 +141,7 @@ class _IndexHandler(FileSystemEventHandler):
         self.ctx = ctx
         self.run_id = run_id
         self.roots = ctx.roots
+        self._last_stat: dict[str, tuple[int, int]] = {}
 
     def _resolve(self, path: str):
         resolved = Path(path).resolve()
@@ -177,6 +179,15 @@ class _IndexHandler(FileSystemEventHandler):
         virtual = _virtual(root, relative)
         if not _governed(self.ctx, root, relative, virtual):
             return
+        # Coalesce duplicate inotify/watchdog modified events with identical size+mtime_ns.
+        try:
+            st = Path(target).stat()
+            sig = (int(st.st_size), int(st.st_mtime_ns))
+            if self._last_stat.get(target) == sig:
+                return
+            self._last_stat[target] = sig
+        except OSError:
+            pass
         try:
             result = agent.index_file_event(
                 self.ctx, root, Path(target), virtual, run_id=self.run_id
@@ -200,6 +211,7 @@ class _IndexHandler(FileSystemEventHandler):
             is_generated_workspace_path(relative) or _is_transient_skills_artifact(relative, Path(src_path))
         ):
             return
+        self._last_stat.pop(src_path, None)
         virtual = _virtual(root, relative)
         try:
             result = agent.index_file_event(
@@ -220,8 +232,39 @@ class _IndexHandler(FileSystemEventHandler):
         """Keep the EYES query projection current by replaying the canonical ledger."""
         try:
             if root.root_class == "memory":
-                from source.indexing.eye_query import path as eye_path, project_pending_changes
-                if eye_path("memory", "query", 1).is_file():
+                from source.indexing.eye_query import _memory_root, path as eye_path, project_pending_changes
+                query_db = eye_path("memory", "query", 1)
+                if query_db.is_file():
+                    # Fast O(1) watermark check: avoid full _memory_inputs() stat/stamp walk
+                    # when no canonical memory change generation is pending and remote sources
+                    # suppress stamp-based full rebuilds.
+                    data_db = eye_path("memory", "data", 1)
+                    if data_db.is_file():
+                        try:
+                            dcon = sqlite3.connect(data_db.as_uri() + "?mode=ro", uri=True, timeout=5)
+                            try:
+                                row = dcon.execute("SELECT value FROM meta WHERE key='canonical_generation'").fetchone()
+                                canonical_gen = int(row[0]) if row else 0
+                            finally:
+                                dcon.close()
+                            qcon = sqlite3.connect(query_db.as_uri() + "?mode=ro", uri=True, timeout=5)
+                            try:
+                                arow = qcon.execute("SELECT value FROM meta WHERE key='applied_generation'").fetchone()
+                                applied_gen = int(arow[0]) if arow else 0
+                                has_rows = qcon.execute("SELECT 1 FROM embeddings WHERE namespace='memory' LIMIT 1").fetchone() is not None
+                            finally:
+                                qcon.close()
+                            if has_rows and canonical_gen <= applied_gen:
+                                mroot = _memory_root()
+                                has_remote = bool(mroot and any(
+                                    isinstance(s, dict) and s.get("enabled", True)
+                                    and str(s.get("machine") or "").lower() not in ("", "local", "oracle")
+                                    for s in (mroot.get("sources") or [])
+                                ))
+                                if has_remote:
+                                    return
+                        except (OSError, ValueError, sqlite3.Error):
+                            pass
                     result = project_pending_changes("memory")
                     if result.get("ok") is not True:
                         print(f"[eye] memory projection reported failure for {virtual}: {result.get('error', 'unknown')}", file=sys.stderr, flush=True)
