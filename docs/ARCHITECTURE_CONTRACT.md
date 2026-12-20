@@ -110,3 +110,10 @@ allow, deny, escalate and two-step sequence receipts; full suite 200 passed.
 "Oracle owns the canonical projection" is retained as a deferred requirement, and
 the recovered `oracle_index_sync.py` is present for reconciliation but is not
 accepted or wired.
+
+
+## Investigation reconciliation — 2026-12-20
+
+Owner authority: Oracle canonical provider; MAIN and MINI independent execution endpoints with machine-local dependencies and mutable state. BirdEye, standalone LBE and Brew remain independent. Embedded LBE inspection is optional; regular BirdEye policy governs execution; agent owns reasoning and recovery. Registration/indexing is not a universal prerequisite. Preserve existing Command Runner, EYES canonical projection, ledger and receipt mechanisms. Shared source does not authorize shared SQLite WAL state. Historical local-only statements are superseded where conflicting. Original plan remains historical authority: ../Plan/02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT.md. Project Memory records 46fcad83ca34ddc93ec0ba1538c9737c138af12e72e074ca7765228ef46c8d59 (original), e1a7e1af7e97d15017700f522b63f56ac9cac06aa919b82a94ba78c8fe772f57 (Dec 16), 12a2da8a7177e58b387f5e7fcca3fccd70448ebe623b7b041e333094ea6b4bf4 (Dec 18 entry), 1358c023e1b229776c40cc2aaf892038cf8237a60c4aa649f12e1a7af888e3b3 (reconciliation) establish intent, not runtime proof.
+
+Source ownership: http_mcp_server.py transport; source/mcp/mcp_server.py dispatch; source/workspace/workspace_bridge.py execution; source/adapters/machine_ssh_target.py remote routing; source/core/project_ledger.py lifecycle; source/evidence/execution_evidence.py receipts; lbe_system/integration.py embedded inspection; agent.py and source/indexing/ EYES; source/control/control_center_api.py registry synchronization. Domain EYES config can override/fallback to main config; derived indexes are not canonical source. Integration adapters have distinct paths; reconcile policy rather than assume uniform dispatch. Preserve LoopTool migration exclusion. No duplicate controller, receipt resolver, knowledge store, mount or service justified.

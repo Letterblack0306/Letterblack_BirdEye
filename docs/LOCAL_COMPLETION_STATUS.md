@@ -869,3 +869,12 @@ production TaskOwnerEd25519 approval, independent production runtime acceptance,
 and the historical E2E failures remain open. verify.py --refresh and verify.py
 were rerun after this entry; the final Shared source SHA-256 is recorded in the
 Desktop handoff. No commit, tag, push, or Oracle mutation was made.
+
+
+## Phase 03 continuation — 2026-12-20
+
+Completed: recovered original architecture, Dec 16 ground plan, Dec 18 agent-entry and reconciliation, historical assessment; inspected committed source and current canonical identity/diff. Prior acquisition failures: BirdEye MCP timeout, Desktop Commander registered device offline, local connector SSE probe HTTP 429; these are access-route observations, not proof of subsystem failure. GitHub source and Project Memory recovered independent branches. Current BirdEye access recovered: bird-20261220-121440-ea868cf5, receipt /srv/Birdeye_MCP/state/executions/bird-20261220-121440-ea868cf5/receipt.json, SHA f4bd38ea79e07ab3a674597caf6fa4ba8cd47f7448df63142a260701a6da7d91. Before/after diff hash 2f74731b4318d0de4395b3f85b1e41f0c585c8c3c95e32fdf741db596b237420, 55 preexisting paths unchanged. Remote master matched HEAD; index initially empty. All three documentation targets already modified; preserve preexisting edits separately from investigation addenda.
+
+Disproved assumptions: execution_events table required; empty search implies failure; different component revisions imply drift; registration mandatory for all execution; old A09 indexing failure was test sequence (see historical correction); successful command implies accepted outcome. Rejected solutions: duplicate resolver/schema helper, new search scope/mount, blanket permission expansion, new controller, replacing ledger or receipt system. See CURRENT_STATUS.md RC-01–08 and ARCHITECTURE_CONTRACT.md reconciliation.
+
+Open: isolated ledger tests (unrelated success, associated success, failed/partial, replay, completion/publication and continuation persisted states); deployed loaded-source parity; state root /srv/Birdeye_MCP/state vs current/state resolver/env and consumers; positive eligible workspace search; Command Runner stage timings; GPT-K effective configuration; agent-entry delivery and recovery; WireGuard/IKEv2/SMB/SSH consumer and recovery provenance. Preserve all original requirements. No production code changes, restart or deployment authorized. Documentation commit is not runtime acceptance. Verify retrieval after synchronization; do not claim success from Git alone.
