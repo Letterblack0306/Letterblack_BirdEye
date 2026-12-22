@@ -40,7 +40,7 @@ def isolated_auth_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "issuer_url": "http://127.0.0.1:8766",
         "resource_url": "http://127.0.0.1:8766/mcp",
     })
-    store.set_user_passphrase("owner", "owner-super-secret-pass")
+    store.set_user_passphrase("owner", "pass")
     monkeypatch.setattr(auth_manager, "_AUTH_STORE", store)
     monkeypatch.setattr(control_center_api, "STATE", state_dir)
     monkeypatch.delenv("BIRDEYE_HTTP_TOKEN", raising=False)
@@ -123,7 +123,7 @@ async def test_oauth_pkce_full_flow_requires_real_owner_approval(isolated_auth_a
         # 7. Valid owner passphrase approves and redirects with single-use authorization code
         good_approve = await client.post(
             "/oauth/consent",
-            data={"request_id": req_id, "username": "owner", "secret": "owner-super-secret-pass", "decision": "approve"},
+            data={"request_id": req_id, "username": "owner", "secret": "pass", "decision": "approve"},
             follow_redirects=False,
         )
         assert good_approve.status_code == 302
@@ -352,7 +352,7 @@ async def test_pre_registered_gemini_bariar_client_via_oauth_prefix_routes(isola
 
         approve = await client.post(
             "/oauth/consent",
-            data={"request_id": req_id, "username": "owner", "secret": "owner-super-secret-pass", "decision": "approve"},
+            data={"request_id": req_id, "username": "owner", "secret": "pass", "decision": "approve"},
             follow_redirects=False,
         )
         assert approve.status_code == 302

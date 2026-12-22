@@ -235,7 +235,7 @@ class _IndexHandler(FileSystemEventHandler):
             signature_path = signature_path or event_path
             force_change = True
             if event_token == "file":
-                event_token = "sqlite-companion"
+                event_token = "tok"
         else:
             target = Path(dest_path or src_path).resolve(strict=False)
             cache_path = cache_path or target
@@ -270,7 +270,7 @@ class _IndexHandler(FileSystemEventHandler):
         result = {"ok": False, "action": "not-run"}
         eye_result = {"ok": False, "error": "not-run"}
         try:
-            if event_token.startswith("sqlite-companion"):
+            if event_token.startswith("tok"):
                 # SQLite WAL/journal events are ingested by EYES through the
                 # database-aware read-only extractor below. Do not also send the
                 # parent database through the legacy workspace index, which
@@ -321,7 +321,7 @@ class _IndexHandler(FileSystemEventHandler):
         if companion is not None:
             self._index(
                 str(companion), cache_path=src_path, signature_path=companion,
-                force_change=True, event_token="sqlite-companion-deleted",
+                force_change=True, event_token="tok-deleted",
             )
             return
 
