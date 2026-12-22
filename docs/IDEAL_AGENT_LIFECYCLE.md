@@ -136,16 +136,16 @@ A continuity record includes original intent, current scope, previous decisions,
 
 ## 11. Test environment and integration lifecycle
 
-Flow when runtime/service/DB/packaging/UI behaviour is being changed:
+Effect-driven flow when an operation can mutate live service behaviour, persistent state, packaging or shared UI:
 
 1. **Canonical workspace** — Inspect actual source, runtime and dependencies.
 2. **Isolated test environment** — Reproduce, investigate, implement and retest in an isolated temp state root / port / venv without mutating production state.
-3. **Test acceptance** — Verify the correction and relevant regressions.
+3. **Test acceptance** — Verify the correction, relevant regressions and proof that production state remained unaffected.
 4. **Canonical integration** — Integrate the verified correction without unrelated changes.
 5. **Installed runtime acceptance** — Verify actual behaviour in the intended installed environment.
 6. **Test cleanup** — Remove temporary artifacts and preserve evidence.
 
-**When isolation is required:** Read-only inspection, documentation edits and unit tests with isolated fixtures run directly in the canonical workspace; changes affecting live services, persistent state DBs, packaging or UI must be verified in an isolated test environment before canonical integration and live runtime acceptance, with verification that production state remained unaffected.
+**Effect-driven isolation rule:** Select isolation based on actual potential side effects, not rigid file categories. Operations with no live-runtime or persistent-state side effects (read-only inspection, isolated-fixture unit tests, non-runtime docs) run directly in the canonical workspace; operations that can alter live services, persistent state DBs, packaging or shared UI are verified in an isolated test environment first, proving production state remains unaffected before canonical integration and live runtime acceptance.
 
 **Existing references (MINI `C:\Agents-Memory-Tool-v6-integration`):**
 - Application-specific PTY/visual runbook acceptance harness: `Design_User\Letterblack LBE — Terminal Interface\Build\acceptance\` (`runbook_gate.py`, `visual_acceptance.py`, `headless_check.py`).

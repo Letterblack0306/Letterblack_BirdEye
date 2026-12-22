@@ -1514,38 +1514,39 @@ def _governed_execute(
                 meta_pairs.append(("policy_sha256", str(recorded_approval_sha)))
             approval_meta = tuple(meta_pairs)
     effective_approval = bool(approval_granted or owner_approved)
-    _PENDING_HANDLERS[op_id] = handler
+    with _ORCHESTRATOR_LOCK:
+        _PENDING_HANDLERS[op_id] = handler
     try:
-        with _ORCHESTRATOR_LOCK:
-            receipt = orchestrator.invoke(
-                ToolRequest(
-                    operation_id=op_id,
-                    tool_id=tool_id,
-                    arguments={"argv": list(argv), "timeout_seconds": timeout_seconds},
-                    context=ToolExecutionContext(
-                        mode_decision=inputs["mode"],
-                        workspace_id=inputs["workspace"].name,
-                        workspace_root=inputs["workspace"].path,
-                        configured_root_id=inputs["workspace"].name,
-                        explicitly_forbidden=inputs["explicitly_forbidden"],
-                        intent_scope_conflict=inputs["intent_scope_conflict"],
-                        destructive=inputs["dangerous"],
-                        task_id=task_id,
-                        approval_granted=effective_approval,
-                        workspace_permission=inputs["workspace"].permission,
-                        policy_path=inputs["policy_path"],
-                        policy_sha256=inputs["policy_sha256"],
-                        policy_mode=inputs["policy_mode"],
-                        classification=inputs["classification"],
-                        evaluated_boundaries=tuple(inputs["boundary_checks"].items()),
-                        forbidden_rule=inputs["forbidden_rule"],
-                        approval_metadata=approval_meta,
-                        stale_approval_policy_sha256=stale_approval_sha,
-                    ),
-                )
+        receipt = orchestrator.invoke(
+            ToolRequest(
+                operation_id=op_id,
+                tool_id=tool_id,
+                arguments={"argv": list(argv), "timeout_seconds": timeout_seconds},
+                context=ToolExecutionContext(
+                    mode_decision=inputs["mode"],
+                    workspace_id=inputs["workspace"].name,
+                    workspace_root=inputs["workspace"].path,
+                    configured_root_id=inputs["workspace"].name,
+                    explicitly_forbidden=inputs["explicitly_forbidden"],
+                    intent_scope_conflict=inputs["intent_scope_conflict"],
+                    destructive=inputs["dangerous"],
+                    task_id=task_id,
+                    approval_granted=effective_approval,
+                    workspace_permission=inputs["workspace"].permission,
+                    policy_path=inputs["policy_path"],
+                    policy_sha256=inputs["policy_sha256"],
+                    policy_mode=inputs["policy_mode"],
+                    classification=inputs["classification"],
+                    evaluated_boundaries=tuple(inputs["boundary_checks"].items()),
+                    forbidden_rule=inputs["forbidden_rule"],
+                    approval_metadata=approval_meta,
+                    stale_approval_policy_sha256=stale_approval_sha,
+                ),
             )
+        )
     finally:
-        _PENDING_HANDLERS.pop(op_id, None)
+        with _ORCHESTRATOR_LOCK:
+            _PENDING_HANDLERS.pop(op_id, None)
     approval_consumed = False
     if owner_approved and receipt.status is ToolReceiptStatus.EXECUTED:
         approval_consumed = _consume_owner_approval(op_id, config_path)
@@ -1846,37 +1847,38 @@ def governed_tool_invoke(
                 meta_pairs.append(("policy_sha256", str(recorded_approval_sha)))
             approval_meta = tuple(meta_pairs)
     effective_approval = bool(approval_granted or owner_approved)
-    _PENDING_HANDLERS[op_id] = handler
+    with _ORCHESTRATOR_LOCK:
+        _PENDING_HANDLERS[op_id] = handler
     try:
-        with _ORCHESTRATOR_LOCK:
-            receipt = orchestrator.invoke(
-                ToolRequest(
-                    operation_id=op_id,
-                    tool_id=tool_id,
-                    arguments=dict(arguments),
-                    context=ToolExecutionContext(
-                        mode_decision=mode,
-                        workspace_id=workspace_id,
-                        workspace_root=root,
-                        configured_root_id=workspace_id,
-                        explicitly_forbidden=explicitly_forbidden,
-                        destructive=destructive,
-                        task_id=task_id,
-                        approval_granted=effective_approval,
-                        workspace_permission="write_allowed" if writable else "read_only",
-                        policy_path=policy_snapshot["path"],
-                        policy_sha256=policy_snapshot["sha256"],
-                        policy_mode="boundary-only",
-                        classification="read_only" if capability == "inspect" else "mutation",
-                        evaluated_boundaries=tuple(tool_boundaries.items()),
-                        forbidden_rule=forbidden_rule,
-                        approval_metadata=approval_meta,
-                        stale_approval_policy_sha256=stale_approval_sha,
-                    ),
-                )
+        receipt = orchestrator.invoke(
+            ToolRequest(
+                operation_id=op_id,
+                tool_id=tool_id,
+                arguments=dict(arguments),
+                context=ToolExecutionContext(
+                    mode_decision=mode,
+                    workspace_id=workspace_id,
+                    workspace_root=root,
+                    configured_root_id=workspace_id,
+                    explicitly_forbidden=explicitly_forbidden,
+                    destructive=destructive,
+                    task_id=task_id,
+                    approval_granted=effective_approval,
+                    workspace_permission="write_allowed" if writable else "read_only",
+                    policy_path=policy_snapshot["path"],
+                    policy_sha256=policy_snapshot["sha256"],
+                    policy_mode="boundary-only",
+                    classification="read_only" if capability == "inspect" else "mutation",
+                    evaluated_boundaries=tuple(tool_boundaries.items()),
+                    forbidden_rule=forbidden_rule,
+                    approval_metadata=approval_meta,
+                    stale_approval_policy_sha256=stale_approval_sha,
+                ),
             )
+        )
     finally:
-        _PENDING_HANDLERS.pop(op_id, None)
+        with _ORCHESTRATOR_LOCK:
+            _PENDING_HANDLERS.pop(op_id, None)
     approval_consumed = False
     if owner_approved and receipt.status is ToolReceiptStatus.EXECUTED:
         approval_consumed = _consume_owner_approval(op_id, config_path)

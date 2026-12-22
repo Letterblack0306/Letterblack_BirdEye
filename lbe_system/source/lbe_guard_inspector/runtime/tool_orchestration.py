@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping, Protocol
 import hashlib
 import shutil
 import sqlite3
+import threading
 import uuid
 
 import agent as _agent_module
@@ -444,100 +445,104 @@ class GovernedToolOrchestrator:
         self._state_db = Path(state_db).expanduser().resolve() if state_db is not None else None
         self._receipts: dict[str, ToolReceipt] = {}
         self._requests: dict[str, ToolRequest] = {}
+        self._lock = threading.RLock()
 
     def invoke(self, request: ToolRequest) -> ToolReceipt:
         if not isinstance(request, ToolRequest):
             raise TypeError("request must be ToolRequest")
-        prior = self._receipts.get(request.operation_id)
-        if prior is not None:
-            prior_policy_sha = (
-                prior.authorization.policy_sha256
-                if prior.authorization is not None
-                else None
-            )
-            policy_changed = (
-                prior.status is not ToolReceiptStatus.EXECUTED
-                and request.context.policy_sha256 is not None
-                and prior_policy_sha != request.context.policy_sha256
-            )
-            if policy_changed:
-                self._requests[request.operation_id] = request
-            elif prior.status is not ToolReceiptStatus.ESCALATED or not request.context.approval_granted:
-                return prior
-            else:
-                original = self._requests.get(request.operation_id)
-                if original is None or not _same_operation_request(original, request):
+        with self._lock:
+            prior = self._receipts.get(request.operation_id)
+            if prior is not None:
+                prior_policy_sha = (
+                    prior.authorization.policy_sha256
+                    if prior.authorization is not None
+                    else None
+                )
+                policy_changed = (
+                    prior.status is not ToolReceiptStatus.EXECUTED
+                    and request.context.policy_sha256 is not None
+                    and prior_policy_sha != request.context.policy_sha256
+                )
+                if policy_changed:
+                    self._requests[request.operation_id] = request
+                elif prior.status is not ToolReceiptStatus.ESCALATED or not request.context.approval_granted:
                     return prior
-        else:
-            self._requests[request.operation_id] = request
+                else:
+                    original = self._requests.get(request.operation_id)
+                    if original is None or not _same_operation_request(original, request):
+                        return prior
+            else:
+                self._requests[request.operation_id] = request
 
-        registered = self._registry.get(request.tool_id)
-        if registered is None:
-            return self._remember(ToolReceipt(
-                operation_id=request.operation_id,
-                tool_id=request.tool_id,
-                status=ToolReceiptStatus.FAILED,
-                authorization=None,
-                error_code="UNREGISTERED_TOOL",
-                error_message=f"tool is not registered: {request.tool_id}",
-            ))
+            registered = self._registry.get(request.tool_id)
+            if registered is None:
+                return self._remember(ToolReceipt(
+                    operation_id=request.operation_id,
+                    tool_id=request.tool_id,
+                    status=ToolReceiptStatus.FAILED,
+                    authorization=None,
+                    error_code="UNREGISTERED_TOOL",
+                    error_message=f"tool is not registered: {request.tool_id}",
+                ))
 
-        argument_error = _validate_arguments(registered.spec, request.arguments)
-        if argument_error is not None:
-            return self._remember(ToolReceipt(
-                operation_id=request.operation_id,
-                tool_id=request.tool_id,
-                status=ToolReceiptStatus.FAILED,
-                authorization=None,
-                error_code="INVALID_TOOL_ARGUMENTS",
-                error_message=argument_error,
-            ))
+            argument_error = _validate_arguments(registered.spec, request.arguments)
+            if argument_error is not None:
+                return self._remember(ToolReceipt(
+                    operation_id=request.operation_id,
+                    tool_id=request.tool_id,
+                    status=ToolReceiptStatus.FAILED,
+                    authorization=None,
+                    error_code="INVALID_TOOL_ARGUMENTS",
+                    error_message=argument_error,
+                ))
 
-        context = request.context
-        authorization = self._authorization_resolver(AuthorizationRequest(
-            mode_decision=context.mode_decision,
-            capability=registered.spec.capability,
-            within_workspace_scope=context.within_workspace_scope,
-            explicitly_forbidden=context.explicitly_forbidden,
-            destructive=context.destructive,
-            destructive_authorized=context.destructive_authorized,
-            persistent_policy_change=context.persistent_policy_change,
-            persistent_policy_authorized=context.persistent_policy_authorized,
-            intent_scope_conflict=context.intent_scope_conflict,
-            approval_granted=context.approval_granted,
-            operation_id=request.operation_id,
-            workspace_id=context.workspace_id,
-            workspace_root=str(context.workspace_root),
-            workspace_permission=context.workspace_permission,
-            policy_path=context.policy_path,
-            policy_sha256=context.policy_sha256,
-            policy_mode=context.policy_mode,
-            classification=context.classification,
-            evaluated_boundaries=context.evaluated_boundaries,
-            forbidden_rule=context.forbidden_rule,
-            approval_metadata=context.approval_metadata,
-            stale_approval_policy_sha256=context.stale_approval_policy_sha256,
-        ))
-        if authorization.verdict is AuthorizationVerdict.DENY:
-            return self._remember(ToolReceipt(
+            context = request.context
+            authorization = self._authorization_resolver(AuthorizationRequest(
+                mode_decision=context.mode_decision,
+                capability=registered.spec.capability,
+                within_workspace_scope=context.within_workspace_scope,
+                explicitly_forbidden=context.explicitly_forbidden,
+                destructive=context.destructive,
+                destructive_authorized=context.destructive_authorized,
+                persistent_policy_change=context.persistent_policy_change,
+                persistent_policy_authorized=context.persistent_policy_authorized,
+                intent_scope_conflict=context.intent_scope_conflict,
+                approval_granted=context.approval_granted,
                 operation_id=request.operation_id,
-                tool_id=request.tool_id,
-                status=ToolReceiptStatus.DENIED,
-                authorization=authorization,
-                error_code="AUTHORIZATION_DENIED",
-                error_message=authorization.rationale,
+                workspace_id=context.workspace_id,
+                workspace_root=str(context.workspace_root),
+                workspace_permission=context.workspace_permission,
+                policy_path=context.policy_path,
+                policy_sha256=context.policy_sha256,
+                policy_mode=context.policy_mode,
+                classification=context.classification,
+                evaluated_boundaries=context.evaluated_boundaries,
+                forbidden_rule=context.forbidden_rule,
+                approval_metadata=context.approval_metadata,
+                stale_approval_policy_sha256=context.stale_approval_policy_sha256,
             ))
-        if authorization.verdict is AuthorizationVerdict.ESCALATE:
-            return self._remember(ToolReceipt(
-                operation_id=request.operation_id,
-                tool_id=request.tool_id,
-                status=ToolReceiptStatus.ESCALATED,
-                authorization=authorization,
-                error_code="AUTHORIZATION_REQUIRED",
-                error_message=authorization.rationale,
-            ))
+            if authorization.verdict is AuthorizationVerdict.DENY:
+                return self._remember(ToolReceipt(
+                    operation_id=request.operation_id,
+                    tool_id=request.tool_id,
+                    status=ToolReceiptStatus.DENIED,
+                    authorization=authorization,
+                    error_code="AUTHORIZATION_DENIED",
+                    error_message=authorization.rationale,
+                ))
+            if authorization.verdict is AuthorizationVerdict.ESCALATE:
+                return self._remember(ToolReceipt(
+                    operation_id=request.operation_id,
+                    tool_id=request.tool_id,
+                    status=ToolReceiptStatus.ESCALATED,
+                    authorization=authorization,
+                    error_code="AUTHORIZATION_REQUIRED",
+                    error_message=authorization.rationale,
+                ))
+            usage_snapshot = self.cumulative_mutation_usage(context=request.context)
 
-        ledger_token = _ACTIVE_MUTATION_LEDGER.set(self.cumulative_mutation_usage(context=request.context))
+        # Execute the tool handler outside self._lock so concurrent operations do not stall each other.
+        ledger_token = _ACTIVE_MUTATION_LEDGER.set(usage_snapshot)
         db_token = _ACTIVE_MUTATION_DB.set(self._state_db)
         try:
             result = registered.handler(request)
@@ -574,7 +579,9 @@ class GovernedToolOrchestrator:
                 return durable_paths, durable_bytes
         changed_paths: set[str] = set()
         total_bytes = 0
-        for receipt in self._receipts.values():
+        with self._lock:
+            receipts_snapshot = list(self._receipts.values())
+        for receipt in receipts_snapshot:
             if receipt.status is not ToolReceiptStatus.EXECUTED:
                 continue
             registered = self._registry.get(receipt.tool_id)
@@ -590,10 +597,12 @@ class GovernedToolOrchestrator:
         return frozenset(changed_paths), total_bytes
 
     def receipt(self, operation_id: str) -> ToolReceipt | None:
-        return self._receipts.get(operation_id)
+        with self._lock:
+            return self._receipts.get(operation_id)
 
     def _remember(self, receipt: ToolReceipt) -> ToolReceipt:
-        self._receipts[receipt.operation_id] = receipt
+        with self._lock:
+            self._receipts[receipt.operation_id] = receipt
         return receipt
 
 
