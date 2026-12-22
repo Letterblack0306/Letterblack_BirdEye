@@ -91,8 +91,10 @@ def _invoke_tool(
         wrapped["agreement_receipt"] = receipt
         return wrapped
     raw = loops.invoke(name, arguments) if is_loop else bird.invoke(name, arguments)
-    authority = raw.get("authority") or {}
-    layers = raw.get("lifecycle_layers") or {}
+    raw_authority = raw.get("authority")
+    authority = raw_authority if isinstance(raw_authority, dict) else {}
+    raw_layers = raw.get("lifecycle_layers")
+    layers = raw_layers if isinstance(raw_layers, dict) else {}
     denied = authority.get("decision") == "DENY" or layers.get("authorization") == "DENY"
     decision = "DENY" if denied else "ALLOW"
     receipt = _agreement_enforcement_receipt(name, arguments, principal, decision, authority.get("reason") if denied else None)
