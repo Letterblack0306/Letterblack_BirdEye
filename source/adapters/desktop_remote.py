@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 import sys
 from source.adapters.machine_ssh_target import _route, run_ssh_program
+from source.adapters.windows_runtime_sync import REMOTE_RESOLVE_SNIPPET
 
 ROOT = Path(__file__).resolve().parents[2]
-REMOTE = r'''
+REMOTE = REMOTE_RESOLVE_SNIPPET + r'''
 import os, subprocess, json
 from pathlib import Path
-exe = Path(os.environ.get("BIRDEYE_DESKTOP_EXE") or Path.home() / "BirdEyeDesktop" / "Desktop.exe")
-if not exe.is_file():
+exe, _bridge = _resolve_windows_runtime(birdeye_root)
+if exe is None:
     return {"ok":False, "error":"Desktop adapter is not installed on this target"}
 def call(*args):
     proc = subprocess.run([str(exe), *map(str,args)], capture_output=True, timeout=20,
@@ -58,10 +59,11 @@ def execute(params, output=None):
     mode = "full" if params.get("force_full") else params.get("mode","full")
     width = params.get("max_width",1280)
     display = params.get("display",0)
-    if not 100 <= width <= 1920 or display < 0:
-        raise ValueError("Width must be 100..1920 and display nonnegative")
-    fields = (action,display,width,mode,params.get("x"),params.get("y"),params.get("button","left"),params.get("text"))
-    body = "action,display,width,mode,x,y,button,text = " + ascii(fields) + "\n" + REMOTE
+    if not 64 <= width <= 1920 or display < 0:
+        raise ValueError("Width must be 64..1920 and display nonnegative")
+    birdeye_root = str(route[1].get("birdeye_root") or "") if isinstance(route[1], dict) else ""
+    fields = (action,display,width,mode,params.get("x"),params.get("y"),params.get("button","left"),params.get("text"),birdeye_root)
+    body = "action,display,width,mode,x,y,button,text,birdeye_root = " + ascii(fields) + "\n" + REMOTE
     reply = run_ssh_program(route[1],body,timeout=30)
     if not reply.get("ok"):
         return reply

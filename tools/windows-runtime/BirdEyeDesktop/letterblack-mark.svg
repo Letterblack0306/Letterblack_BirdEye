@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" role="img" aria-labelledby="title desc">
+<title id="title">Letterblack LBE mark</title><desc id="desc">Pale square frame with two inward-facing brackets and a central crimson bar</desc>
+<rect x="10" y="10" width="280" height="280" rx="12" fill="#0d0e12" stroke="#374151" stroke-width="4"/>
+<rect x="42" y="42" width="216" height="216" rx="6" fill="none" stroke="#e8edf2" stroke-width="14"/>
+<path d="M122 96 H98 V204 H122" fill="none" stroke="#e8edf2" stroke-width="16" stroke-linecap="square"/>
+<path d="M178 96 H202 V204 H178" fill="none" stroke="#e8edf2" stroke-width="16" stroke-linecap="square"/>
+<rect x="142" y="90" width="16" height="120" fill="#d94a4a"/>
+</svg>

@@ -1,0 +1,12 @@
+{
+  "package": "Windows-Puppeteer-Command-Bridge",
+  "version": "1.0.0",
+  "platform": "Windows 10/11",
+  "node": ">=22",
+  "puppeteerCore": "25.5.0",
+  "browserEndpointDefault": "http://127.0.0.1:9222",
+  "browserProfileDefault": "%LOCALAPPDATA%\\BirdEyePuppeteer\\ChromeProfile",
+  "networkListener": false,
+  "uploadsData": false,
+  "includesSecrets": false
+}

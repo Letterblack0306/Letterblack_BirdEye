@@ -34,6 +34,10 @@ authority/
 .skills/
 .venv/
 .pytest_cache/
+node_modules/
+tools/windows-runtime/*/artifacts/
+tools/windows-runtime/runtime-bundle.tar
+tools/windows-runtime/runtime-bundle.sha256
 lbe_system/source/build/
 *.egg-info/
 

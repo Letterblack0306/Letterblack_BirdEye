@@ -663,6 +663,30 @@ _DESKTOP_ACTION_SCHEMA = {
     }
 }
 
+_BROWSER_ACTION_SCHEMA = {
+    "name": "browser_action",
+    "description": "Control Chrome on a registered Windows workspace via the shared BirdEye Desktop/Puppeteer runtime. Use describe or tabs first; mutations require index, expected_url, and selector.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"]},
+            "workspace": {"type": "string", "minLength": 1},
+            "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
+            "index": {"type": "integer", "minimum": 0},
+            "url": {"type": "string"},
+            "expected_url": {"type": "string"},
+            "selector": {"type": "string"},
+            "value": {"type": "string"},
+            "key": {"type": "string"},
+            "max_chars": {"type": "integer", "minimum": 500, "maximum": 50000},
+            "endpoint": {"type": "string"},
+            "request_id": {"type": "string"}
+        },
+        "required": ["action"],
+        "additionalProperties": False
+    }
+}
+
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
     "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority.",
@@ -900,6 +924,7 @@ _TOOL_DEFINITIONS = [
     _IMAGE_DELIVER_SCHEMA,
     _WORKSPACE_RUN_SCHEMA,
     _DESKTOP_ACTION_SCHEMA,
+    _BROWSER_ACTION_SCHEMA,
     _WORKSPACE_RUN_SEQUENCE_SCHEMA,
     _WORKSPACE_COMMAND_HISTORY_SCHEMA,
     _REVISION_STATUS_SCHEMA,
@@ -944,6 +969,7 @@ _TOOL_REGISTRY = {
     "skills": ("operation", "prefix", "rel", "max_bytes"),
     "workspace_identity": ("workspace",),
     "desktop_action": ("workspace", "display", "mode", "action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full", "request_id"),
+    "browser_action": ("workspace", "action", "index", "url", "expected_url", "selector", "value", "key", "max_chars", "endpoint", "client_id", "request_id"),
     "image_generate": ("prompt", "provider", "model", "size", "destination", "request_id"),
     "image_deliver": ("destination", "format", "source_path", "base64_data", "sha256", "request_id"),
     "workspace_run": ("workspace", "argv", "timeout_seconds", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence"),
@@ -964,6 +990,7 @@ _MUTATION_TOOLS = {
     "ledger_complete",
     "skills",
     "desktop_action",
+    "browser_action",
     "image_generate",
     "image_deliver",
     "workspace_run",
@@ -2908,6 +2935,70 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                     result.update(adaptive)
                     if payload is not None:
                         result["_image_base64"] = base64.b64encode(payload).decode("ascii")
+                finally:
+                    capture_path.unlink(missing_ok=True)
+            return result
+        if tool == "browser_action":
+            from source.adapters.browser_remote import ACTIONS as _BROWSER_ACTIONS, READ_ACTIONS as _BROWSER_READ_ACTIONS
+            action = params.get("action")
+            if action not in _BROWSER_ACTIONS:
+                raise ValueError("unknown browser action")
+            if not (params.get("workspace") or params.get("client_id")):
+                raise ValueError("Specify the registered Windows workspace via workspace or client_id")
+            capture_path = (
+                BIRDEYE_DIR / "state" / ("browser-capture-" + uuid.uuid4().hex + ".png")
+                if action == "screenshot"
+                else None
+            )
+            argv = [
+                sys.executable,
+                "-m",
+                "source.adapters.browser_remote",
+                json.dumps(params, ensure_ascii=True),
+                str(capture_path or ""),
+            ]
+            is_read = action in _BROWSER_READ_ACTIONS
+            req_args = {k: v for k, v in params.items() if k != "request_id"}
+            try:
+                gate, receipt = governed_tool_invoke(
+                    CONFIG_PATH,
+                    tool_id="browser.action" if is_read else "browser.action.modify",
+                    capability="inspect" if is_read else "modify",
+                    arguments={"action": action, "params": req_args},
+                    runner=lambda _gate: _execute_control_plane_argv(
+                        argv,
+                        timeout_seconds=45,
+                        workspace_id="birdeye-browser",
+                    ),
+                    workspace_id="birdeye-browser",
+                    workspace_root=BIRDEYE_DIR,
+                    operation_id=params.get("request_id"),
+                    approval_granted=False,
+                )
+            except Exception:
+                if capture_path is not None:
+                    capture_path.unlink(missing_ok=True)
+                raise
+            if not receipt.get("ok"):
+                if capture_path is not None:
+                    capture_path.unlink(missing_ok=True)
+                return {**receipt, "authority": gate}
+            output = json.loads(receipt.get("stdout", "{}"))
+            if not output.get("ok"):
+                if capture_path is not None:
+                    capture_path.unlink(missing_ok=True)
+                return {**output, "ok": False, "execution": receipt, "authority": gate}
+            result = dict(output)
+            result["execution_receipt_path"] = receipt.get("execution_history", {}).get("receipt_path")
+            result["authority"] = gate
+            if capture_path is not None:
+                try:
+                    if output.get("image_sha256") and capture_path.is_file():
+                        import base64
+                        data = capture_path.read_bytes()
+                        if hashlib.sha256(data).hexdigest() != output["image_sha256"]:
+                            raise ValueError("Browser screenshot hash mismatch")
+                        result["_image_base64"] = base64.b64encode(data).decode("ascii")
                 finally:
                     capture_path.unlink(missing_ok=True)
             return result
