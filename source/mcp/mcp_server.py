@@ -2052,6 +2052,20 @@ def _add_contract_receipt(result: dict[str, Any]) -> dict[str, Any]:
 
 
 _IDEMPOTENCY_LOCK = threading.RLock()
+_IDEMPOTENCY_KEY_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _idempotency_key_lock(key: str) -> threading.Lock:
+    with _IDEMPOTENCY_LOCK:
+        lock = _IDEMPOTENCY_KEY_LOCKS.get(key)
+        if lock is None:
+            if len(_IDEMPOTENCY_KEY_LOCKS) > 2048:
+                idle = [k for k, lk in _IDEMPOTENCY_KEY_LOCKS.items() if not lk.locked()]
+                for k in idle[:1024]:
+                    _IDEMPOTENCY_KEY_LOCKS.pop(k, None)
+            lock = threading.Lock()
+            _IDEMPOTENCY_KEY_LOCKS[key] = lock
+        return lock
 _IDEMPOTENCY_CACHE_PATH = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state"))) / "idempotency-cache.json"
 
 
@@ -2155,7 +2169,7 @@ def _contract_invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             "ok": False, "error": "InvalidToolArguments",
             "message": "; ".join(errors) or "Invalid idempotency_key",
         })
-    with _IDEMPOTENCY_LOCK:
+    with _idempotency_key_lock(key):
         return _invoke_keyed(tool, params, key)
 
 
@@ -2167,70 +2181,88 @@ def _invoke_keyed(tool: str, params: dict[str, Any], key: str) -> dict[str, Any]
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()
-    try:
-        cache = _idempotency_cache()
-    except (OSError, ValueError):
-        return _add_contract_receipt({
-            "ok": False, "status": "BLOCKED", "error": "ReplayCacheUnavailable",
-            "message": "Cannot verify prior requests. No command dispatched.",
-        })
-    prior = cache.get(key)
-    if prior is not None and not isinstance(prior.get("result"), dict):
-        return _add_contract_receipt({
-            "ok": False, "status": "BLOCKED", "error": "ReplayOutcomeUnknown",
-            "message": "Check the original execution before retrying. No new command dispatched.",
-        })
-    if isinstance(prior, dict):
-        if prior.get("tool") == tool and prior.get("payload_sha256") == payload_identity:
-            repeated = dict(prior["result"]) if isinstance(prior.get("result"), dict) else {}
-            repeated["idempotent_replay"] = True
-            if tool in {"workspace_run", "workspace_run_sequence"} and "requirement_evaluation" in repeated:
-                repeated["requirement_evaluation"] = {
-                    "status": "NOT WORKING", "scope": "task_acceptance", "task_closed": False, "continue_work": True, "outcomes": {},
-                    "reason": "Historical replay supplies no fresh task evidence",
-                }
-            repeated.setdefault("status", "WORKING" if repeated.get("ok") is not False else "NOT WORKING")
-            repeated.setdefault("execution_id", f"exec_{uuid.uuid4().hex}")
-            repeated.setdefault("data", {})
-            repeated.setdefault("error", None)
-            repeated.setdefault("warnings", [])
-            return repeated
-        return _add_contract_receipt({
-            "ok": False,
-            "status": "BLOCKED",
-            "error": "IdempotencyConflict",
-            "message": "idempotency_key was already used for a different tool or payload",
-            "warnings": ["idempotency_key conflict"],
-        })
+    with _IDEMPOTENCY_LOCK:
+        try:
+            cache = _idempotency_cache()
+        except (OSError, ValueError):
+            return _add_contract_receipt({
+                "ok": False, "status": "BLOCKED", "error": "ReplayCacheUnavailable",
+                "message": "Cannot verify prior requests. No command dispatched.",
+            })
+        prior = cache.get(key)
+        if prior is not None and not isinstance(prior.get("result"), dict):
+            return _add_contract_receipt({
+                "ok": False, "status": "BLOCKED", "error": "ReplayOutcomeUnknown",
+                "message": "Check the original execution before retrying. No new command dispatched.",
+            })
+        if isinstance(prior, dict):
+            if prior.get("tool") == tool and prior.get("payload_sha256") == payload_identity:
+                repeated = dict(prior["result"]) if isinstance(prior.get("result"), dict) else {}
+                repeated["idempotent_replay"] = True
+                if tool in {"workspace_run", "workspace_run_sequence"} and "requirement_evaluation" in repeated:
+                    repeated["requirement_evaluation"] = {
+                        "status": "NOT WORKING", "scope": "task_acceptance", "task_closed": False, "continue_work": True, "outcomes": {},
+                        "reason": "Historical replay supplies no fresh task evidence",
+                    }
+                repeated.setdefault("status", "WORKING" if repeated.get("ok") is not False else "NOT WORKING")
+                repeated.setdefault("execution_id", f"exec_{uuid.uuid4().hex}")
+                repeated.setdefault("data", {})
+                repeated.setdefault("error", None)
+                repeated.setdefault("warnings", [])
+                return repeated
+            return _add_contract_receipt({
+                "ok": False,
+                "status": "BLOCKED",
+                "error": "IdempotencyConflict",
+                "message": "idempotency_key was already used for a different tool or payload",
+                "warnings": ["idempotency_key conflict"],
+            })
 
-    # The replay key belongs to the MCP envelope, not the command schema.
-    arguments = {k: v for k, v in params.items() if k != "idempotency_key"}
-    # If dispatch is interrupted, a retry must not assume there was no effect.
-    cache[key] = {"tool": tool, "payload_sha256": payload_identity, "pending": True}
-    try:
-        _write_idempotency_cache(cache)
-    except OSError:
-        return _add_contract_receipt({
-            "ok": False, "status": "BLOCKED", "error": "ReplayCacheUnavailable",
-            "message": "Cannot reserve the replay key. No command dispatched.",
-        })
+        # The replay key belongs to the MCP envelope, not the command schema.
+        arguments = {k: v for k, v in params.items() if k != "idempotency_key"}
+        # If dispatch is interrupted, a retry must not assume there was no effect.
+        cache[key] = {"tool": tool, "payload_sha256": payload_identity, "pending": True}
+        try:
+            _write_idempotency_cache(cache)
+        except OSError:
+            return _add_contract_receipt({
+                "ok": False, "status": "BLOCKED", "error": "ReplayCacheUnavailable",
+                "message": "Cannot reserve the replay key. No command dispatched.",
+            })
+
+    # Release _IDEMPOTENCY_LOCK during execution so unrelated keyed calls are not stalled.
     result = _add_contract_receipt(_invoke(tool, arguments))
-    cache[key] = {
-        "tool": tool,
-        "payload_sha256": payload_identity,
-        "result": result,
-        "stored_at": utc_now(),
-    }
-    if len(cache) > 1000:
-        completed = [k for k, v in cache.items() if k != key and "result" in v]
-        oldest = sorted(completed, key=lambda k: str(cache[k].get("stored_at", "")))[:len(cache) - 1000]
-        for stale_key in oldest:
-            cache.pop(stale_key, None)
-    try:
-        _write_idempotency_cache(cache)
-    except (OSError, ValueError, TypeError):
-        result["warnings"] = [*result.get("warnings", []),
-                              "Result could not be saved. Verify effects before retrying."]
+    raw_auth = result.get("authority")
+    is_escalate = (
+        (isinstance(raw_auth, dict) and raw_auth.get("decision") == "ESCALATE")
+        or result.get("decision") == "ESCALATE"
+        or "LBE ESCALATE" in str(result.get("message") or "")
+    )
+    with _IDEMPOTENCY_LOCK:
+        try:
+            cache = _idempotency_cache()
+        except (OSError, ValueError):
+            cache = {}
+        if is_escalate:
+            # Escalated requests did not execute; release the key so owner-approved retries succeed.
+            cache.pop(key, None)
+        else:
+            cache[key] = {
+                "tool": tool,
+                "payload_sha256": payload_identity,
+                "result": result,
+                "stored_at": utc_now(),
+            }
+            if len(cache) > 1000:
+                completed = [k for k, v in cache.items() if k != key and "result" in v]
+                oldest = sorted(completed, key=lambda k: str(cache[k].get("stored_at", "")))[:len(cache) - 1000]
+                for stale_key in oldest:
+                    cache.pop(stale_key, None)
+        try:
+            _write_idempotency_cache(cache)
+        except (OSError, ValueError, TypeError):
+            result["warnings"] = [*result.get("warnings", []),
+                                  "Result could not be saved. Verify effects before retrying."]
     return result
 
 
@@ -2545,13 +2577,31 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             task_id=task_id,
             argv=tuple(str(x) for x in (argv if isinstance(argv, (list, tuple)) else [argv])),
             exit_code=result.get("exit_code"),
-            duration=float(result.get("duration_seconds") or 0.0),
+            duration=float(result.get("elapsed_seconds") or result.get("duration_seconds") or 0.0),
             head_before=None,
             head_after=None,
             classification="remote-execution",
             timed_out=bool(result.get("timed_out", False)),
             error=None if result.get("exit_code") == 0 else f"exit code {result.get('exit_code')}",
             receipt_id=eid or None,
+        )
+    elif tool in {"workspace_run", "workspace_run_sequence"} and result.get("ok") is False:
+        workspace_name = str(result.get("workspace") or params.get("workspace") or "remote")
+        argv = result.get("argv") or params.get("argv") or []
+        from source.workspace.workspace_bridge import _append_journal
+        _append_journal(
+            CONFIG_PATH,
+            workspace=workspace_name,
+            task_id=params.get("task_id"),
+            argv=tuple(str(x) for x in (argv if isinstance(argv, (list, tuple)) else [argv])),
+            exit_code=result.get("exit_code"),
+            duration=float(result.get("elapsed_seconds") or result.get("duration_seconds") or 0.0),
+            head_before=None,
+            head_after=None,
+            classification="remote-transport-error",
+            timed_out=bool(result.get("timed_out", False)),
+            error=str(result.get("error") or result.get("message") or "remote transport failure"),
+            receipt_id=None,
         )
     return result
 

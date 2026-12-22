@@ -623,6 +623,18 @@ class ProjectLedger:
         ]
         with self._lock, self._connect() as db:
             readiness = self._task_publication_state(db, cleaned)
+            comp_row = db.execute(
+                "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='task.completed' ORDER BY rowid DESC LIMIT 1",
+                (cleaned,),
+            ).fetchone()
+        completion_summary = None
+        if comp_row is not None:
+            try:
+                comp_payload = json.loads(comp_row["payload_json"])
+                if isinstance(comp_payload, dict) and isinstance(comp_payload.get("summary"), str):
+                    completion_summary = comp_payload["summary"]
+            except (TypeError, ValueError):
+                completion_summary = None
         if task["status"] == "completed" and readiness["ready"]:
             lifecycle_state = "completed"
         elif task["status"] == "completed":
@@ -651,6 +663,7 @@ class ProjectLedger:
                 "updated_at": task["updated_at"],
             },
             "lifecycle_state": lifecycle_state,
+            "completion_summary": completion_summary,
             "publication": readiness,
             "outcome_accepted": readiness["outcome_accepted"],
             "requirements": list(req_states.values()),

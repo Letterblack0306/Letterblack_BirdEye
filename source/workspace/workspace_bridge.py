@@ -851,10 +851,11 @@ def _append_journal(
         pass
 
 
-def _read_journal(config_path: Path, *, limit: int = 200) -> list[dict[str, Any]]:
+def _read_journal(config_path: Path, *, limit: int = 200, workspace: str | None = None) -> list[dict[str, Any]]:
     path = _journal_path(config_path)
     if not path.exists():
         return []
+    ws_filter = workspace.strip().lower() if workspace is not None else None
     records: list[dict[str, Any]] = []
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -863,9 +864,12 @@ def _read_journal(config_path: Path, *, limit: int = 200) -> list[dict[str, Any]
                 if not line:
                     continue
                 try:
-                    records.append(json.loads(line))
+                    entry = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if ws_filter is not None and str(entry.get("workspace") or "").lower() != ws_filter:
+                    continue
+                records.append(entry)
     except OSError:
         pass
     return records[-limit:]
@@ -2656,10 +2660,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
 
 
 def command_history(config_path: Path, *, limit: int = 50, workspace: str | None = None) -> dict[str, Any]:
-    records = _read_journal(config_path, limit=limit)
-    if workspace is not None:
-        workspace = workspace.strip().lower()
-        records = [r for r in records if r.get("workspace", "").lower() == workspace]
+    records = _read_journal(config_path, limit=limit, workspace=workspace)
     return {
         "count": len(records),
         "records": records,
