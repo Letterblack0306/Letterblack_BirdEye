@@ -26,25 +26,161 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+SESSION_COOKIE_NAME = "birdeye_session"
+_LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    return bool(host and host.strip().lower() in _LOOPBACK_HOSTS)
+
+
+def _is_proxied(request) -> bool:
+    headers = request.headers
+    if any(headers.get(h) for h in ("x-forwarded-for", "x-forwarded-host", "forwarded")):
+        return True
+    return not _is_loopback_host(request.url.hostname)
+
+
+def _configured_public_origins() -> set[str]:
+    origins: set[str] = set()
+    env_origin = os.environ.get("BIRDEYE_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if env_origin.startswith(("http://", "https://")):
+        origins.add(env_origin.lower())
+    try:
+        from source.control import auth_manager
+        issuer = str(auth_manager.get_auth_store().get_settings().get("issuer_url") or "").strip().rstrip("/")
+        if issuer.startswith(("http://", "https://")):
+            origins.add(issuer.lower())
+    except Exception:
+        pass
+    return origins
+
+
+def _request_principal(request) -> dict | None:
+    try:
+        from source.control import auth_manager
+        store = auth_manager.get_auth_store()
+    except Exception:
+        return None
+    raw_auth = str(request.headers.get("authorization") or "").strip()
+    if raw_auth.lower().startswith("bearer "):
+        bearer = raw_auth[7:].strip()
+        if bearer:
+            verified = store.verify_bearer_token(bearer)
+            if verified:
+                return verified
+    cookie_tok = str(request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    if cookie_tok:
+        return store.get_browser_session(cookie_tok)
+    return None
+
+
+def _is_https_request(request) -> bool:
+    proto = str(request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if proto:
+        return proto == "https"
+    return str(request.url.scheme or "").lower() == "https"
+
+
 def allowed(request) -> bool:
     client = request.client
+    principal = _request_principal(request)
     token = os.environ.get("BIRDEYE_HTTP_TOKEN", "")
-    return bool(client and client.host in ("127.0.0.1", "::1", "localhost")) and (
-        not token or hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token)
-    )
+    remote_allowed = os.environ.get("BIRDEYE_ALLOW_REMOTE_CONTROL", "").strip() == "1"
+    if not (client and _is_loopback_host(client.host)) and not remote_allowed and principal is None:
+        return False
+    if token:
+        return hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token) or (principal is not None)
+    if _is_proxied(request):
+        return principal is not None
+    return True
 
 
 def same_origin(request) -> bool:
     origin = request.headers.get("origin")
     if not origin:
         return False
+    origin_clean = origin.strip().rstrip("/")
+    origin_lower = origin_clean.lower()
+    if _is_proxied(request):
+        allowed_origins = _configured_public_origins()
+        fwd_host = str(request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
+        fwd_proto = str(request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() or "https"
+        if fwd_host:
+            candidate = f"{fwd_proto}://{fwd_host}".rstrip("/")
+            if candidate in allowed_origins or (not allowed_origins and fwd_proto == "https"):
+                allowed_origins.add(candidate)
+        return any(hmac.compare_digest(origin_lower, expected) for expected in allowed_origins)
     host = request.url.hostname
     port = request.url.port
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    if not _is_loopback_host(host):
         return False
     host = "[::1]" if host == "::1" else host
     expected = f"http://{host}" + (f":{port}" if port not in (None, 80) else "")
-    return hmac.compare_digest(origin.rstrip("/"), expected.rstrip("/"))
+    return hmac.compare_digest(origin_clean, expected.rstrip("/"))
+
+
+async def session_status(request):
+    principal = _request_principal(request)
+    proxied = _is_proxied(request)
+    env_token = bool(os.environ.get("BIRDEYE_HTTP_TOKEN", "").strip())
+    mode = "optional"
+    try:
+        from source.control import auth_manager
+        mode = str(auth_manager.get_auth_store().get_settings().get("enforcement_mode") or "optional")
+    except Exception:
+        pass
+    auth_required = proxied or env_token or not bool(request.client and _is_loopback_host(request.client.host))
+    return response({
+        "ok": True, "authenticated": principal is not None, "auth_required": auth_required,
+        "proxied": proxied, "enforcement_mode": "enforced" if env_token else mode,
+        "user": ({"user_id": principal.get("user_id"), "username": principal.get("username"),
+                  "role": principal.get("role"), "auth_method": principal.get("auth_method") or principal.get("kind")}
+                 if principal else None),
+    })
+
+
+async def login(request):
+    if not same_origin(request):
+        return failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return failure("expected JSON object")
+    username = str(payload.get("username") or "").strip() or None
+    secret_value = str(payload.get("secret") or payload.get("passphrase") or "")
+    if not secret_value.strip():
+        return failure("Enter your passphrase or API key", 400)
+    from source.control import auth_manager
+    store = auth_manager.get_auth_store()
+    verified = await asyncio.to_thread(store.authenticate_consent_secret, username=username, secret_value=secret_value)
+    if verified is None:
+        return failure("Invalid username, passphrase, or API key", 401)
+    sess = await asyncio.to_thread(store.create_browser_session, verified)
+    resp = response({"ok": True, "authenticated": True, "user": {
+        "user_id": sess["user_id"], "username": sess["username"], "role": sess["role"],
+        "auth_method": verified.get("auth_method"), "expires_at": sess["expires_at"],
+    }})
+    resp.set_cookie(SESSION_COOKIE_NAME, sess["token"], max_age=sess["max_age"],
+                    httponly=True, samesite="lax", secure=_is_https_request(request), path="/")
+    return resp
+
+
+async def logout(request):
+    if not same_origin(request):
+        return failure("same-origin browser request required", 403)
+    cookie_tok = str(request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    if cookie_tok:
+        try:
+            from source.control import auth_manager
+            await asyncio.to_thread(auth_manager.get_auth_store().revoke_browser_session, cookie_tok)
+        except Exception:
+            pass
+    resp = response({"ok": True, "authenticated": False})
+    resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return resp
 
 
 def failure(reason: str, code: int = 400):
@@ -494,11 +630,18 @@ async def config(request):
     if request.method == "GET":
         raw = await asyncio.to_thread((ROOT / "config" / "config.json").read_bytes)
         data = json.loads(raw)
-        return response({"ok": True, "revision": root_revision(raw), "host": socket.gethostname(), "observed_at": utc_now(), "roots": [
-            {"id": r["id"], "path": r["path"], "class": r.get("class"),
-             "enabled": r.get("enabled", True), "index": r.get("index", True),
-             "hash": r.get("hash"), "git": r.get("git", False), "exclusions": r.get("exclusions", [])}
-            for r in data.get("roots", [])]})
+        return response({
+            "ok": True, "revision": root_revision(raw), "host": socket.gethostname(), "observed_at": utc_now(),
+            "machines": [{"id": m.get("id"), "hostname": m.get("hostname"), "os": m.get("os")}
+                         for m in data.get("machines", []) if isinstance(m, dict) and m.get("id")],
+            "roots": [{"id": r["id"], "path": r["path"], "class": r.get("class"),
+                       "permission": r.get("permission", "read_only"),
+                       "allow_external_paths": bool(r.get("allow_external_paths", False)),
+                       "machine": r.get("machine"),
+                       "enabled": r.get("enabled", True), "index": r.get("index", True),
+                       "hash": r.get("hash"), "git": r.get("git", False), "exclusions": r.get("exclusions", [])}
+                      for r in data.get("roots", [])],
+        })
     if not same_origin(request):
         return failure("same-origin browser request required", 403)
     try:
@@ -561,7 +704,7 @@ async def config(request):
     result = await asyncio.to_thread(apply)
     return response(result, 200 if result["ok"] else 409)
 
-EDITABLE_ROOT_FIELDS = {"path", "enabled", "index", "git", "exclusions", "machine"}
+EDITABLE_ROOT_FIELDS = {"path", "enabled", "index", "git", "exclusions", "machine", "permission", "allow_external_paths"}
 _CONFIG_WRITE_LOCK = __import__("threading").Lock()
 _MACHINE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -733,9 +876,22 @@ def update_root(payload):
             if key == "exclusions" and (not isinstance(value, list) or len(value) > 100 or any(not isinstance(v, str) or not v.strip() or len(v) > 200 for v in value)):
                 return {"ok": False, "error": "Exclusions must be up to 100 nonempty patterns"}
             if key == "machine":
-                if not isinstance(value, str) or not _MACHINE_NAME.fullmatch(value.strip()):
+                if value in (None, ""):
+                    patch[key] = None
+                elif not isinstance(value, str) or not _MACHINE_NAME.fullmatch(value.strip()):
                     return {"ok": False, "error": "Invalid machine owner name"}
-                patch[key] = value.strip()
+                else:
+                    patch[key] = value.strip()
+            if key == "permission":
+                if matches[0].get("class") != "workspace":
+                    return {"ok": False, "error": "permission only applies to workspace roots"}
+                if value not in ("read_only", "write_allowed"):
+                    return {"ok": False, "error": "permission must be read_only or write_allowed"}
+            if key == "allow_external_paths":
+                if matches[0].get("class") != "workspace":
+                    return {"ok": False, "error": "allow_external_paths only applies to workspace roots"}
+                if type(value) is not bool:
+                    return {"ok": False, "error": "allow_external_paths must be boolean"}
         before = {key: matches[0].get(key) for key in patch}
         matches[0].update(patch)
         if before == patch:
@@ -1246,6 +1402,41 @@ def update_registry(payload: dict) -> dict:
                 if target is None:
                     return {"ok": False, "error": "Connection not found"}
                 targets.remove(target)
+        elif action == "update_connection":
+            targets = data.setdefault("ssh_targets", [])
+            target = next((x for x in targets if x.get("id") == rid), None)
+            if target is None:
+                return {"ok": False, "error": "Connection not found"}
+            host = payload.get("host", target.get("host"))
+            user = payload.get("user", target.get("user"))
+            port = payload.get("port", target.get("port", 22))
+            expected_hostname = payload.get("expected_hostname", target.get("expected_hostname"))
+            raw_identity = payload.get("identity_file")
+            identity = _valid_registry_path(raw_identity, "file") if isinstance(raw_identity, str) and raw_identity.strip() else target.get("identity_file")
+            if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,253}", host):
+                return {"ok": False, "error": "Enter a valid hostname or IP address"}
+            if not isinstance(expected_hostname, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", expected_hostname.strip()):
+                return {"ok": False, "error": "Enter expected_hostname to verify the remote machine identity"}
+            if not isinstance(user, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", user):
+                return {"ok": False, "error": "Invalid SSH username"}
+            if type(port) is not int or not 1 <= port <= 65535:
+                return {"ok": False, "error": "SSH port must be between 1 and 65535"}
+            if not identity:
+                return {"ok": False, "error": "Select an existing SSH identity file on this machine"}
+            directory = payload.get("workspace", target.get("default_workspace"))
+            if not isinstance(directory, str) or not directory.strip() or len(directory) > 2048 or not (PureWindowsPath(directory).is_absolute() or directory.startswith("/")):
+                return {"ok": False, "error": "Provide an absolute workspace path on the remote machine"}
+            birdeye_root = payload.get("birdeye_root", target.get("birdeye_root") or directory)
+            if not isinstance(birdeye_root, str) or not birdeye_root.strip() or len(birdeye_root) > 2048 or not (PureWindowsPath(birdeye_root).is_absolute() or birdeye_root.startswith("/")):
+                return {"ok": False, "error": "Provide an absolute BirdEye root path on the remote machine"}
+            target.update({"host": host, "port": port, "user": user, "expected_hostname": expected_hostname.strip(),
+                           "identity_file": identity, "default_workspace": directory.strip(), "birdeye_root": birdeye_root.strip()})
+            if "default_workspace_id" in payload:
+                dwid = str(payload.get("default_workspace_id") or "").strip()
+                if dwid:
+                    target["default_workspace_id"] = dwid
+                else:
+                    target.pop("default_workspace_id", None)
         else:
             return {"ok": False, "error": "Unsupported registry operation"}
         return _save_registry_change(original, data, refresh_scope)

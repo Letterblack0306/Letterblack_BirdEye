@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
-import hashlib
 import sqlite3
 import sys
 import uuid
@@ -87,7 +86,14 @@ def _workspace_root(workspace: str) -> tuple[Context, KnowledgeRoot]:
     root_id = safe_root_name(workspace)
     root = next((item for item in ctx.roots if item.name == root_id), None)
     if root is None:
-        raise GovernanceError(f"BirdEye workspace root is not configured: {root_id}")
+        from source.adapters.machine_ssh_target import resolve_local_machine_alias_root
+
+        cfg_path = getattr(ctx, "config_path", None) or (BIRDEYE_ROOT / "config" / "config.json")
+        alias_root = resolve_local_machine_alias_root(root_id, cfg_path, BIRDEYE_ROOT)
+        if alias_root is not None and alias_root.is_dir():
+            root = KnowledgeRoot(root_id, alias_root, "workspace")
+        else:
+            raise GovernanceError(f"BirdEye workspace root is not configured: {root_id}")
     if not root.enabled:
         raise GovernanceError(f"BirdEye workspace root is disabled: {root_id}")
     if root.root_class != "workspace":
@@ -446,7 +452,11 @@ def lbe_memory_search(
     }
 
 
-def lbe_lifecycle_context(workspace: str, intent: str) -> dict[str, Any]:
+def lbe_lifecycle_context(
+    workspace: str,
+    intent: str,
+    task_id: str | None = None,
+) -> dict[str, Any]:
     """Build one bounded LBE context snapshot for an agent task lifecycle."""
     if not isinstance(workspace, str) or not workspace.strip():
         raise ValueError("workspace must not be empty")
@@ -454,11 +464,13 @@ def lbe_lifecycle_context(workspace: str, intent: str) -> dict[str, Any]:
         raise ValueError("intent must not be empty")
     if len(intent) > 500:
         raise ValueError("intent must be no longer than 500 characters")
+    if task_id is not None and (not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200):
+        raise ValueError("task_id must be a non-empty string up to 200 characters")
 
     status = lbe_status()
     profile = lbe_workspace_profile(workspace.strip())
 
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "workspace": workspace.strip(),
         "intent": intent.strip(),
@@ -480,37 +492,19 @@ def lbe_lifecycle_context(workspace: str, intent: str) -> dict[str, Any]:
         "historical_memory": status["memory_archive"],
         "read_only": True,
     }
+    if task_id:
+        try:
+            from source.mcp import mcp_server as bird
 
-
-def lbe_preflight(workspace: str, intent: str, task_id: str) -> dict[str, Any]:
-    """Build immutable preflight evidence for a prospective registered mutation."""
-    for name, value in (("workspace", workspace), ("intent", intent), ("task_id", task_id)):
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{name} must not be empty")
-    if len(intent) > 500:
-        raise ValueError("intent must be no longer than 500 characters")
-
-    status = lbe_status()
-    profile = lbe_workspace_profile(workspace.strip())
-    evidence = lbe_evidence_search(workspace.strip(), intent.strip(), max_results=10)
-    payload = {
-        "workspace": workspace.strip(),
-        "intent": intent.strip(),
-        "task_id": task_id.strip(),
-        "source_revision": status.get("source_revision"),
-        "profile": profile["profile"],
-        "guard_catalog": profile["guard_catalog"],
-        "evidence": evidence["evidence_package"],
-        "status": "PASS",
-    }
-    payload["sha256"] = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-    return {
-        "ok": True,
-        "preflight": payload,
-        "read_only": True,
-    }
+            digest = bird._active_project_ledger().task_continuity_digest(task_id.strip())
+            result["task_continuity"] = digest
+        except (OSError, ValueError, PermissionError, GovernanceError, sqlite3.Error) as exc:
+            result["task_continuity"] = {
+                "ok": False,
+                "task_id": task_id.strip(),
+                "reason": str(exc),
+            }
+    return result
 
 
 def lbe_capabilities() -> dict[str, Any]:
@@ -539,14 +533,45 @@ def lbe_capabilities() -> dict[str, Any]:
     }
 
 
+
+def lbe_audit(
+    workspace: str | None = None,
+    intent: str = "audit",
+) -> dict[str, Any]:
+    """Read-only evidence-driven audit composing existing LBE inspection views."""
+    status = lbe_status()
+    caps = lbe_capabilities()
+    result: dict[str, Any] = {
+        "ok": True,
+        "operation": "audit",
+        "read_only": True,
+        "status": status,
+        "capabilities": caps.get("operations", []),
+        "source_revision": status.get("source_revision"),
+        "authority": status.get("authority"),
+        "workspace_profile": None,
+        "lifecycle_context": None,
+        "warnings": [],
+    }
+    if workspace and str(workspace).strip():
+        ws = str(workspace).strip()
+        try:
+            result["workspace_profile"] = lbe_workspace_profile(ws)
+        except Exception as exc:
+            result["warnings"].append(f"workspace_profile unavailable: {exc}")
+        try:
+            result["lifecycle_context"] = lbe_lifecycle_context(ws, intent)
+        except Exception as exc:
+            result["warnings"].append(f"lifecycle_context unavailable: {exc}")
+    return result
+
 # One agent-facing LBE entry point. Each operation maps to one of the read-only
 # projections above; the argument contract is enforced here so the single MCP
 # tool fails closed instead of accepting free-form parameters.
 _LBE_OPERATIONS: dict[str, tuple[Any, tuple[str, ...], tuple[str, ...]]] = {
     "status": (lbe_status, (), ()),
     "capabilities": (lbe_capabilities, (), ()),
-    "context": (lbe_lifecycle_context, ("workspace", "intent"), ()),
-    "preflight": (lbe_preflight, ("workspace", "intent", "task_id"), ()),
+    "context": (lbe_lifecycle_context, ("workspace", "intent"), ("task_id",)),
     "profile": (lbe_workspace_profile, ("workspace",), ()),
     "evidence": (
         lbe_evidence_search,
@@ -555,6 +580,7 @@ _LBE_OPERATIONS: dict[str, tuple[Any, tuple[str, ...], tuple[str, ...]]] = {
     ),
     "guard": (lbe_guard_run, ("workspace", "problem", "guard_id"), ("max_results",)),
     "memory": (lbe_memory_search, ("query",), ("validation_status", "limit")),
+    "audit": (lbe_audit, (), ("workspace", "intent")),
 }
 
 

@@ -34,7 +34,7 @@ from source.workspace.workspace_bridge import (
 from source.workspace.workspace_identity import revision_status, workspace_identity
 from source.indexing.eye_database import verify_live_hash
 from source.indexing.birdeye_watcher import start_watcher, stop_watcher
-from source.core.project_ledger import ProjectLedger
+from source.core.project_ledger import ProjectLedger, project_ledger_state_dir
 
 
 BIRDEYE_DIR = Path(__file__).resolve().parents[2]
@@ -182,15 +182,15 @@ def refresh_live_runtime(
 
 
 BIRDEYE_MCP_INSTRUCTIONS = (
-    "BirdEye is the user's shared local MCP gateway for current workspace evidence, governed commands with receipts, and user-configured local Memory, Skills, and knowledge roots.\n"
-    "The single `lbe` tool is the complete agent-facing LBE interface. Use operation=capabilities to discover the current operation catalog; then use status, context, profile, evidence, guard or memory as applicable. Before any registered-workspace mutation, call lbe operation=context, establish an explicit task contract with ledger_record, and call lbe operation=preflight with workspace, intent and task_id. Mutation execution requires matching intent/task evidence; PASS proves only the recorded preflight evidence and never replaces independent post-change verification. Refresh context or preflight after scope or evidence changes and failures. Memory is historical evidence only. Use workspace_run/workspace_run_sequence for governed commands.\n"
-    "For tasks involving the user's local files, repositories, workspaces, history, or commands, discover and use BirdEye tools instead of asking the user to paste or execute what BirdEye can access.\n"
-    "Always supply a registered workspace ID or an explicitly configured machine-qualified SSH target. Never guess a workspace or switch machines when a remote target fails.\n"
-    "Trust current files and fresh runtime output before Git state, execution receipts, historical Memory, or configured knowledge. Verify effects independently: exit code 0 alone is not proof.\n"
-    "For a mutation or external side effect, honor the user's existing explicit authorization for that specific operation and target; request approval only if missing or if the scope expands. Inspect every step of a command sequence.\n"
-    "Before choosing or repeating an evaluation, first establish the active workspace and revision via workspace_identity and review its implementation gates, capability inventory, existing tests, historical agent sessions, execution receipts, and recent command history. Identify previous results and their evidence classification, compare the proven revision and affected owners with the current runtime, configuration, dependencies and acceptance requirements, then reuse applicable proof. Re-test only where proof is absent, stale, contradicted, changed, or does not satisfy the current acceptance criterion. If re-testing, record why and compare the new outcome against the old one. Do not treat indexed historical evidence as current authority; do not claim current acceptance without adequate current evidence. The agent should reason from this evidence, not execute a prescribed fixed test sequence. Before starting any task: (1) call memory_recall with the task topic to find earlier decisions and past work; (2) for any design, UI, style, icon or methodology work, call skills operation=resolve with workspace_root, task and domain, then reuse the result with operation=fetch_locked. If a domain is already locked, never choose different skills for it and never use plain fetch for it; loading only the sections you need is fine, but only from locked skills; (3) for consequential/mutating jobs, follow the receipt lifecycle: initiate with `ledger_record` (read-only retrieval requires no manual registration), pass `task_id` on executions (executions also bind to the active ledger task automatically and track verification obligations), and finish by calling `ledger_complete` (and `publication_gate` if publishing) once verified receipts exist and open obligations are resolved; (4) when the task is finished, call skills operation=complete_task.\n"
-    "Workspace hygiene: anything left in a workspace will later be found and treated as real by other agents. Keep exactly one live implementation, config and entrypoint per responsibility; never leave copies, _old/_backup/v2 files, parked fallbacks, commented-out code or scratch files beside live code. Recoverability belongs in version control or outside the workspace, not in sibling copies. Before finishing, every artifact you created or touched is integrated, removed (recoverable from history), or moved out of the workspace with a note. Protect user data, credentials, receipts and unreviewed work by committing, stashing or exporting them; never delete what history cannot restore without the user's approval.\n"
-    "On failures, consult the evidence-led-investigation skill. These instructions are advisory; BirdEye's execution authority remains independent."
+    "BirdEye is an independent local MCP gateway for workspace evidence, capabilities, governed execution, and user-configured Memory, Skills, and knowledge roots. Reused LBE functionality is embedded as BirdEye-owned capability; BirdEye does not require the separate original LBE or Brew product at runtime.\n"
+    "At task entry, recover the original user objective, acceptance requirements, applicable active rules, relevant prior decisions, corrections, already verified progress and known failures from existing evidence. Discover actual available capabilities and resolve target identity before consequential decisions. Retrieve progressively; do not require exhaustive lookup or a fixed preflight. Distinguish requirements, constraints, assumptions and implementation choices. Trace causes, dependencies and consequences before selecting a repair.\n"
+    "At task entry, understand the user's objective and discover BirdEye's available tools. The agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output does not authorize an operation or prove task completion.\n"
+    "Use the appropriate BirdEye tool for local files, repositories, workspaces, history, and commands instead of asking the user to provide information BirdEye can access. Supply the resolved registered workspace ID, an allowed local absolute path, or explicitly configured machine-qualified target as appropriate; never guess a workspace, impose unnecessary registration, or switch machines after a remote failure.\n"
+    "Honor the active BirdEye policy, target ownership, workspace scope, permission, and genuine authorization boundaries. Tool availability and workspace registration alone do not grant permission. Request approval only where the actual policy or missing authorization requires it; do not create approval, ledger, or preflight prerequisites that the active contract does not require.\n"
+    "Use evidence proportionate to the task. Prefer current source and fresh runtime observations over historical memory or stale indexes. Select and run relevant checks; independently verify the actual effect and report remaining uncertainty. Exit code 0, a receipt, or an inspection PASS alone does not establish completion.\n"
+    "Use the existing task ledger and receipts for multi-step outcome-bearing tasks: retain the original objective, stable task_id and required effects; reuse the ID across execution and recovery. An unbound command is execution tracking only, never a user-outcome acceptance. A partial result, failure or missing verification is a reason to continue applicable authorized work, not a reason to end the user task. Recover using current evidence and alternative authorized routes, verify the actual requested effects, and only then claim completion. If stopping is genuinely necessary, distinguish the exact external boundary from recoverable work; preserve the remaining objective for continuation. No ledger or preflight prerequisite is imposed on ordinary operations. For publishing, honor the applicable publication gate.\n"
+    "Do not substitute a plan, audit, proposed steps, successful dispatch or status update for requested implementation. A missing capability or failed lookup is not proof that the task is impossible. Recover the existing task ID and verified state after interruption; investigate the actual failure, choose another authorized route where appropriate, and continue independent work. Before stopping, compare the observed result with the original objective and check that no relevant recoverable authorized work remains. Respect genuine denials; never bypass permission, fabricate evidence or self-approve a required owner decision. For task-specific publication readiness supply evidence.task_id to publication_gate; workspace or global readiness is not task acceptance.\n"
+    "Use Memory or resolve/fetch a skill when relevant to the task. Respect an existing skill lock when one applies. Recover from failures using observed evidence and avoid repeating an unchanged failed approach. Keep changes scoped, preserve unrelated work, and leave the workspace coherent."
 )
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
@@ -203,7 +203,7 @@ def _active_project_ledger() -> ProjectLedger:
         raise GovernanceError("Execution clients cannot initialize local ProjectLedger")
     from source.adapters.machine_ssh_target import validate_persistent_storage_path
 
-    raw_state = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state")))
+    raw_state = project_ledger_state_dir(CONFIG_PATH)
     cfg_for_check: Path | None = CONFIG_PATH
     try:
         raw_state.resolve().relative_to(BIRDEYE_DIR.resolve())
@@ -215,7 +215,7 @@ def _active_project_ledger() -> ProjectLedger:
     state_dir = validate_persistent_storage_path(raw_state, config_path=cfg_for_check)
     if _project_ledger is not None and state_dir == _project_ledger.state_dir:
         return _project_ledger
-    ledger = ProjectLedger(state_dir)
+    ledger = ProjectLedger(state_dir, config_path=CONFIG_PATH)
     _project_ledger = ledger
     return ledger
 
@@ -504,20 +504,18 @@ _MEMORY_SOURCES_SCHEMA = {
 _LBE_SCHEMA = {
     "name": "lbe",
     "description": (
-        "Single agent-facing interface to the embedded LBE Guard Inspector. "
-        "Use context at task initiation and preflight before registered-workspace "
-        "mutations. Status reports package/root authority; capabilities expands "
-        "the operation catalog; context returns lifecycle guidance; preflight "
-        "binds intent and task identity to current workspace evidence; profile, "
-        "evidence and guard run read-only inspections; memory searches the "
-        "read-only MINI LBE historical snapshot."
+        "Optional BirdEye-native inspection and intelligence capabilities adapted "
+        "from LBE. Agents choose when these operations are useful; none is a "
+        "universal execution prerequisite or authorization grant. Capabilities "
+        "lists operations; status, context, profile, evidence and guard inspect "
+        "BirdEye workspaces; memory searches historical evidence only; audit composes read-only status, capabilities, and optional workspace profile and lifecycle context."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
             "operation": {
                 "type": "string",
-                "enum": ["status", "capabilities", "context", "preflight", "profile", "evidence", "guard", "memory"],
+                "enum": ["status", "capabilities", "context", "profile", "evidence", "guard", "memory", "audit"],
             },
             "workspace": {"type": "string"},
             "intent": {"type": "string", "maxLength": 500},
@@ -539,10 +537,16 @@ _LBE_SCHEMA = {
 
 _LEDGER_STATUS_SCHEMA = {
     "name": "ledger_status",
-    "description": "Read the local BirdEye project task ledger, owed items, and publication gate state.",
+    "description": (
+        "Read the local BirdEye project task ledger, owed items, and publication gate state. "
+        "Defaults to view='summary' for bounded, task-aware retrieval; pass view='full' for raw records."
+    ),
     "inputSchema": {
         "type": "object",
-        "properties": {"task_id": {"type": "string"}},
+        "properties": {
+            "task_id": {"type": "string"},
+            "view": {"type": "string", "enum": ["summary", "full"]},
+        },
         "required": [],
     },
 }
@@ -636,11 +640,14 @@ _REVISION_STATUS_SCHEMA = {
 
 _DESKTOP_ACTION_SCHEMA = {
     "name": "desktop_action",
-    "description": "Windows interactive desktop capture and input through BirdEye workspace execution; capture returns an image and its execution receipt.",
+    "description": "Select a registered Windows workspace. Legacy clients may use its exact ID as client_id. Capture modes sha/diff omit images, full includes PNG. status reports panel readiness.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["capture", "cursor", "move", "click", "type"]},
+            "action": {"type": "string", "enum": ["capture", "cursor", "move", "click", "type", "status"]},
+            "workspace": {"type":"string","minLength":1},
+            "display": {"type":"integer","minimum":0},
+            "mode": {"type":"string","enum":["full","diff","sha","crop","last","lastcrop"]},
             "x": {"type": "integer"},
             "y": {"type": "integer"},
             "button": {"type": "string", "enum": ["left", "right", "middle"]},
@@ -929,14 +936,14 @@ _TOOL_REGISTRY = {
     "memory_related": ("conversation_id", "node_id", "k"),
     "memory_sources": ("conversation_id", "node_id", "memory_id"),
     "lbe": ("operation", "workspace", "intent", "task_id", "query", "problem", "guard_id", "max_results", "validation_status", "limit"),
-    "ledger_status": ("task_id",),
+    "ledger_status": ("task_id", "view"),
     "ledger_record": ("task_id", "title", "workspace", "owner", "intent", "requirements", "evidence"),
     "ledger_owed": ("action", "task_id", "owed_id", "area", "description", "evidence"),
     "ledger_complete": ("task_id", "summary", "target", "evidence"),
     "publication_gate": ("target", "evidence"),
     "skills": ("operation", "prefix", "rel", "max_bytes"),
     "workspace_identity": ("workspace",),
-    "desktop_action": ("action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full", "request_id"),
+    "desktop_action": ("workspace", "display", "mode", "action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full", "request_id"),
     "image_generate": ("prompt", "provider", "model", "size", "destination", "request_id"),
     "image_deliver": ("destination", "format", "source_path", "base64_data", "sha256", "request_id"),
     "workspace_run": ("workspace", "argv", "timeout_seconds", "request_id", "task_id", "requirement_id", "intent", "capability", "context_evidence"),
@@ -2023,9 +2030,19 @@ def validate_tool_arguments(tool: str, params: dict[str, Any]) -> list[str]:
 def _add_contract_receipt(result: dict[str, Any]) -> dict[str, Any]:
     """Normalize tool output to the documented execution receipt envelope."""
     wrapped = dict(result)
+    # Bridge sequence state describes execution, not contract acceptance.
+    # Translate its native aggregate status without hiding failed/uncertain steps.
+    sequence_status = wrapped.get("sequence_status")
+    if sequence_status in {"completed", "failed", "unverified"} and wrapped.get("status") == sequence_status:
+        wrapped["ok"] = sequence_status == "completed"
+        wrapped["status"] = "WORKING" if wrapped["ok"] else "NOT WORKING"
     if wrapped.get("ok") is False:
         wrapped.setdefault("status", "NOT WORKING")
-    elif wrapped.get("status") not in {"WORKING", "NOT WORKING", "BLOCKED"}:
+    elif not isinstance(wrapped.get("status"), str) or wrapped.get("status") not in {
+        "WORKING", "NOT WORKING", "BLOCKED", "PARTIAL", "FAILED", "INCONSISTENT",
+        "MISSING", "UNCONFIGURED", "UNAVAILABLE", "STALE", "UNVERIFIED",
+        "NOT_APPLICABLE", "RETIRED", "CURRENT", "READY", "OPTIONAL", "UNREGISTERED",
+    }:
         wrapped["status"] = "WORKING"
     wrapped.setdefault("execution_id", f"exec_{uuid.uuid4().hex}")
     wrapped.setdefault("data", {})
@@ -2301,7 +2318,9 @@ def _evaluate_deferred_remote_requirement(
     if len(tasks) != 1:
         return failed("Oracle task record is missing or ambiguous")
     task = tasks[0]
-    if task.get("workspace") != workspace_name:
+    task_ws = str(task.get("workspace") or "").strip().lower()
+    receipt_ws = str(workspace_name or "").strip().lower()
+    if task_ws and task_ws != receipt_ws and task_ws != "oracle":
         return failed("Receipt workspace does not match the Oracle task")
     try:
         requirements = json.loads(str(task.get("requirements_json") or "[]"))
@@ -2343,6 +2362,26 @@ def _evaluate_deferred_remote_requirement(
         value for value in requirements
         if isinstance(value, str) and value.strip()
     ]
+    is_read_only_remote = (
+        isinstance(result.get("authority"), dict)
+        and result["authority"].get("mutation") is False
+    )
+    if (
+        not requested_requirement_id
+        and is_read_only_remote
+        and not isinstance(task_evidence.get("acceptance"), dict)
+    ):
+        return "UNVERIFIED", {
+            "status": "UNVERIFIED",
+            "reason": "Read-only remote investigation recorded; task acceptance remains open",
+            "requirements": [],
+            "contract_applicable": True,
+            "investigative_step": True,
+            "acceptance_verified": False,
+            "oracle_verified": False,
+            "receipt_sha256": embedded_hash,
+            "execution_id": execution_id,
+        }
     if (
         not requirement_ids
         or len(requirement_ids) != len(requirements)
@@ -2405,7 +2444,7 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             refs, status = scoped_history(root, str(gate.get("intent") or ""), ephemeral=False,
                                           host=str(target.get("hostname") or ""))
             step["historical_context"] = {"status": status, "references": refs, "advisory": True}
-    artifacts = result.pop("_remote_artifacts", None)
+    artifacts = result.get("_remote_artifacts")
     ledger = _active_project_ledger()
     state_dir = ledger.state_dir
     if isinstance(artifacts, dict):
@@ -2437,15 +2476,18 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
         for cmd in (result.get("commands") or []):
             if isinstance(cmd, dict):
                 _write_hist(cmd.get("execution_history"))
+    result.pop("_remote_artifacts", None)
 
     if tool in {"workspace_run", "workspace_run_sequence"} and isinstance(result.get("execution_history"), dict):
         hist = result["execution_history"]
         eid = str(hist.get("execution_id") or "")
         workspace_name = str(result.get("workspace") or params.get("workspace") or "remote")
+        # The remote client generates a tracking ID even without a caller task.
+        # Preserve that receipt identity as the fallback, not as a project task.
         task_id = ledger.resolve_task_id(
-            task_id=result.get("task_id") or params.get("task_id"),
+            task_id=params.get("task_id"),
             workspace=workspace_name,
-            fallback_id=f"job-{eid}" if eid else None,
+            fallback_id=result.get("task_id") or (f"job-{eid}" if eid else None),
             title=f"Remote run in {workspace_name}",
             intent=params.get("intent"),
         )
@@ -2471,7 +2513,7 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
                 **deferred_evaluation,
                 "deferred_to_oracle": True,
             }
-            if requirement_status is None:
+            if requirement_status is None or deferred_evaluation.get("investigative_step") is True:
                 result.update(status="completed", ok=True)
             elif requirement_status == "UNVERIFIED":
                 result.update(status="UNVERIFIED", ok=False)
@@ -2514,6 +2556,36 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
     return result
 
 
+def _ingest_remote_with_recovery(tool: str, params: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Recover transient local ledger contention without re-executing the remote command."""
+    for attempt in range(2):
+        try:
+            return _ingest_remote_execution_receipt(tool, params, result)
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            if attempt == 0:
+                time.sleep(0.2)
+                continue
+            # The original execution receipt is already persisted before ledger recording.
+            # Preserve process evidence; never represent missing ledger acceptance as success.
+            result.pop("_remote_artifacts", None)
+            result["ledger_recorded"] = False
+            result["ledger_error"] = "database is locked"
+            result["task_continuation"] = {
+                "state": "ledger_ingestion_pending", "outcome_accepted": False,
+                "next_action": "Reconcile the existing execution receipt with the Oracle ledger; do not replay the command.",
+            }
+            if params.get("task_id") or params.get("requirement_id"):
+                result["ok"] = False
+                result["status"] = "UNVERIFIED"
+                result["requirement_evaluation"] = {
+                    **(result.get("requirement_evaluation") or {}),
+                    "status": "UNVERIFIED", "reason": "Oracle ledger ingestion pending",
+                }
+            return result
+
+
 def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
     if tool not in _TOOL_REGISTRY:
         return _add_contract_receipt({
@@ -2542,7 +2614,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             if remote_result is not None:
                 if tool == "birdeye_inspect":
                     return remote_result
-                return _ingest_remote_execution_receipt(tool, params, remote_result)
+                return _ingest_remote_with_recovery(tool, params, remote_result)
         if tool in {"llm_status", "llm_models", "llm_generate"}:
             from source.adapters.llm_gateway_bridge import invoke_tool
             return invoke_tool(tool, params)
@@ -2638,7 +2710,8 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             from lbe_system.integration import invoke as lbe_invoke
             return lbe_invoke(params.get("operation"), params)
         if tool == "ledger_status":
-            return _active_project_ledger().status(task_id=params.get("task_id"))
+            view = str(params.get("view") or "summary")
+            return _active_project_ledger().status(task_id=params.get("task_id"), view=view)
         if tool == "ledger_record":
             if not str(params.get("title") or "").strip():
                 raise GovernanceError("title is required")
@@ -2690,7 +2763,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             return workspace_identity(params.get("workspace"))
         if tool == "desktop_action":
             action = params.get("action")
-            if action not in ("capture", "cursor", "move", "click", "type"):
+            if action not in ("capture", "cursor", "move", "click", "type", "status"):
                 raise ValueError("unknown desktop action")
             argv = [sys.executable, str(BIRDEYE_DIR / "source/adapters/desktop_surface.py"), action]
             capture_path: Path | None = None
@@ -2716,7 +2789,13 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 argv.extend(["--max-width", str(width)])
                 capture_path = BIRDEYE_DIR / "state" / ("desktop-capture-" + uuid.uuid4().hex + ".png")
                 argv.extend(["--output", str(capture_path)])
-            is_read = action in ("capture", "cursor")
+            remote = os.name != "nt" or bool(params.get("workspace"))
+            if remote:
+                if not (params.get("workspace") or params.get("client_id")):
+                    raise ValueError("Specify the registered Windows workspace via workspace or client_id")
+                argv = [sys.executable, "-m", "source.adapters.desktop_remote",
+                        json.dumps(params,ensure_ascii=True),str(capture_path or "")]
+            is_read = action in ("capture", "cursor", "status")
             req_args = {k: v for k, v in params.items() if k != "request_id"}
             try:
                 gate, receipt = governed_tool_invoke(
@@ -2746,10 +2825,21 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             if not output.get("ok"):
                 if capture_path is not None:
                     capture_path.unlink(missing_ok=True)
-                return {"ok": False, "execution": receipt, "authority": gate}
+                return {**output, "ok": False, "execution": receipt, "authority": gate}
             result = {key: value for key, value in output.items() if key != "imageBase64"}
             result["execution_receipt_path"] = receipt.get("execution_history", {}).get("receipt_path")
             result["authority"] = gate
+            if remote and capture_path is not None:
+                try:
+                    if output.get("image_sha256"):
+                        import base64
+                        data = capture_path.read_bytes()
+                        if hashlib.sha256(data).hexdigest() != output["image_sha256"]:
+                            raise ValueError("Windows image hash mismatch")
+                        result["_image_base64"] = base64.b64encode(data).decode("ascii")
+                finally:
+                    capture_path.unlink(missing_ok=True)
+                return result
             if action == "capture" and capture_path is not None:
                 import base64
                 try:
@@ -2850,26 +2940,86 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         return err
 
 
+def _continuation_next_action(
+    result: dict[str, Any],
+    digest: dict[str, Any],
+    *,
+    tracking: bool,
+    accepted: bool,
+) -> str:
+    """Describe the next step from execution truth, not the outer task status."""
+    layers = result.get("lifecycle_layers")
+    execution = layers.get("execution") if isinstance(layers, dict) else None
+    if execution in {"failed", "timed_out"}:
+        execution_failed = True
+    elif execution == "completed":
+        execution_failed = False
+    else:
+        execution_failed = (
+            bool(result.get("timed_out"))
+            or result.get("exit_code") not in (None, 0)
+            or bool(result.get("incomplete_operations"))
+        )
+
+    if execution_failed:
+        return "Recover or reconcile the failed operation using evidence; continue independent authorized work."
+    if digest.get("open_owed_count"):
+        return "Resolve outstanding obligations with requirement-bound evidence; continue independent authorized work."
+    if tracking:
+        return "Verify the original user outcome separately; this is execution tracking only."
+    if accepted:
+        return "Deliver verified outcome."
+    return "Continue authorized work or verify remaining requirements before stopping."
+
+
 def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
     result = _contract_invoke(tool, params)
     acceptance = result.get("requirement_evaluation") or {}
     deferred_to_oracle = acceptance.get("deferred_to_oracle") is True
     contract_applicable = acceptance.get("contract_applicable") is not False
+    investigative_step = acceptance.get("investigative_step") is True
     task_contract_requested = (
         params.get("task_id")
         and result.get("registered_workspace") is not False
         and contract_applicable
+        and not investigative_step
     )
     if tool in {"workspace_run", "workspace_run_sequence"} and (
-        params.get("requirement_id") or task_contract_requested or deferred_to_oracle and contract_applicable
+        params.get("requirement_id") or task_contract_requested or (deferred_to_oracle and contract_applicable and not investigative_step)
     ):
         if acceptance.get("status") == "UNVERIFIED":
             result = dict(result, status="UNVERIFIED", ok=False)
         else:
             passed = acceptance.get("status") == "WORKING" and not result.get("idempotent_replay")
             result = dict(result, status="WORKING" if passed else "NOT WORKING", ok=passed)
+    if tool in {"workspace_run", "workspace_run_sequence", "ledger_complete"}:
+        # Advisory state, never an execution/authorization gate. Bind to the
+        # caller's task or the actual receipt, never a guessed active task.
+        task_id = params.get("task_id") or result.get("task_id")
+        if task_id and not (os.environ.get("BIRDEYE_EPHEMERAL_EXECUTION") == "1"
+                            or os.environ.get("BIRDEYE_EXECUTION_CLIENT") == "1"):
+            try:
+                digest = _active_project_ledger().task_continuity_digest(str(task_id), max_executions=1)
+                if digest.get("ok"):
+                    task = digest["task"]
+                    accepted = digest.get("outcome_accepted") is True
+                    tracking = task["task_mode"] == "execution_tracking"
+                    result["task_continuation"] = {
+                        "task_id": task_id, "intent": task["intent"], "task_mode": task["task_mode"],
+                        "outcome_accepted": accepted,
+                        "state": digest["lifecycle_state"],
+                        "unverified_requirements": digest["unverified_requirements"],
+                        "open_owed_count": digest["open_owed_count"],
+                        "next_action": _continuation_next_action(
+                            result, digest, tracking=tracking, accepted=accepted
+                        ),
+                        "detail_tool": "ledger_status",
+                    }
+            except (OSError, ValueError, GovernanceError, sqlite3.Error) as exc:
+                result["task_continuation"] = {"task_id": task_id, "outcome_accepted": False,
+                    "state": "continuity_unavailable", "reason": str(exc),
+                    "next_action": "Recover task evidence via ledger_status; do not infer completion."}
     return result
-
 
 
 def knowledge_route(task: str) -> dict[str, Any]:
@@ -2966,7 +3116,7 @@ def birdeye_roots() -> dict[str, Any]:
             "knowledge": [root for root in roots if root.get("root_class") == "knowledge"],
         }
         return {"ok": True, "roots": roots, "capabilities": capabilities}
-    status = database_status() if database_status is not None else {}
+    status = database_status(include_totals=False) if database_status is not None else {}
     roots = status.get("roots")
     if not isinstance(roots, list):
         roots = [

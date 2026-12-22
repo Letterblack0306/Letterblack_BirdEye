@@ -42,7 +42,36 @@
         // 2. Policy editor
         policyPanel.body.replaceChildren();
         const form = el("form", "config-form");
+        function formatAllowedCommands(list) {
+          return (Array.isArray(list) ? list : []).map((entry) => {
+            if (!Array.isArray(entry)) return String(entry);
+            const simple = entry.every((tok) => typeof tok === "string" && tok && !/\s/.test(tok) && !tok.startsWith("["));
+            return simple ? entry.join(" ") : JSON.stringify(entry);
+          }).join("\n");
+        }
+        function parseAllowedCommands(text) {
+          const out = [];
+          for (const raw of text.split("\n")) {
+            const line = raw.trim();
+            if (!line) continue;
+            if (line.startsWith("[")) {
+              let arr;
+              try { arr = JSON.parse(line); } catch (_e) { throw new Error("Invalid JSON argv entry: " + line); }
+              if (!Array.isArray(arr) || !arr.length || !arr.every((t) => typeof t === "string" && t.length > 0)) {
+                throw new Error("Allowed command JSON must be a non-empty array of strings: " + line);
+              }
+              out.push(arr);
+            } else {
+              out.push(line.split(/\s+/).filter(Boolean));
+            }
+          }
+          if (out.length > 100) throw new Error("allowed_commands supports up to 100 entries");
+          return out;
+        }
         const readPaths = el("textarea", "field"); readPaths.rows = 2; readPaths.value = (gov.allowed_read_paths || []).join("\n");
+        const allowedCmds = el("textarea", "field"); allowedCmds.rows = 4;
+        allowedCmds.placeholder = "python -m pytest\n[\"git\", \"status\"]";
+        allowedCmds.value = formatAllowedCommands(gov.allowed_commands);
         const forbidden = el("textarea", "field"); forbidden.rows = 6; forbidden.value = (gov.forbidden_globs || []).join("\n");
         const blocked = el("textarea", "field"); blocked.rows = 6; blocked.value = (gov.blocked_commands || []).join("\n");
         const cleanCheck = el("input"); cleanCheck.type = "checkbox"; cleanCheck.checked = !!gov.require_clean_base_hash;
@@ -60,6 +89,7 @@
         append(actions, valBtn, saveBtn, resetBtn, status);
         append(form,
           fieldLabel("Allowed read paths (one per line)", readPaths),
+          fieldLabel("Allowed commands (one argv command per line, or JSON array)", allowedCmds),
           fieldLabel("Forbidden globs (one per line)", forbidden),
           fieldLabel("Blocked commands (one per line)", blocked),
           checks, actions
@@ -69,6 +99,7 @@
           const lines = (v) => v.split("\n").map((x) => x.trim()).filter(Boolean);
           return {
             allowed_read_paths: lines(readPaths.value),
+            allowed_commands: parseAllowedCommands(allowedCmds.value),
             forbidden_globs: lines(forbidden.value),
             blocked_commands: lines(blocked.value),
             require_clean_base_hash: cleanCheck.checked,
@@ -79,6 +110,7 @@
         form.onreset = (e) => {
           e.preventDefault();
           readPaths.value = (gov.allowed_read_paths || []).join("\n");
+          allowedCmds.value = formatAllowedCommands(gov.allowed_commands);
           forbidden.value = (gov.forbidden_globs || []).join("\n");
           blocked.value = (gov.blocked_commands || []).join("\n");
           cleanCheck.checked = !!gov.require_clean_base_hash;

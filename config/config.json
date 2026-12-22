@@ -21,7 +21,8 @@
       "allow_external_paths": true,
       "enabled": true,
       "index": false,
-      "git": false
+      "git": false,
+      "canonical_machine_id": "main"
     },
     {
       "id": "mini",
@@ -33,17 +34,8 @@
       "allow_external_paths": true,
       "enabled": true,
       "index": false,
-      "git": false
-    },
-    {
-      "id": "gpt-knowledge",
-      "path": "docs",
-      "class": "knowledge",
-      "source_class": "knowledge",
-      "authority": "current",
-      "enabled": true,
-      "index": false,
-      "git": false
+      "git": false,
+      "canonical_machine_id": "mini"
     },
     {
       "id": "memory",
@@ -104,7 +96,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "antigravity-cli",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "main-codex-sessions",
@@ -114,7 +107,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "codex",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "main-codex-logs",
@@ -124,7 +118,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "codex-logs",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "main-claude-sessions",
@@ -134,7 +129,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "claude",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "main-cline-sessions",
@@ -144,7 +140,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "cline",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "main-terminal-history",
@@ -154,7 +151,8 @@
           "source_category": "built-in-agent",
           "source_class": "terminal-history",
           "agent": "powershell-terminal",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "mini-antigravity-cli",
@@ -164,7 +162,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "antigravity-cli",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "mini-codex-sessions",
@@ -174,7 +173,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "codex",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "mini-claude-sessions",
@@ -184,7 +184,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "claude",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "mini-cline-sessions",
@@ -194,7 +195,8 @@
           "source_category": "built-in-agent",
           "source_class": "agent-runtime",
           "agent": "cline",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         },
         {
           "id": "mini-terminal-history",
@@ -204,9 +206,40 @@
           "source_category": "built-in-agent",
           "source_class": "terminal-history",
           "agent": "powershell-terminal",
-          "enabled": true
+          "enabled": true,
+          "availability_mode": "machine-aware"
         }
       ]
+    },
+    {
+      "id": "mini2",
+      "path": "systems/mini2",
+      "machine": "LetterBlack_Min2",
+      "remote_id": "mini2",
+      "enabled": false,
+      "index": false,
+      "canonical_machine_id": "mini2"
+    },
+    {
+      "id": "mini-brew-rebuild",
+      "path": "systems/mini/brew_rebuild",
+      "machine": "LetterBlack_Min",
+      "remote_id": "mini",
+      "class": "workspace",
+      "permission": "write_allowed",
+      "allow_external_paths": true,
+      "enabled": false,
+      "index": false,
+      "git": false,
+      "canonical_machine_id": "mini"
+    },
+    {
+      "id": "skills",
+      "path": "Skills",
+      "class": "knowledge",
+      "enabled": true,
+      "index": true,
+      "git": false
     }
   ],
   "machine_hosts": {
@@ -219,24 +252,60 @@
       "id": "oracle",
       "hostname": "letterblack-oracle",
       "os": "Linux",
-      "aliases": ["oracle", "letterblack-oracle"],
-      "users": ["ubuntu"]
+      "aliases": [
+        "oracle",
+        "letterblack-oracle"
+      ],
+      "users": [
+        "ubuntu"
+      ]
     },
     {
       "id": "main",
       "hostname": "LETTERBLACK",
       "os": "Windows",
-      "aliases": ["main", "main-host", "Letterblack"],
+      "aliases": [
+        "main",
+        "main-host",
+        "Letterblack"
+      ],
       "ssh_target_id": "main-host",
-      "users": ["Letterblack"]
+      "users": [
+        "Letterblack"
+      ],
+      "authority_contract": {
+        "canonical_id": "main",
+        "primary_target_id": "main-host",
+        "fallback_target_ids": [],
+        "independent_oracle_route": true,
+        "transport_health_mode": "explicit_probe"
+      }
     },
     {
       "id": "mini",
       "hostname": "LetterBlack_Min",
       "os": "Windows",
-      "aliases": ["mini", "mini-host", "mini-host-oracle", "LetterBlack_Min"],
+      "aliases": [
+        "mini",
+        "mini-host",
+        "mini-host-oracle",
+        "LetterBlack_Min"
+      ],
       "ssh_target_id": "mini-host-oracle",
-      "users": ["prave"]
+      "users": [
+        "prave"
+      ],
+      "authority_contract": {
+        "canonical_id": "mini",
+        "primary_target_id": "mini-host-oracle",
+        "fallback_target_ids": [
+          "mini-host"
+        ],
+        "independent_oracle_route": true,
+        "peer_fallback_machine_id": "main",
+        "peer_fallback_policy": "diagnostic_only_non_blocking",
+        "transport_health_mode": "explicit_probe"
+      }
     }
   ],
   "ssh_targets": [
@@ -251,33 +320,45 @@
       "default_workspace": "C:\\",
       "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
       "transport": "lan-ssh",
-      "default_workspace_id": "mini"
+      "default_workspace_id": "mini",
+      "priority": 2,
+      "fallback_for": "mini",
+      "status_note": "LAN fallback via MAIN; mini-host-oracle direct authenticated VPN SSH is primary",
+      "canonical_machine_id": "mini",
+      "route_role": "fallback"
     },
     {
       "id": "mini-host-oracle",
       "caller": "letterblack-oracle",
-      "host": "127.0.0.1",
-      "port": 22011,
+      "host": "10.78.0.10",
+      "port": 22,
       "user": "prave",
       "expected_hostname": "LetterBlack_Min",
       "identity_file": "~/.ssh/birdeye_mini_access",
       "default_workspace": "C:\\",
       "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
       "transport": "lan-ssh",
-      "default_workspace_id": "mini"
+      "default_workspace_id": "mini",
+      "priority": 1,
+      "canonical_machine_id": "mini",
+      "route_role": "primary"
     },
     {
       "id": "main-host",
       "caller": "letterblack-oracle",
-      "host": "127.0.0.1",
-      "port": 22010,
+      "host": "10.78.0.11",
+      "port": 22,
       "user": "Letterblack",
       "expected_hostname": "Letterblack",
       "identity_file": "~/.ssh/birdeye_main_access",
       "default_workspace": "C:\\",
       "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
       "transport": "lan-ssh",
-      "default_workspace_id": "main"
+      "default_workspace_id": "main",
+      "remote_python": "C:\\Users\\Letterblack\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+      "priority": 1,
+      "canonical_machine_id": "main",
+      "route_role": "primary"
     }
   ]
 }

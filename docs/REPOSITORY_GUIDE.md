@@ -39,14 +39,14 @@ Do not stop at "method exists", "tool is registered", "test passed", or "data is
 
 | Area | Primary files | Responsibility |
 | --- | --- | --- |
-| MCP surface | `mcp_server.py` | Tool schemas, registration, dispatch, MCP lifecycle |
-| LBE integration | `lbe_system/integration.py`, `lbe_system/source/`, `control_center_modules.py` | LBE guard/evidence tools adapted to BirdEye roots, governance, search, and diagnostics |
-| Indexed evidence | `eye_database.py` | File/index state, hashes, indexed observations |
-| Workspace observation | `birdeye_watcher.py`, `BIRDEYE_WATCH.md` | Incremental root watching and current-state receipts |
+| MCP surface | `source/mcp/mcp_server.py` | Tool schemas, registration, dispatch, MCP lifecycle |
+| LBE integration | `lbe_system/integration.py`, `lbe_system/source/`, `source/control/control_center_modules.py` | LBE guard/evidence tools adapted to BirdEye roots, governance, search, and diagnostics |
+| Indexed evidence | `source/indexing/eye_database.py` | File/index state, hashes, indexed observations |
+| Workspace observation | `source/indexing/birdeye_watcher.py`, `BIRDEYE_WATCH.md` | Incremental root watching and current-state receipts |
 | Agent-facing logic | `agent.py` | BirdEye agent-side capability integration |
-| Workspace execution | `workspace_bridge.py`, `execution_evidence.py` | Governed workspace execution and evidence |
-| Projection/replay | `birdeye_projection.py`, `birdeye_projection_config.json` | Projection/replay behavior |
-| Root configuration | `config.json`, `eye_workspace.json` | Explicit configured roots and workspace metadata |
+| Workspace execution | `source/workspace/workspace_bridge.py`, `source/evidence/execution_evidence.py` | Governed workspace execution and evidence |
+| EYES memory query projection | `source/indexing/eye_query.py`, `source/indexing/eye_database.py` | Existing EYES memory projection, query and incremental replay; no external knowledge-host projection |
+| Root configuration | `config/config.json`, `config/eye_workspace.json` | Explicit configured roots and workspace metadata |
 | Browser compatibility | `browser_relay/` | Compatibility/bridge surface; not canonical reasoning authority |
 | Contracts/plans | `docs/` | Behavioral contracts and bounded plans |
 
@@ -54,7 +54,7 @@ Always inspect current source before assuming this table proves a particular run
 
 ## Root and indexing semantics
 
-The explicit root registry in `config.json` is canonical for unified indexing. Registered roots can be enabled/disabled and carry indexing/hash/authority policy. Historical sources may be indexed for retrieval, but their semantic authority remains historical.
+The explicit root registry in `config/config.json` is canonical for unified indexing. Registered roots can be enabled/disabled and carry indexing/hash/authority policy. Historical sources may be indexed for retrieval, but their semantic authority remains historical.
 
 The watcher records file metadata and SHA-256 according to root policy. Unchanged files can reuse prior hashes. A root should not be described as CURRENT unless a completed run establishes that state.
 
@@ -72,13 +72,13 @@ Prefer `workspace_run` or `workspace_run_sequence` when an operation belongs to 
 
 ## System-wide access
 
-System-wide execution is intentionally separate from workspace execution. The intended user contract is `birdeye access open|status|close`. Opening access is an explicit local-user action; an agent must not silently open it.
+System-wide access leases remain distinct from ordinary authorized local absolute-path execution. The existing workspace bridge supports the latter where applicable policy permits; a lease is not a universal prerequisite. The intended user contract is `birdeye access open|status|close`. Opening access is an explicit local-user action; an agent must not silently open it.
 
 The access-state CLI and the system executor are separate acceptance surfaces. An OPEN state proves only the lease/control state. It does not prove system execution is wired, authorized correctly, journaled, or fail-closed. See [Current status](CURRENT_STATUS.md).
 
 ## MCP lifecycle
 
-MAIN runs the loopback HTTP service described in the [startup procedure](../README.md#start-here). Standard I/O is a client-owned transport that ends on EOF. Keep one watcher owner and follow the [architecture contract](../ARCHITECTURE_CONTRACT.md).
+Oracle runs the canonical loopback HTTP service described in the [startup procedure](../README.md#connect-and-operate). Standard I/O is a client-owned transport that ends on EOF. Keep one watcher owner and follow the [architecture contract](ARCHITECTURE_CONTRACT.md).
 
 ## Finding governance and resolving prerequisites
 
@@ -87,9 +87,9 @@ Use [Governance and Rule Discovery](GOVERNANCE_RULE_ROUTING.md) to identify Bird
 ## Change discipline
 
 1. Identify the exact owner and bounded behavior first.
-2. Change canonical GitHub source rather than patching an unrelated dirty local checkout.
+2. Identify the canonical active Oracle checkout and existing Git revision before editing; preserve intentional dirty state. Reconcile GitHub only when the requested scope includes repository publication.
 3. Preserve unrelated local modifications/untracked files.
-4. Pull accepted GitHub changes locally with a safe fast-forward where possible.
+4. Review exact source deltas, preserve host configuration and runtime state, and update the installation manifest after intentional changes have been independently verified.
 5. Prove behavior at the level claimed.
 
 Do not delete untracked/local artifacts merely because they are not part of the committed product. Classify ownership first.

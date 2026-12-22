@@ -43,18 +43,58 @@ def _tool_definitions() -> list[dict[str, Any]]:
     ]
 
 
-def _invoke_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def _agreement_enforcement_receipt(
+    name: str,
+    arguments: dict[str, Any],
+    principal: dict[str, Any] | None,
+    decision: str,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    import hashlib
+    payload_canonical = json.dumps({"tool": name, "arguments": arguments}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    agreement_digest = hashlib.sha256(payload_canonical).hexdigest()
+    principal_id = None
+    if isinstance(principal, dict):
+        principal_id = str(principal.get("user_id") or principal.get("username") or principal.get("client_id") or "")
+    receipt = {
+        "decision": decision,
+        "principal_bound": bool(principal_id),
+        "principal": principal_id or None,
+        "agreement_digest": agreement_digest,
+    }
+    if reason:
+        receipt["reason"] = reason
+    return receipt
+
+
+def _invoke_tool(
+    name: str,
+    arguments: dict[str, Any],
+    principal: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if name in loops._LOOP_NAMES and name.startswith("loop_"):
-        return bird._add_contract_receipt(loops.invoke(name, arguments))
+        raw = loops.invoke(name, arguments)
+        receipt = _agreement_enforcement_receipt(name, arguments, principal, "ALLOW" if raw.get("ok") is not False else "DENY")
+        wrapped = bird._add_contract_receipt(raw)
+        wrapped["agreement_receipt"] = receipt
+        return wrapped
     schema_errors = bird.validate_tool_arguments(name, arguments)
     if schema_errors:
-        return bird._add_contract_receipt({
+        receipt = _agreement_enforcement_receipt(name, arguments, principal, "DENY", "; ".join(schema_errors))
+        wrapped = bird._add_contract_receipt({
             "ok": False,
             "error": "InvalidToolArguments",
             "message": "; ".join(schema_errors),
             "warnings": schema_errors,
         })
-    return bird._add_contract_receipt(bird.invoke(name, arguments))
+        wrapped["agreement_receipt"] = receipt
+        return wrapped
+    raw = bird.invoke(name, arguments)
+    decision = "ALLOW" if raw.get("ok") is not False else "DENY"
+    receipt = _agreement_enforcement_receipt(name, arguments, principal, decision, raw.get("error"))
+    wrapped = bird._add_contract_receipt(raw)
+    wrapped["agreement_receipt"] = receipt
+    return wrapped
 
 
 def _tool_names() -> list[str]:
@@ -95,7 +135,7 @@ def _tool_annotations(name):
         "knowledge_read", "knowledge_route", "local_projects", "loop_get", "loop_list",
         "linear_status", "linear_search_issues", "linear_get_issue", "linear_list_projects",
         "workspace_identity", "revision_status", "workspace_command_history", "ledger_status",
-        "llm_status", "llm_models",
+        "llm_status", "llm_models", "lbe",
     }
     bounded = read_only or name in {
         "ledger_record", "ledger_owed", "ledger_complete", "publication_gate", "eyes_rebuild", "eyes_retirement",
@@ -130,7 +170,10 @@ def build_app():
     async def on_call_tool(ctx, params):
         name = str(params.name)
         arguments = dict(params.arguments or {})
-        result = await asyncio.to_thread(_invoke_tool, name, arguments)
+        principal = None
+        if ctx is not None:
+            principal = getattr(ctx, "birdeye_principal", None)
+        result = await asyncio.to_thread(_invoke_tool, name, arguments, principal)
         image_data = result.get("_image_base64") if isinstance(result, dict) else None
         if image_data:
             metadata = {key: value for key, value in result.items() if key != "_image_base64"}
@@ -183,7 +226,14 @@ def build_app():
         )
         app = server.streamable_http_app(streamable_http_path=MCP_PATH)
 
+    from source.control import auth_manager
+
+    auth_store = auth_manager.get_auth_store()
+
     async def health(request):
+        settings = auth_store.get_settings()
+        env_token = bool(os.environ.get("BIRDEYE_HTTP_TOKEN", "").strip())
+        mode = "enforced" if env_token else settings.get("enforcement_mode", "optional")
         return JSONResponse(
             {
                 "ok": True,
@@ -192,39 +242,93 @@ def build_app():
                 "transport": "streamable-http",
                 "mcp_path": MCP_PATH,
                 "tool_count": len(_tool_names()),
-                "auth": "bearer" if os.environ.get("BIRDEYE_HTTP_TOKEN") else "loopback-only",
+                "auth": "bearer" if env_token else mode,
+                "auth_details": {
+                    "mode": mode,
+                    "oauth_enabled": bool(settings.get("oauth_enabled", True)),
+                    "allow_legacy_bearer": bool(settings.get("allow_legacy_bearer", True)),
+                    "issuer_url": settings.get("issuer_url"),
+                },
             }
         )
 
     app.router.add_route("/health", health, methods=["GET"])
     app_gateway.register_routes(app)
     llm_gateway_bridge.register_routes(app)
+    try:
+        auth_manager.register_oauth_routes(app, auth_store)
+    except Exception as exc:
+        print(f"[birdeye-http] OAuth routes unavailable: {exc}", file=sys.stderr, flush=True)
 
-    token = os.environ.get("BIRDEYE_HTTP_TOKEN", "")
-    if not token:
-        return app
+    _PUBLIC_EXACT = {
+        "/health", "/", "/api/ping", "/v1", "/v1beta",
+        "/authorize", "/token", "/register", "/revoke",
+        "/control.css", "/control.js",
+    }
+    _PUBLIC_PREFIXES = (
+        "/apps/", "/v1/", "/v1beta/", "/.well-known/", "/oauth/", "/control/",
+    )
 
-    class BearerAuth:
-        def __init__(self, wrapped, bearer: str):
+    class BirdEyeAuthMiddleware:
+        def __init__(self, wrapped, store: auth_manager.BirdEyeAuthStore):
             self.app = wrapped
-            self.token = bearer
+            self.store = store
 
         async def __call__(self, scope, receive, send):
             path = scope.get("path") or ""
-            if (scope["type"] != "http" or path in {"/health", "/", "/api/ping", "/v1", "/v1beta"}
-                    or path.startswith(("/apps/", "/v1/", "/v1beta/"))):
+            if (
+                scope["type"] != "http"
+                or path in _PUBLIC_EXACT
+                or path.startswith(_PUBLIC_PREFIXES)
+            ):
                 await self.app(scope, receive, send)
                 return
+
+            env_token = os.environ.get("BIRDEYE_HTTP_TOKEN", "").strip()
+            settings = self.store.get_settings()
+            mode = "enforced" if env_token else str(settings.get("enforcement_mode") or "optional")
+
             headers = dict(scope.get("headers") or [])
-            raw = headers.get(b"authorization", b"").decode("latin-1")
-            if not hmac.compare_digest(raw, f"Bearer {self.token}"):
-                await JSONResponse({"error": "unauthorized"}, status_code=401)(
-                    scope, receive, send
-                )
+            raw_auth = headers.get(b"authorization", b"").decode("latin-1").strip()
+            bearer = raw_auth[7:].strip() if raw_auth.lower().startswith("bearer ") else ""
+
+            if bearer:
+                principal = self.store.verify_bearer_token(bearer)
+                if principal is None:
+                    issuer = str(settings.get("issuer_url") or "").rstrip("/")
+                    www_auth = (
+                        f'Bearer error="invalid_token", resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"'
+                        if issuer
+                        else 'Bearer error="invalid_token"'
+                    )
+                    await JSONResponse(
+                        {"error": "unauthorized", "message": "Invalid, expired, or revoked Bearer token"},
+                        status_code=401,
+                        headers={"WWW-Authenticate": www_auth, "Cache-Control": "no-store"},
+                    )(scope, receive, send)
+                    return
+                scope = dict(scope)
+                scope["birdeye_principal"] = principal
+                await self.app(scope, receive, send)
                 return
+
+            if mode == "enforced":
+                issuer = str(settings.get("issuer_url") or "").rstrip("/")
+                www_auth = (
+                    f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"'
+                    if issuer
+                    else "Bearer"
+                )
+                await JSONResponse(
+                    {"error": "unauthorized", "message": "Authentication required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": www_auth, "Cache-Control": "no-store"},
+                )(scope, receive, send)
+                return
+
             await self.app(scope, receive, send)
 
-    return BearerAuth(app, token)
+    return BirdEyeAuthMiddleware(app, auth_store)
 
 
 async def run() -> None:

@@ -29,7 +29,7 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
         cls.mod = load_module()
 
     def test_http_tool_hints(self):
-        for name in ("birdeye_status", "birdeye_roots", "birdeye_verify_hash", "loop_list"):
+        for name in ("birdeye_status", "birdeye_roots", "birdeye_verify_hash", "loop_list", "lbe"):
             hints = self.mod._tool_annotations(name).model_dump(by_alias=True)
             self.assertTrue(hints["readOnlyHint"])
             self.assertFalse(hints["destructiveHint"])
@@ -87,6 +87,16 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
         result = bird.invoke("definitely-not-a-birdeye-tool", {})
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "unknown tool")
+
+    def test_receipt_preserves_explicit_functional_status(self):
+        for status in ("UNCONFIGURED", "UNAVAILABLE", "UNVERIFIED", "PARTIAL", "STALE", "NOT_APPLICABLE", "RETIRED", "CURRENT", "READY"):
+            with self.subTest(status=status):
+                result = bird._add_contract_receipt({"ok": True, "status": status})
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["status"], status)
+                self.assertEqual(bird._add_contract_receipt(result)["status"], status)
+        self.assertEqual(bird._add_contract_receipt({"ok": True})["status"], "WORKING")
+        self.assertEqual(bird._add_contract_receipt({"ok": False})["status"], "NOT WORKING")
 
     def test_legacy_memory_cleanup_allows_thread_local_runtime(self):
         sentinel = object()

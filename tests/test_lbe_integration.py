@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
 
 import pytest
 
@@ -206,75 +205,9 @@ def test_lbe_lifecycle_context_is_bounded_and_available(tmp_path, monkeypatch):
         "lbe",
         {"operation": "context", "workspace": "project", "intent": "Implement and verify lifecycle guidance"},
     ) == []
-    assert "lbe operation=context" in mcp_server.BIRDEYE_MCP_INSTRUCTIONS
-
-
-def test_registered_mutation_requires_intent(tmp_path):
-    from source.workspace import workspace_bridge
-
-    cfg = tmp_path / "config.json"
-    cfg.write_text(
-        '{"roots":[{"id":"project","class":"workspace","permission":"write_allowed","path":"'
-        + str(tmp_path / "project").replace("\\", "\\\\")
-        + '"}]}',
-        encoding="utf-8",
-    )
-    root = tmp_path / "project"
-    root.mkdir()
-    workspace = workspace_bridge.Workspace(
-        name="project",
-        path=root,
-        permission="write_allowed",
-        git_enabled=False,
-        machine="",
-        registered=True,
-        allow_external_paths=False,
-    )
-
-    class Ledger:
-        pass
-
-    with pytest.raises(workspace_bridge.BridgeError, match="MUTATION_INTENT_REQUIRED"):
-        workspace_bridge._validate_registered_mutation_contract(
-            cfg,
-            workspace,
-            (sys.executable, "-c", "print('change')"),
-            intent=None,
-            task_id=None,
-            ledger=Ledger(),
-        )
-
-
-def test_lbe_preflight_is_bound_to_workspace_intent_and_task(tmp_path, monkeypatch):
-    ctx = _context(tmp_path)
-    monkeypatch.setattr(integration, "_load_context", lambda: ctx)
-    monkeypatch.setattr(integration, "inspect_file", lambda _ctx, path: {"content": ""})
-    monkeypatch.setattr(
-        integration,
-        "lbe_evidence_search",
-        lambda workspace, query, max_results=10: {
-            "ok": True,
-            "evidence_package": {
-                "workspace": workspace,
-                "query": query,
-                "current_workspace_evidence": [],
-            },
-        },
-    )
-
-    result = integration.lbe_preflight(
-        "project",
-        "implement lifecycle enforcement",
-        "task-lifecycle-1",
-    )
-
-    assert result["ok"] is True
-    preflight = result["preflight"]
-    assert preflight["status"] == "PASS"
-    assert preflight["workspace"] == "project"
-    assert preflight["intent"] == "implement lifecycle enforcement"
-    assert preflight["task_id"] == "task-lifecycle-1"
-    assert len(preflight["sha256"]) == 64
+    assert "The agent independently decides which capabilities are relevant" in mcp_server.BIRDEYE_MCP_INSTRUCTIONS
+    assert "Before any registered-workspace mutation" not in mcp_server.BIRDEYE_MCP_INSTRUCTIONS
+    assert "preflight" not in mcp_server._LBE_SCHEMA["inputSchema"]["properties"]["operation"]["enum"]
 
 
 def test_single_lbe_tool_is_registered_and_unconfigured_roots_fail_closed(
@@ -354,3 +287,36 @@ def test_control_center_diagnostics_surfaces_local_lbe_status(
     assert ("lbe", {"operation": "status"}) in seen
     assert diagnostics["lbe"]["ok"] is True
     assert diagnostics["lbe"]["memory_archive"]["memory_records"] == 16
+
+
+def test_skills_knowledge_root_preserves_lbe_context(tmp_path, monkeypatch):
+    import json
+    import agent
+    from source.mcp import mcp_server
+
+    skills = tmp_path / "Skills"
+    skills.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    config = tmp_path / "config.json"
+    governance = tmp_path / "governance.json"
+    roots = [
+        {"id": "project", "path": str(project), "class": "workspace"},
+        {"id": "skills", "path": str(skills), "class": "knowledge", "enabled": True},
+    ]
+    config.write_text(json.dumps({"roots": roots}), encoding="utf-8")
+    governance.write_text(json.dumps({"allowed_read_paths": ["."], "forbidden_globs": []}), encoding="utf-8")
+    monkeypatch.setattr(agent, "CONFIG_PATH", config)
+    monkeypatch.setattr(agent, "GOVERNANCE_PATH", governance)
+    monkeypatch.setattr(mcp_server, "CONFIG_PATH", config)
+    ctx = agent.Context.load()
+    assert [(r.name, r.root_class) for r in ctx.roots] == [("project", "workspace"), ("skills", "knowledge")]
+    assert mcp_server._root_from_config("skills") == skills.resolve()
+    assert integration.lbe_status()["ok"]
+    assert integration._workspace_root("project")[1].path == project.resolve()
+    with pytest.raises(GovernanceError, match="requires a workspace root"):
+        integration._workspace_root("skills")
+    roots[1]["class"] = "skills"
+    config.write_text(json.dumps({"roots": roots}), encoding="utf-8")
+    with pytest.raises(GovernanceError, match="unsupported root_class"):
+        agent.Context.load()

@@ -89,6 +89,18 @@ def _builtin_modules() -> list[dict[str, Any]]:
             "desc": "Capabilities & endpoints", "glyph": "tools", "group": "core", "order": 20, "builtin": True,
         },
         {
+            "id": "plans", "name": "Plans & Issues", "eyebrow": "LOCAL WORKSPACE PLANNER",
+            "subtitle": "Author Markdown plans inside BirdEye while users and agents mark issues, verified solutions, and threaded comments.",
+            "desc": "Markdown plans, issues & solutions", "glyph": "file", "group": "core",
+            "order": 25, "script": "plans.js", "builtin": False,
+        },
+        {
+            "id": "access", "name": "Access & Devices", "eyebrow": "AUTH, KEYS & PCS",
+            "subtitle": "Oracle-managed OAuth, legacy Bearer compatibility, multi-user API keys, and PC registration/activation.",
+            "desc": "OAuth, user keys & PC activation", "glyph": "shield", "group": "operations",
+            "order": 30, "script": "access.js", "builtin": False,
+        },
+        {
             "id": "tunnels", "name": "GPT Tunnels", "eyebrow": "TUNNELS & ACCESS",
             "subtitle": "Registered tunnel/SSH targets, destination identity, access lease, and client routing.",
             "desc": "Tunnels, identity & lease", "glyph": "connections", "group": "operations",
@@ -1061,9 +1073,319 @@ async def restore_backup_endpoint(request):
     return api.response(result, 200 if result.get("ok") else 400)
 
 
+def _sync_pc_to_config(pc_record: dict[str, Any]) -> bool:
+    """Optionally register a PC entry in config/config.json machines list without clobbering existing entries."""
+    cfg_path = api.ROOT / "config" / "config.json"
+    if not cfg_path.is_file():
+        return False
+    try:
+        with api._CONFIG_WRITE_LOCK:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            machines = cfg.setdefault("machines", [])
+            if not isinstance(machines, list):
+                return False
+            pid = str(pc_record.get("pc_id") or "").strip().lower()
+            host = str(pc_record.get("hostname") or "").strip()
+            existing = next((m for m in machines if isinstance(m, dict) and str(m.get("id") or "").lower() == pid), None)
+            if existing is None:
+                entry: dict[str, Any] = {
+                    "id": pid,
+                    "hostname": host,
+                    "os": str(pc_record.get("os") or "Windows"),
+                    "aliases": [pid, host] if host and host.lower() != pid else [pid],
+                }
+                if pc_record.get("ssh_user"):
+                    entry["users"] = [str(pc_record["ssh_user"])]
+                machines.append(entry)
+                api._backup_file(cfg_path, "config.json")
+                api._atomic_write_bytes(cfg_path, (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+async def access_endpoint(request):
+    from source.control import auth_manager
+
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    store = auth_manager.get_auth_store()
+    if request.method == "GET":
+        return api.response(await asyncio.to_thread(store.snapshot_for_ui))
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    action = str(payload.get("action") or "").strip()
+
+    def _run_action() -> dict[str, Any]:
+        if action == "update_settings":
+            updated = store.save_settings(payload.get("settings") or payload)
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "enforcement_mode": updated.get("enforcement_mode"), "oauth_enabled": updated.get("oauth_enabled"),
+                    "issuer_url": updated.get("issuer_url")})
+            return {"ok": True, "settings": store.snapshot_for_ui()["settings"]}
+        if action == "set_passphrase":
+            uid = str(payload.get("user_id") or "owner").strip()
+            res = store.set_user_passphrase(uid, str(payload.get("passphrase") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, "user_id": uid})
+            return res
+        if action == "add_legacy_token":
+            res = store.add_legacy_bearer_token(
+                str(payload.get("token") or ""),
+                label=str(payload.get("label") or "legacy-profile"),
+            )
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "sha256_prefix": res.get("sha256_prefix")})
+            return res
+        if action == "remove_legacy_token":
+            res = store.remove_legacy_bearer_hash(str(payload.get("id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "removed": res.get("removed")})
+            return res
+        if action == "create_user":
+            scopes = payload.get("scopes")
+            if isinstance(scopes, str):
+                scopes = [s.strip() for s in scopes.split(",") if s.strip()]
+            res = store.create_user(
+                username=str(payload.get("username") or ""),
+                display_name=payload.get("display_name"),
+                role=str(payload.get("role") or "member"),
+                scopes=scopes if isinstance(scopes, list) else None,
+                passphrase=(str(payload["passphrase"]) if payload.get("passphrase") else None),
+            )
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "user_id": res["user_id"], "username": res["username"], "role": res["role"]})
+            return res
+        if action == "set_user_status":
+            res = store.set_user_status(str(payload.get("user_id") or ""), str(payload.get("status") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, **res})
+            return res
+        if action == "create_key":
+            exp = payload.get("expires_days")
+            exp_int = int(exp) if exp not in (None, "", 0, "0") else None
+            res = store.create_api_key(
+                user_id=str(payload.get("user_id") or "owner"),
+                label=str(payload.get("label") or ""),
+                expires_days=exp_int,
+            )
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "key_id": res["key_id"], "user_id": res["user_id"], "key_prefix": res["key_prefix"]})
+            return res
+        if action == "revoke_key":
+            res = store.revoke_api_key(str(payload.get("key_id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, **res})
+            return res
+        if action == "rotate_key":
+            res = store.rotate_api_key(str(payload.get("key_id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "key_id": res["key_id"], "rotated_from": res.get("rotated_from"), "key_prefix": res["key_prefix"]})
+            return res
+        if action == "register_pc":
+            res = store.register_pc(
+                pc_id=str(payload.get("pc_id") or ""),
+                name=str(payload.get("name") or ""),
+                hostname=str(payload.get("hostname") or ""),
+                os_name=str(payload.get("os") or "Windows"),
+                owner_user_id=str(payload.get("owner_user_id") or "owner"),
+                ssh_host=payload.get("ssh_host"),
+                ssh_port=payload.get("ssh_port"),
+                ssh_user=payload.get("ssh_user"),
+                default_workspace=payload.get("default_workspace"),
+                auto_activate=bool(payload.get("auto_activate", False)),
+            )
+            if payload.get("sync_config", True):
+                res["config_synced"] = _sync_pc_to_config({
+                    "pc_id": res["pc_id"],
+                    "hostname": res["hostname"],
+                    "os": payload.get("os") or "Windows",
+                    "ssh_user": payload.get("ssh_user"),
+                })
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "pc_id": res["pc_id"], "hostname": res["hostname"], "status": res["status"]})
+            return res
+        if action == "activate_pc":
+            res = store.activate_pc(str(payload.get("pc_id") or ""), issue_device_key=bool(payload.get("issue_device_key", True)))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "pc_id": res["pc_id"], "key_prefix": res.get("key_prefix")})
+            return res
+        if action == "regenerate_pc_code":
+            res = store.regenerate_pc_activation_code(str(payload.get("pc_id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, "pc_id": res["pc_id"]})
+            return res
+        if action == "set_pc_status":
+            res = store.set_pc_status(str(payload.get("pc_id") or ""), str(payload.get("status") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, **res})
+            return res
+        if action == "delete_pc":
+            res = store.delete_pc(str(payload.get("pc_id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, **res})
+            return res
+        if action == "approve_oauth":
+            redirect_url, _ = store.approve_pending_auth(
+                str(payload.get("request_id") or ""),
+                user_id=str(payload.get("user_id") or "owner"),
+            )
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "request_id": str(payload.get("request_id") or "")[:12]})
+            return {"ok": True, "redirect_url": redirect_url}
+        if action == "deny_oauth":
+            redirect_url = store.deny_pending_auth(str(payload.get("request_id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "request_id": str(payload.get("request_id") or "")[:12]})
+            return {"ok": True, "redirect_url": redirect_url}
+        if action == "revoke_oauth_client":
+            res = store.revoke_client_tokens(
+                str(payload.get("client_id") or ""),
+                delete_client=bool(payload.get("delete_client", False)),
+            )
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, **res})
+            return res
+        if action == "register_oauth_client":
+            raw_uris = payload.get("redirect_uris")
+            if isinstance(raw_uris, str):
+                uris = [u.strip() for u in re.split(r"[\r\n,]+", raw_uris) if u.strip()]
+            elif isinstance(raw_uris, list):
+                uris = [str(u).strip() for u in raw_uris if str(u).strip()]
+            else:
+                uris = []
+            res = store.upsert_static_oauth_client(
+                client_id=str(payload.get("client_id") or ""),
+                client_name=payload.get("client_name"),
+                redirect_uris=uris,
+                scope=payload.get("scope"),
+                token_endpoint_auth_method=str(payload.get("token_endpoint_auth_method") or "none"),
+                client_secret=payload.get("client_secret"),
+            )
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action,
+                    "client_id": res["client_id"], "has_secret": res["has_secret"]})
+            return res
+        if action == "remove_oauth_client":
+            res = store.remove_static_oauth_client(str(payload.get("client_id") or ""))
+            _audit({"timestamp": api.utc_now(), "source": "control-center-access", "action": action, **res})
+            return res
+        raise ValueError(f"Unsupported access action: {action}")
+
+    try:
+        result = await asyncio.to_thread(_run_action)
+        return api.response(result, 200)
+    except ValueError as exc:
+        return api.failure(str(exc), 400)
+
+
+
+
+def _session_actor(request) -> str:
+    try:
+        principal = api._request_principal(request)
+        if principal and principal.get("username"):
+            return str(principal["username"])
+    except Exception:
+        pass
+    return "owner"
+
+
+async def plans_detail_endpoint(request):
+    from source.control import plans_store
+
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    plan_id = str(request.path_params.get("plan_id") or "").strip()
+    store = plans_store.get_plans_store(api.STATE)
+    try:
+        plan = await asyncio.to_thread(store.get_plan, plan_id)
+        return api.response({"ok": True, "plan": plan})
+    except LookupError as exc:
+        return api.failure(str(exc), 404)
+    except ValueError as exc:
+        return api.failure(str(exc), 400)
+
+
+async def plans_endpoint(request):
+    from source.control import plans_store
+
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    store = plans_store.get_plans_store(api.STATE)
+    if request.method == "GET":
+        workspace = request.query_params.get("workspace") or None
+        status = request.query_params.get("status") or None
+        plan_id = request.query_params.get("id") or None
+        try:
+            if plan_id:
+                if request.query_params.get("export") == "md":
+                    md = await asyncio.to_thread(store.export_plan_markdown, plan_id)
+                    return api.response({"ok": True, "filename": f"{plan_id}.md", "markdown": md})
+                plan = await asyncio.to_thread(store.get_plan, plan_id)
+                return api.response({"ok": True, "plan": plan})
+            plans = await asyncio.to_thread(store.list_plans, workspace=workspace, status=status)
+            return api.response({"ok": True, "plans": plans})
+        except LookupError as exc:
+            return api.failure(str(exc), 404)
+        except ValueError as exc:
+            return api.failure(str(exc), 400)
+
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON")
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object")
+    action = str(payload.get("action") or "").strip()
+    actor = _session_actor(request)
+
+    def _run_plan_action() -> dict[str, Any]:
+        if action == "create_plan":
+            return {"ok": True, "plan": store.create_plan(payload, actor=actor)}
+        if action == "update_plan":
+            return {"ok": True, "plan": store.update_plan(str(payload.get("id") or ""), payload)}
+        if action == "delete_plan":
+            ok = store.delete_plan(str(payload.get("id") or ""))
+            if not ok:
+                raise LookupError("Plan not found")
+            return {"ok": True, "deleted": True}
+        if action == "export_plan":
+            pid = str(payload.get("id") or "")
+            return {"ok": True, "filename": f"{pid}.md", "markdown": store.export_plan_markdown(pid)}
+        if action == "create_issue":
+            return {"ok": True, "plan": store.create_issue(str(payload.get("plan_id") or ""), payload, actor=actor)}
+        if action == "update_issue":
+            return {"ok": True, "plan": store.update_issue(str(payload.get("id") or ""), payload)}
+        if action == "delete_issue":
+            return {"ok": True, "plan": store.delete_issue(str(payload.get("id") or ""))}
+        if action == "create_solution":
+            return {"ok": True, "plan": store.create_solution(str(payload.get("issue_id") or ""), payload, actor=actor)}
+        if action == "update_solution":
+            return {"ok": True, "plan": store.update_solution(str(payload.get("id") or ""), payload)}
+        if action == "delete_solution":
+            return {"ok": True, "plan": store.delete_solution(str(payload.get("id") or ""))}
+        if action == "add_comment":
+            return {"ok": True, "plan": store.add_comment(str(payload.get("plan_id") or ""), payload, actor=actor)}
+        if action == "delete_comment":
+            return {"ok": True, "plan": store.delete_comment(str(payload.get("id") or ""))}
+        raise ValueError(f"Unsupported plans action: {action}")
+
+    try:
+        return api.response(await asyncio.to_thread(_run_plan_action), 200)
+    except plans_store.RevisionConflictError as exc:
+        return api.failure(str(exc), 409)
+    except LookupError as exc:
+        return api.failure(str(exc), 404)
+    except ValueError as exc:
+        return api.failure(str(exc), 400)
+
+
 def register_module_routes(app: Any) -> None:
     app.router.add_route("/control/api/modules", list_modules, methods=["GET"])
     app.router.add_route("/control/modules/{name}", serve_module_script, methods=["GET"])
+    app.router.add_route("/control/api/access", access_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/tunnels", tunnels_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/integrations", integrations_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/runtime", runtime_endpoint, methods=["GET", "POST"])
@@ -1072,3 +1394,5 @@ def register_module_routes(app: Any) -> None:
     app.router.add_route("/control/api/ledger", ledger_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/backups", backups_endpoint, methods=["GET"])
     app.router.add_route("/control/api/backups/restore", restore_backup_endpoint, methods=["POST"])
+    app.router.add_route("/control/api/plans", plans_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/plans/{plan_id}", plans_detail_endpoint, methods=["GET"])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import os
 import json
 import sqlite3
@@ -9,6 +10,16 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+def project_ledger_state_dir(config_path: Path) -> Path:
+    """The ledger has one owner; receipt/journal storage may be elsewhere."""
+    override = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT")
+    if override:
+        return Path(override)
+    config_dir = config_path.resolve().parent
+    root = config_dir.parent if config_dir.name == "config" else config_dir
+    return root / "state"
 
 
 def utc_now() -> str:
@@ -60,6 +71,10 @@ def _verify_approval(event_id: str, digest: str, signature: str) -> None:
         raise ValueError("Invalid owner signature") from exc
 
 
+_LEDGER_LOCKS: dict[Path, Any] = {}
+_LEDGER_LOCKS_GUARD = threading.Lock()
+
+
 class ProjectLedger:
     def __init__(self, state_dir: Path, *, config_path: Path | None = None):
         from source.adapters.machine_ssh_target import validate_persistent_storage_path
@@ -83,9 +98,10 @@ class ProjectLedger:
         self.state_dir = validated_dir
         self.db_path = validated_dir / "project_ledger.sqlite3"
         self.jsonl_path = validated_dir / "project_ledger.jsonl"
-        self._lock = threading.RLock()
+        with _LEDGER_LOCKS_GUARD:
+            self._lock = _LEDGER_LOCKS.setdefault(self.db_path.resolve(), threading.RLock())
         validated_dir.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with self._lock, self._connect() as db:
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -128,11 +144,30 @@ class ProjectLedger:
                 );
                 """
             )
+            # Add columns in place; legacy receipts retain their unknown scope.
+            # Serialize schema inspection and ALTER for concurrent ledger clients.
+            db.execute("BEGIN IMMEDIATE")
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(publication_receipts)")}
+            for column in ("task_id", "publication_scope", "completion_scope",
+                           "acceptance_status", "completion_event_id",
+                           "latest_execution_id", "latest_receipt_sha256"):
+                if column not in existing:
+                    db.execute(f"ALTER TABLE publication_receipts ADD COLUMN {column} TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS publication_task_idx ON publication_receipts(task_id, observed_at)")
+            db.commit()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         db = sqlite3.connect(self.db_path, timeout=10)
         db.row_factory = sqlite3.Row
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA foreign_keys=ON")
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def _append_event(self, event: dict[str, Any]) -> None:
         with self.jsonl_path.open("a", encoding="utf-8") as stream:
@@ -153,7 +188,13 @@ class ProjectLedger:
             return {"ok": False, "error": "title is required"}
         task_id = task_id or str(uuid.uuid4())
         now = utc_now()
-        requirements = requirements or []
+        if requirements is not None and (
+            not isinstance(requirements, list) or any(
+                not isinstance(item, str) or not item.strip() for item in requirements
+            )
+        ):
+            return {"ok": False, "error": "invalid_requirements"}
+        requirements = list(dict.fromkeys(requirements or []))
         evidence = dict(evidence or {})
         task_mode = (
             "contract"
@@ -161,14 +202,24 @@ class ProjectLedger:
             else "execution_tracking"
         )
         with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT owner, requirements_json, evidence_json FROM tasks WHERE task_id=?",
+                "SELECT * FROM tasks WHERE task_id=?",
                 (task_id,),
             ).fetchone()
             if existing is not None:
                 try:
                     prior_requirements = json.loads(str(existing["requirements_json"] or "[]"))
                     prior_evidence = json.loads(str(existing["evidence_json"] or "{}"))
+                    if not isinstance(prior_requirements, list) or not isinstance(prior_evidence, dict):
+                        raise ValueError("Invalid prior task contract")
+                    # Ordinary record/upsert is not authority to remove requirements.
+                    # Keep prior order and append genuinely new IDs only.
+                    requirements = list(dict.fromkeys([*prior_requirements, *requirements]))
+                    evidence = {**prior_evidence, **evidence}
+                    workspace = workspace if workspace is not None else existing["workspace"]
+                    owner = owner if owner is not None else existing["owner"]
+                    intent = intent if intent is not None else existing["intent"]
                     prior_contract = (
                         bool(existing["owner"])
                         or bool(prior_requirements)
@@ -176,10 +227,25 @@ class ProjectLedger:
                         or prior_evidence.get("task_mode") == "contract"
                     )
                 except (TypeError, ValueError, AttributeError):
-                    prior_contract = True
+                    return {"ok": False, "error": "invalid_existing_task_contract", "task_id": task_id}
                 if prior_contract:
                     task_mode = "contract"
             evidence["task_mode"] = task_mode
+            if existing is not None and (
+                title == existing["title"] and workspace == existing["workspace"]
+                and owner == existing["owner"] and intent == existing["intent"]
+                and requirements == prior_requirements and evidence == prior_evidence
+            ):
+                prior = db.execute(
+                    "SELECT * FROM ledger_events WHERE task_id=? AND kind='task.recorded' ORDER BY rowid DESC LIMIT 1",
+                    (task_id,),
+                ).fetchone()
+                if prior:
+                    return {"ok": True, "task_id": task_id, "status": existing["status"],
+                            "task_mode": task_mode, "replayed": True,
+                            "event": {"event_id": prior["event_id"], "task_id": task_id,
+                                      "kind": prior["kind"], "payload": json.loads(prior["payload_json"]),
+                                      "payload_sha256": prior["payload_sha256"], "created_at": prior["created_at"]}}
             db.execute(
                 """
                 INSERT INTO tasks (
@@ -190,6 +256,7 @@ class ProjectLedger:
                     workspace=excluded.workspace,
                     owner=excluded.owner,
                     intent=excluded.intent,
+                    status=excluded.status,
                     requirements_json=excluded.requirements_json,
                     evidence_json=excluded.evidence_json,
                     updated_at=excluded.updated_at
@@ -254,27 +321,71 @@ class ProjectLedger:
     ) -> dict[str, Any]:
         if not task_id.strip() or not area.strip() or not description.strip():
             return {"ok": False, "error": "task_id, area and description are required"}
+        evidence_obj = dict(evidence or {})
+        exec_id = str(evidence_obj.get("execution_id") or "").strip()
+        dedupe_reason = str(
+            evidence_obj.get("dedupe_key")
+            or evidence_obj.get("reason")
+            or evidence_obj.get("status")
+            or ""
+        ).strip()
         owed_id = str(uuid.uuid4())
         now = utc_now()
-        evidence_sha = _canonical_sha256(evidence or {})
+        evidence_sha = _canonical_sha256(evidence_obj)
         payload = {
             "owed_id": owed_id,
             "task_id": task_id,
             "area": area,
             "description": description,
-            "evidence": evidence or {},
+            "evidence": evidence_obj,
         }
         with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if exec_id:
+                existing_open = db.execute(
+                    """
+                    SELECT o.owed_id, e.payload_json
+                    FROM owed_items o
+                    LEFT JOIN ledger_events e
+                      ON e.task_id = o.task_id AND e.kind = 'owed.opened'
+                    WHERE o.task_id=? AND o.area=? AND o.status='open'
+                    """,
+                    (task_id, area),
+                ).fetchall()
+                for row in existing_open:
+                    existing_oid = str(row["owed_id"])
+                    raw_ev = row["payload_json"]
+                    if not raw_ev:
+                        continue
+                    try:
+                        ev_payload = json.loads(str(raw_ev))
+                    except (TypeError, ValueError):
+                        continue
+                    if ev_payload.get("owed_id") != existing_oid:
+                        continue
+                    prior_ev = ev_payload.get("evidence") or {}
+                    prior_exec = str(prior_ev.get("execution_id") or "").strip()
+                    prior_reason = str(
+                        prior_ev.get("dedupe_key")
+                        or prior_ev.get("reason")
+                        or prior_ev.get("status")
+                        or ""
+                    ).strip()
+                    if prior_exec == exec_id and (not dedupe_reason or prior_reason == dedupe_reason):
+                        db.commit()
+                        return {"ok": True, "owed_id": existing_oid, "status": "open", "replayed": True}
             db.execute(
                 "INSERT INTO owed_items VALUES (?,?,?,?,?,?,?,?)",
                 (owed_id, task_id, area, description, "open", evidence_sha, now, None),
             )
+            event_id = str(uuid.uuid4())
             db.execute(
                 "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
-                (str(uuid.uuid4()), task_id, "owed.opened", json.dumps(payload, sort_keys=True), evidence_sha, now),
+                (event_id, task_id, "owed.opened", json.dumps(payload, sort_keys=True), evidence_sha, now),
             )
+            db.commit()
         self._append_event(
-            {"event_id": str(uuid.uuid4()), "task_id": task_id, "kind": "owed.opened", "payload": payload,
+            {"event_id": event_id, "task_id": task_id, "kind": "owed.opened", "payload": payload,
              "payload_sha256": evidence_sha, "created_at": now}
         )
         return {"ok": True, "owed_id": owed_id, "status": "open"}
@@ -302,7 +413,8 @@ class ProjectLedger:
         return {"ok": True, "owed_id": owed_id, "status": "resolved"}
 
     @staticmethod
-    def approved_task(state_dir: Path, task_id: str, workspace: str, signature: str) -> dict[str, Any]:
+    def approved_task(state_dir: Path, task_id: str, workspace: str, signature: str, *,
+                      allow_completed: bool = False) -> dict[str, Any]:
         """Read an already approved task without creating or updating ledger state."""
         from contextlib import closing
 
@@ -312,9 +424,9 @@ class ProjectLedger:
             row = db.execute("""
                 SELECT t.*, e.payload_json, e.payload_sha256, e.event_id FROM tasks t
                 JOIN ledger_events e ON t.task_id=e.task_id AND e.kind='task.recorded'
-                WHERE t.task_id=? AND t.workspace=? AND t.status='in_progress'
+                WHERE t.task_id=? AND t.workspace=? AND (t.status='in_progress' OR (? AND t.status='completed'))
                 ORDER BY e.rowid DESC LIMIT 1
-            """, (task_id, workspace)).fetchone()
+            """, (task_id, workspace, int(allow_completed))).fetchone()
         if not row:
             raise ValueError("No active task for this workspace")
         payload = {key: row[key] for key in ("task_id", "workspace", "title", "owner", "intent")}
@@ -328,9 +440,390 @@ class ProjectLedger:
         return {"requirements": payload["requirements"], "event_id": row["event_id"],
                 "payload_sha256": pin, "acceptance": payload["evidence"]["acceptance"]}
 
-    def status(self, *, task_id: str | None = None) -> dict[str, Any]:
+    @staticmethod
+    def _compact_execution(payload: dict[str, Any], created_at: str) -> dict[str, Any]:
+        argv = payload.get("argv") or []
+        argv_preview = " ".join(str(part) for part in argv[:6])
+        if len(argv_preview) > 140:
+            argv_preview = argv_preview[:137] + "..."
+        req_eval = payload.get("requirement_evaluation") if isinstance(payload.get("requirement_evaluation"), dict) else {}
+        return {
+            "execution_id": payload.get("execution_id"),
+            "created_at": created_at,
+            "workspace": payload.get("workspace"),
+            "argv_preview": argv_preview,
+            "exit_code": payload.get("exit_code"),
+            "timed_out": bool(payload.get("timed_out", False)),
+            "overall_evidence": payload.get("overall_evidence"),
+            "evaluation_status": payload.get("evaluation_status"),
+            "requirement_status": payload.get("requirement_status"),
+            "investigative_step": bool(req_eval.get("investigative_step")),
+            "receipt_sha256": payload.get("receipt_sha256"),
+            "receipt_path": payload.get("receipt_path"),
+        }
+
+    @staticmethod
+    def _owed_signature(item: dict[str, Any]) -> str:
+        desc = str(item.get("description") or "").strip()
+        if "failed verification (" in desc and desc.endswith(")"):
+            return desc.split("failed verification (", 1)[1][:-1]
+        if "did not satisfy Oracle task requirements" in desc:
+            return "contract_requirements_unsatisfied"
+        if "awaits Oracle requirement verification" in desc:
+            return "contract_requirements_unverified"
+        return desc[:120]
+
+    def task_continuity_digest(self, task_id: str, *, max_executions: int = 8) -> dict[str, Any]:
+        """Derive a read-only, task-aware continuity digest from existing ledger records."""
+        cleaned = str(task_id or "").strip()
+        if not cleaned:
+            return {"ok": False, "error": "task_id is required"}
         with self._lock, self._connect() as db:
-            if task_id:
+            task_row = db.execute("SELECT * FROM tasks WHERE task_id=?", (cleaned,)).fetchone()
+            if task_row is None:
+                return {"ok": False, "error": "task_not_found", "task_id": cleaned}
+            task = dict(task_row)
+            owed_rows = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM owed_items WHERE task_id=? ORDER BY created_at ASC",
+                    (cleaned,),
+                )
+            ]
+            event_rows = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT event_id, kind, payload_json, created_at FROM ledger_events "
+                    "WHERE task_id=? ORDER BY created_at ASC",
+                    (cleaned,),
+                )
+            ]
+        try:
+            requirements = json.loads(str(task.get("requirements_json") or "[]"))
+            task_evidence = json.loads(str(task.get("evidence_json") or "{}"))
+        except (TypeError, ValueError):
+            requirements = []
+            task_evidence = {}
+        if not isinstance(requirements, list):
+            requirements = []
+        if not isinstance(task_evidence, dict):
+            task_evidence = {}
+
+        executions: list[dict[str, Any]] = []
+        req_states: dict[str, dict[str, Any]] = {
+            str(req): {"requirement_id": str(req), "status": "UNVERIFIED", "verified_by": None}
+            for req in requirements
+            if isinstance(req, str) and req.strip()
+        }
+        seen_exec_ids: set[str] = set()
+        for row in event_rows:
+            if row["kind"] != "execution.recorded":
+                continue
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except (TypeError, ValueError):
+                continue
+            eid = str(payload.get("execution_id") or "")
+            if eid and eid in seen_exec_ids:
+                continue
+            if eid:
+                seen_exec_ids.add(eid)
+            executions.append(self._compact_execution(payload, str(row["created_at"])))
+            req_eval = payload.get("requirement_evaluation")
+            if isinstance(req_eval, dict):
+                for rec in req_eval.get("requirements") or []:
+                    if not isinstance(rec, dict):
+                        continue
+                    rid = str(rec.get("requirement_id") or "").strip()
+                    if not rid:
+                        continue
+                    # The registered task contract is authoritative. A
+                    # caller-supplied or stale requirement ID must not become
+                    # a new task obligation merely because it appears in an
+                    # execution evaluation.
+                    if rid not in req_states:
+                        continue
+                    if rec.get("acceptance_satisfied") is True and rec.get("status") == "WORKING":
+                        req_states[rid]["status"] = "VERIFIED"
+                        req_states[rid]["verified_by"] = eid or None
+                    elif rec.get("audit_finding") == "FAIL":
+                        req_states[rid]["status"] = "FAILED"
+                        req_states[rid]["last_reason"] = rec.get("reason")
+                    elif req_states[rid]["status"] != "VERIFIED":
+                        req_states[rid]["status"] = str(rec.get("status") or "UNVERIFIED")
+                        if rec.get("reason"):
+                            req_states[rid]["last_reason"] = rec.get("reason")
+
+        open_owed = [item for item in owed_rows if item["status"] == "open"]
+        resolved_owed_count = len(owed_rows) - len(open_owed)
+        grouped_owed: dict[tuple[str, str], dict[str, Any]] = {}
+        for item in open_owed:
+            area = str(item.get("area") or "unknown")
+            sig = self._owed_signature(item)
+            key = (area, sig)
+            bucket = grouped_owed.setdefault(
+                key,
+                {
+                    "area": area,
+                    "signature": sig,
+                    "count": 0,
+                    "sample_owed_id": item["owed_id"],
+                    "latest_created_at": item["created_at"],
+                },
+            )
+            bucket["count"] += 1
+            bucket["latest_created_at"] = item["created_at"]
+
+        last_verified = None
+        last_unverified = None
+        prior_failures_map: dict[str, dict[str, Any]] = {}
+        for ex in executions:
+            is_failed = (
+                ex["timed_out"]
+                or (ex["exit_code"] is not None and ex["exit_code"] != 0)
+                or ex["evaluation_status"] == "FAIL"
+            )
+            is_verified = (
+                not is_failed
+                and ex["exit_code"] == 0
+                and ex["overall_evidence"] == "PROVEN"
+            )
+            if is_verified:
+                last_verified = ex
+            else:
+                last_unverified = ex
+            if is_failed:
+                sig = (
+                    "timeout" if ex["timed_out"]
+                    else f"exit_code={ex['exit_code']}" if ex["exit_code"] not in (0, None)
+                    else f"evaluation={ex['evaluation_status']}"
+                )
+                entry = prior_failures_map.setdefault(
+                    sig,
+                    {
+                        "signature": sig,
+                        "count": 0,
+                        "latest_execution_id": ex["execution_id"],
+                        "latest_at": ex["created_at"],
+                        "latest_argv_preview": ex["argv_preview"],
+                    },
+                )
+                entry["count"] += 1
+                entry["latest_execution_id"] = ex["execution_id"]
+                entry["latest_at"] = ex["created_at"]
+                entry["latest_argv_preview"] = ex["argv_preview"]
+
+        if executions and last_verified and executions[-1]["execution_id"] == last_verified["execution_id"]:
+            trailing_unverified = None
+        else:
+            trailing_unverified = executions[-1] if executions else None
+
+        unverified_reqs = [
+            rid for rid, state in req_states.items() if state.get("status") != "VERIFIED"
+        ]
+        with self._lock, self._connect() as db:
+            readiness = self._task_publication_state(db, cleaned)
+        if task["status"] == "completed" and readiness["ready"]:
+            lifecycle_state = "completed"
+        elif task["status"] == "completed":
+            lifecycle_state = "needs_verification_or_recovery"
+            unverified_reqs = list(requirements)
+        elif open_owed:
+            lifecycle_state = "blocked_on_owed_items"
+        elif trailing_unverified is not None:
+            lifecycle_state = "needs_verification_or_recovery"
+        elif executions:
+            lifecycle_state = "active_with_verified_progress"
+        else:
+            lifecycle_state = "registered_no_executions"
+
+        return {
+            "ok": True,
+            "task": {
+                "task_id": task["task_id"],
+                "title": task["title"],
+                "workspace": task["workspace"],
+                "status": task["status"],
+                "task_mode": task_evidence.get("task_mode")
+                or ("contract" if (requirements or task.get("owner") or "acceptance" in task_evidence) else "execution_tracking"),
+                "owner": task["owner"],
+                "intent": task["intent"],
+                "updated_at": task["updated_at"],
+            },
+            "lifecycle_state": lifecycle_state,
+            "publication": readiness,
+            "outcome_accepted": readiness["outcome_accepted"],
+            "requirements": list(req_states.values()),
+            "unverified_requirements": unverified_reqs,
+            "execution_count": len(executions),
+            "last_verified_execution": last_verified,
+            "last_unverified_execution": trailing_unverified or last_unverified,
+            "recent_executions": executions[-max_executions:],
+            "open_owed_count": len(open_owed),
+            "resolved_owed_count": resolved_owed_count,
+            "open_owed_summary": list(grouped_owed.values()),
+            "prior_failures": list(prior_failures_map.values()),
+            "full_evidence_note": "Full canonical receipts remain stored at receipt_path; call ledger_status(task_id=..., view='full') for raw events.",
+        }
+
+    def _task_publication_state(self, db: sqlite3.Connection, task_id: Any) -> dict[str, Any]:
+        """One read-only decision for all reporting surfaces; never authorizes execution."""
+        cleaned = task_id.strip() if isinstance(task_id, str) else ""
+        result = {"publication_scope": "task", "task_id": cleaned or None,
+                  "ready": False, "outcome_accepted": False, "open_owed_count": 0,
+                  "acceptance_status": "UNVERIFIED", "completion_scope": None,
+                  "completion_event_id": None, "latest_execution_id": None,
+                  "latest_receipt_sha256": None, "reason": "task_id is required"}
+        if not cleaned:
+            return result
+        task = db.execute("SELECT * FROM tasks WHERE task_id=?", (cleaned,)).fetchone()
+        result["open_owed_count"] = db.execute(
+            "SELECT count(*) FROM owed_items WHERE task_id=? AND status='open'", (cleaned,)
+        ).fetchone()[0]
+        if task is None:
+            return dict(result, reason="unknown task")
+        if result["open_owed_count"]:
+            return dict(result, reason="open owed items remain")
+        if task["status"] != "completed":
+            return dict(result, reason="task completion not verified")
+        try:
+            rows = {kind: db.execute(
+                "SELECT rowid, * FROM ledger_events WHERE task_id=? AND kind=? ORDER BY rowid DESC LIMIT 1",
+                (cleaned, kind),
+            ).fetchone() for kind in ("task.completed", "execution.recorded", "task.recorded")}
+            completion, execution, recorded = (rows[k] for k in ("task.completed", "execution.recorded", "task.recorded"))
+            if not all((completion, execution, recorded)):
+                return dict(result, reason="missing completion, execution or contract event")
+            if max(execution["rowid"], recorded["rowid"]) >= completion["rowid"]:
+                return dict(result, reason="task or execution changed after completion")
+            def checked(row):
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict) or _canonical_sha256(payload) != row["payload_sha256"]:
+                    raise ValueError("ledger event hash mismatch")
+                return payload
+            closed, latest, contract = map(checked, (completion, execution, recorded))
+            requirements = json.loads(task["requirements_json"])
+            evidence = json.loads(task["evidence_json"])
+            current = {key: task[key] for key in ("task_id", "title", "workspace", "owner", "intent")}
+            current.update(requirements=requirements, evidence=evidence)
+            if contract != current or not isinstance(requirements, list) or not isinstance(evidence, dict):
+                return dict(result, reason="current task differs from recorded contract")
+            is_contract = bool(requirements or task["owner"] or "acceptance" in evidence or evidence.get("task_mode") == "contract")
+            scope = "contract" if is_contract else "execution_tracking"
+            expected = "WORKING" if is_contract else "NOT_APPLICABLE"
+            if (
+                closed.get("task_id") != cleaned or latest.get("task_id") != cleaned
+                or closed.get("workspace") != task["workspace"]
+                or latest.get("workspace") != task["workspace"]
+                or closed.get("completion_scope") != scope
+                or closed.get("acceptance_status") != expected
+                or closed.get("latest_execution_id") != latest.get("execution_id")
+                or closed.get("latest_receipt_sha256") != latest.get("receipt_sha256")
+            ):
+                return dict(result, reason="completion and execution binding mismatch")
+            verified, reason = self._receipt_verified(latest, allow_deferred_execution_tracking=not is_contract)
+            if not verified:
+                return dict(result, reason=reason or "receipt not verified")
+            if is_contract:
+                if not requirements or latest.get("requirement_status") != "WORKING":
+                    return dict(result, reason="contract requirements unverified")
+                error = self._contract_acceptance_error(task_id=cleaned, workspace=str(task["workspace"]),
+                            requirements=requirements, execution=latest, allow_completed=True)
+                if error:
+                    return dict(result, reason=error)
+            return dict(result, ready=True, outcome_accepted=is_contract,
+                        acceptance_status=expected, completion_scope=scope,
+                        completion_event_id=completion["event_id"],
+                        latest_execution_id=latest["execution_id"],
+                        latest_receipt_sha256=latest["receipt_sha256"],
+                        reason="task acceptance recorded and currently verified" if is_contract else
+                               "execution tracking closed; outcome acceptance not applicable")
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as exc:
+            return dict(result, reason="invalid or unavailable completion evidence: " + type(exc).__name__)
+
+    def status(self, *, task_id: str | None = None, view: str = "full") -> dict[str, Any]:
+        view_norm = str(view or "full").strip().lower()
+        if view_norm == "summary":
+            if task_id is not None:
+                digest = self.task_continuity_digest(task_id)
+                with self._lock, self._connect() as db:
+                    readiness = digest["publication"] if digest.get("ok") else self._task_publication_state(db, task_id)
+                    scoped_pub = [dict(row) for row in db.execute(
+                        "SELECT * FROM publication_receipts WHERE task_id=? ORDER BY observed_at DESC LIMIT 3",
+                        (readiness["task_id"],),
+                    )] if readiness["task_id"] else []
+                return {
+                    "ok": True, "view": "summary", "task_count": int(bool(digest.get("ok"))),
+                    "open_owed_count": readiness["open_owed_count"],
+                    "tasks": [digest["task"]] if digest.get("ok") else [],
+                    "continuity": digest,
+                    "publication_receipts": scoped_pub, "publication_ready": readiness["ready"],
+                    "publication": readiness, "outcome_accepted": readiness["outcome_accepted"],
+                    "publication_scope": "task", "observed_at": utc_now(),
+                }
+            with self._lock, self._connect() as db:
+                raw_tasks = [dict(row) for row in db.execute("SELECT task_id, title, workspace, status, owner, intent, evidence_json, updated_at FROM tasks ORDER BY updated_at DESC")]
+                open_owed = [dict(row) for row in db.execute("SELECT owed_id, task_id, area, description, created_at FROM owed_items WHERE status='open' ORDER BY created_at DESC")]
+                pub_rows = [dict(row) for row in db.execute("SELECT * FROM publication_receipts ORDER BY observed_at DESC LIMIT 5")]
+            tasks: list[dict[str, Any]] = []
+            project_tasks: list[dict[str, Any]] = []
+            auto_execution_task_count = 0
+            status_counts: dict[str, int] = {}
+            project_status_counts: dict[str, int] = {}
+            for row in raw_tasks:
+                ev_raw = row.pop("evidence_json", None)
+                try:
+                    ev = json.loads(ev_raw) if isinstance(ev_raw, str) and ev_raw else {}
+                except Exception:
+                    ev = {}
+                is_auto_tracking = (
+                    isinstance(ev, dict)
+                    and ev.get("auto_initiated") is True
+                    and ev.get("task_mode") == "execution_tracking"
+                    and not row.get("owner")
+                )
+                tasks.append(row)
+                st = str(row.get("status") or "unknown")
+                status_counts[st] = status_counts.get(st, 0) + 1
+                if is_auto_tracking:
+                    auto_execution_task_count += 1
+                else:
+                    project_tasks.append(row)
+                    project_status_counts[st] = project_status_counts.get(st, 0) + 1
+            owed_by_task: dict[str, dict[str, Any]] = {}
+            for item in open_owed:
+                tid = str(item.get("task_id") or "")
+                bucket = owed_by_task.setdefault(tid, {"task_id": tid, "open_count": 0, "areas": set()})
+                bucket["open_count"] += 1
+                bucket["areas"].add(str(item.get("area") or "unknown"))
+            owed_summary = [
+                {"task_id": b["task_id"], "open_count": b["open_count"], "areas": sorted(b["areas"])}
+                for b in sorted(owed_by_task.values(), key=lambda x: x["open_count"], reverse=True)[:25]
+            ]
+            return {
+                "ok": True,
+                "view": "summary",
+                "task_count": len(tasks),
+                "tasks_by_status": status_counts,
+                "project_task_count": len(project_tasks),
+                "project_tasks_by_status": project_status_counts,
+                "auto_execution_task_count": auto_execution_task_count,
+                "open_owed_count": len(open_owed),
+                "recent_tasks": tasks[:20],
+                "recent_project_tasks": project_tasks[:20],
+                "open_owed_by_task": owed_summary,
+                "publication_receipts": pub_rows,
+                "publication_ready": len(open_owed) == 0,
+                "publication_scope": "global",
+                "outcome_accepted": False,
+                "observed_at": utc_now(),
+                "full_evidence_note": "Pass task_id for a task continuity digest, or view='full' for raw ledger records.",
+            }
+
+        with self._lock, self._connect() as db:
+            if task_id is not None:
+                readiness = self._task_publication_state(db, task_id)
+                task_id = readiness["task_id"] or ""
                 tasks = [dict(row) for row in db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,))]
                 owed = [dict(row) for row in db.execute("SELECT * FROM owed_items WHERE task_id=? ORDER BY created_at", (task_id,))]
                 events = [dict(row) for row in db.execute("SELECT * FROM ledger_events WHERE task_id=? ORDER BY created_at", (task_id,))]
@@ -338,7 +831,12 @@ class ProjectLedger:
                 tasks = [dict(row) for row in db.execute("SELECT * FROM tasks ORDER BY updated_at DESC")]
                 owed = [dict(row) for row in db.execute("SELECT * FROM owed_items ORDER BY created_at DESC")]
                 events = [dict(row) for row in db.execute("SELECT * FROM ledger_events ORDER BY created_at DESC LIMIT 100")]
-            publication = [dict(row) for row in db.execute("SELECT * FROM publication_receipts ORDER BY observed_at DESC")]
+            if task_id is not None:
+                publication = [dict(row) for row in db.execute(
+                    "SELECT * FROM publication_receipts WHERE task_id=? ORDER BY observed_at DESC", (task_id,))]
+            else:
+                publication = [dict(row) for row in db.execute("SELECT * FROM publication_receipts ORDER BY observed_at DESC")]
+                readiness = None
         open_items = [item for item in owed if item["status"] == "open"]
         return {
             "ok": True,
@@ -348,34 +846,61 @@ class ProjectLedger:
             "owed_items": owed,
             "events": events,
             "publication_receipts": publication,
-            "publication_ready": len(open_items) == 0,
+            "publication_ready": readiness["ready"] if readiness is not None else len(open_items) == 0,
+            "publication_scope": "task" if readiness is not None else "global",
+            "publication": readiness,
+            "outcome_accepted": bool(readiness and readiness["outcome_accepted"]),
             "observed_at": utc_now(),
         }
 
     def publication_gate(self, *, target: str, evidence: dict[str, Any] | None = None) -> dict[str, Any]:
         evidence = evidence or {}
         evidence_sha = _canonical_sha256(evidence)
-        state = self.status()
-        ready = state["publication_ready"] and not any(
-            row["status"] == "failed" for row in state["publication_receipts"]
-        )
-        reason = "all owed items resolved" if ready else "open owed items remain"
-        status = "ready" if ready else "blocked"
+        target_norm = str(target or "").strip().lower()
         with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if "task_id" in evidence:
+                decision = self._task_publication_state(db, evidence["task_id"])
+            else:
+                ids = [row["task_id"] for row in db.execute(
+                    "SELECT task_id FROM tasks WHERE lower(trim(coalesce(workspace,'')))=?", (target_norm,))]
+                scope = "workspace" if ids else "global"
+                if ids:
+                    open_count = db.execute(
+                        "SELECT count(*) FROM owed_items o JOIN tasks t ON o.task_id=t.task_id "
+                        "WHERE o.status='open' AND lower(trim(coalesce(t.workspace,'')))=?", (target_norm,)
+                    ).fetchone()[0]
+                    failed = db.execute(
+                        "SELECT 1 FROM publication_receipts WHERE status='failed' AND "
+                        "lower(trim(target))=? AND coalesce(publication_scope,'legacy')!='task' LIMIT 1",
+                        (target_norm,),
+                    ).fetchone()
+                else:
+                    open_count = db.execute("SELECT count(*) FROM owed_items WHERE status='open'").fetchone()[0]
+                    failed = db.execute(
+                        "SELECT 1 FROM publication_receipts WHERE status='failed' AND "
+                        "coalesce(publication_scope,'legacy')!='task' LIMIT 1"
+                    ).fetchone()
+                ready = not open_count and not failed
+                decision = {"publication_scope": scope, "task_id": None, "acceptance_status": None,
+                            "completion_scope": None, "completion_event_id": None,
+                            "latest_execution_id": None, "latest_receipt_sha256": None,
+                            "outcome_accepted": False, "open_owed_count": open_count,
+                            "ready": ready, "reason": "all owed items resolved" if ready else (
+                                "open owed items remain" if open_count else "prior publication failure remains")}
+            receipt_id, observed_at = str(uuid.uuid4()), utc_now()
+            status = "ready" if decision["ready"] else "blocked"
             db.execute(
-                "INSERT INTO publication_receipts VALUES (?,?,?,?,?,?)",
-                (str(uuid.uuid4()), target, status, evidence_sha, reason, utc_now()),
+                """INSERT INTO publication_receipts
+                   (publication_id,target,status,evidence_sha256,reason,observed_at,task_id,
+                    publication_scope,completion_scope,acceptance_status,completion_event_id,
+                    latest_execution_id,latest_receipt_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (receipt_id, target, status, evidence_sha, decision["reason"], observed_at,
+                 *(decision[k] for k in ("task_id","publication_scope","completion_scope",
+                     "acceptance_status","completion_event_id","latest_execution_id","latest_receipt_sha256"))),
             )
-        return {
-            "ok": True,
-            "target": target,
-            "status": status,
-            "ready": ready,
-            "reason": reason,
-            "evidence_sha256": evidence_sha,
-            "open_owed_count": state["open_owed_count"],
-            "observed_at": utc_now(),
-        }
+        return {"ok": True, "target": target, **decision, "status": status,
+                "publication_id": receipt_id, "evidence_sha256": evidence_sha, "observed_at": observed_at}
 
     def resolve_task_id(
         self,
@@ -395,13 +920,8 @@ class ProjectLedger:
                     return cleaned
                 target_id = cleaned
             else:
-                active = db.execute(
-                    "SELECT task_id FROM tasks WHERE workspace=? AND status='in_progress' "
-                    "ORDER BY updated_at DESC LIMIT 1",
-                    (workspace,),
-                ).fetchone()
-                if active is not None:
-                    return str(active["task_id"])
+                # Workspace identity is not task identity. Never attach an unrelated
+                # operation to a prior objective without an explicit task ID.
                 target_id = fallback_id
         self.record_task(
             task_id=target_id,
@@ -414,6 +934,69 @@ class ProjectLedger:
             },
         )
         return target_id
+
+    @staticmethod
+    def _satisfied_requirement_ids(
+        requirement_evaluation: dict[str, Any] | None,
+        *,
+        task_id: str,
+        execution_id: str,
+    ) -> set[str]:
+        """Return only requirement IDs proven by this exact task/execution evaluation."""
+        if not isinstance(requirement_evaluation, dict):
+            return set()
+        evaluation = requirement_evaluation
+        if (
+            evaluation.get("scope") != "task_acceptance"
+            or evaluation.get("task_id") != task_id
+            or evaluation.get("execution_id") != execution_id
+            or evaluation.get("status") not in {"WORKING", "UNVERIFIED", "NOT WORKING"}
+        ):
+            return set()
+        gate = evaluation.get("completion_gate")
+        if (
+            not isinstance(gate, dict)
+            or not isinstance(gate.get("satisfied_requirement_ids"), list)
+        ):
+            return set()
+        gate_ids = {
+            str(value).strip()
+            for value in gate["satisfied_requirement_ids"]
+            if isinstance(value, str) and value.strip()
+        }
+        records = evaluation.get("requirements")
+        if not isinstance(records, list):
+            return set()
+        satisfied = {
+            str(record.get("requirement_id")).strip()
+            for record in records
+            if isinstance(record, dict)
+            and isinstance(record.get("requirement_id"), str)
+            and record.get("status") == "WORKING"
+            and record.get("acceptance_satisfied") is True
+        }
+        return satisfied & gate_ids
+
+    @staticmethod
+    def _evaluated_requirement_ids(requirement_evaluation: dict[str, Any] | None) -> set[str]:
+        """Extract requirement identities associated with one recorded execution."""
+        if not isinstance(requirement_evaluation, dict):
+            return set()
+        result: set[str] = set()
+        records = requirement_evaluation.get("requirements")
+        if isinstance(records, list):
+            for record in records:
+                if isinstance(record, dict):
+                    value = record.get("requirement_id")
+                    if isinstance(value, str) and value.strip():
+                        result.add(value.strip())
+        gate = requirement_evaluation.get("completion_gate")
+        if isinstance(gate, dict):
+            for key in ("satisfied_requirement_ids", "missing_requirement_ids", "failed_requirement_ids"):
+                values = gate.get(key)
+                if isinstance(values, list):
+                    result.update(value.strip() for value in values if isinstance(value, str) and value.strip())
+        return result
 
     def record_execution(
         self,
@@ -460,24 +1043,6 @@ class ProjectLedger:
             "event_history_sha256": event_history_sha256,
         }
         payload_sha = _canonical_sha256(payload)
-        with self._lock, self._connect() as db:
-            replay_rows = db.execute(
-                "SELECT event_id, payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded'",
-                (bound_task_id,),
-            ).fetchall()
-            for replay_row in replay_rows:
-                try:
-                    replay_payload = json.loads(str(replay_row["payload_json"]))
-                except (TypeError, ValueError):
-                    continue
-                if replay_payload.get("execution_id") == execution_id:
-                    return {
-                        "ok": True,
-                        "task_id": bound_task_id,
-                        "execution_id": execution_id,
-                        "event_id": str(replay_row["event_id"]),
-                        "replayed": True,
-                    }
         event = {
             "event_id": str(uuid.uuid4()),
             "task_id": bound_task_id,
@@ -487,12 +1052,87 @@ class ProjectLedger:
             "created_at": now,
         }
         with self._lock, self._connect() as db:
-            db.execute("UPDATE tasks SET updated_at=? WHERE task_id=?", (now, bound_task_id))
+            db.execute("BEGIN IMMEDIATE")
+            replay_rows = db.execute(
+                "SELECT event_id, task_id, payload_json FROM ledger_events WHERE kind='execution.recorded' AND (task_id=? OR payload_json LIKE ?)",
+                (bound_task_id, f'%"{execution_id}"%'),
+            ).fetchall()
+            for replay_row in replay_rows:
+                try:
+                    replay_payload = json.loads(str(replay_row["payload_json"]))
+                except (TypeError, ValueError):
+                    continue
+                same_execution = (
+                    bool(execution_id) and replay_payload.get("execution_id") == execution_id
+                )
+                same_receipt = (
+                    bool(receipt_sha256)
+                    and replay_payload.get("receipt_sha256") == receipt_sha256
+                    and replay_payload.get("task_id") == bound_task_id
+                )
+                if same_execution or same_receipt:
+                    db.commit()
+                    return {
+                        "ok": True,
+                        "task_id": str(replay_row["task_id"] or bound_task_id),
+                        "execution_id": execution_id,
+                        "event_id": str(replay_row["event_id"]),
+                        "replayed": True,
+                    }
+            task_row = db.execute(
+                "SELECT status, evidence_json, requirements_json, owner FROM tasks WHERE task_id=?",
+                (bound_task_id,),
+            ).fetchone()
+            prev_status = str(task_row["status"]) if task_row is not None else "in_progress"
+            try:
+                task_evidence = json.loads(str(task_row["evidence_json"] or "{}")) if task_row is not None else {}
+                task_requirements = json.loads(str(task_row["requirements_json"] or "[]")) if task_row is not None else []
+            except (TypeError, ValueError):
+                task_evidence = {}
+                task_requirements = []
+            is_contract_task = bool(
+                task_requirements
+                or (task_row is not None and task_row["owner"])
+                or "acceptance" in task_evidence
+                or task_evidence.get("task_mode") == "contract"
+            )
+            is_auto_tracking = (
+                bool(task_evidence.get("auto_initiated"))
+                and task_evidence.get("task_mode") == "execution_tracking"
+            )
+            if prev_status != "completed":
+                db.execute("UPDATE tasks SET status='in_progress', updated_at=? WHERE task_id=?", (now, bound_task_id))
+            else:
+                db.execute("UPDATE tasks SET updated_at=? WHERE task_id=?", (now, bound_task_id))
             db.execute(
                 "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
                 (event["event_id"], bound_task_id, event["kind"], json.dumps(payload, sort_keys=True), payload_sha, now),
             )
+            db.commit()
         self._append_event(event)
+
+        investigative_step = isinstance(requirement_evaluation, dict) and requirement_evaluation.get("investigative_step") is True
+        effective_req_status = None if requirement_status == "NOT_APPLICABLE" else requirement_status
+        if (
+            is_auto_tracking
+            and prev_status != "completed"
+            and not timed_out
+            and exit_code == 0
+            and evaluation_status != "FAIL"
+            and overall_evidence in {"PROVEN", "REVIEW", None}
+            and effective_req_status in (None, "WORKING")
+        ):
+            with self._lock, self._connect() as db:
+                open_owed = db.execute(
+                    "SELECT COUNT(*) FROM owed_items WHERE task_id=? AND status != 'resolved'",
+                    (bound_task_id,),
+                ).fetchone()[0]
+                if open_owed == 0:
+                    db.execute(
+                        "UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?",
+                        (utc_now(), bound_task_id),
+                    )
+                    db.commit()
 
         failed_execution = (
             bool(timed_out)
@@ -503,7 +1143,7 @@ class ProjectLedger:
             not timed_out
             and exit_code == 0
             and overall_evidence in {"PROVEN", "REVIEW"}
-            and requirement_status in (None, "WORKING")
+            and effective_req_status in (None, "WORKING")
         )
         if failed_execution:
             reason = (
@@ -522,49 +1162,197 @@ class ProjectLedger:
                     "requirement_evaluation": requirement_evaluation,
                 },
             )
-        elif requirement_status == "NOT WORKING":
-            self.owe(
-                task_id=bound_task_id,
-                area="contract-verification",
-                description=f"Execution {execution_id} did not satisfy Oracle task requirements",
-                evidence={
-                    "execution_id": execution_id,
-                    "receipt_sha256": receipt_sha256,
-                    "status": "NOT WORKING",
-                    "requirement_evaluation": requirement_evaluation,
-                },
+        elif effective_req_status in {"NOT WORKING", "UNVERIFIED"} and not investigative_step:
+            records = (
+                requirement_evaluation.get("requirements")
+                if isinstance(requirement_evaluation, dict)
+                else None
             )
-        elif requirement_status == "UNVERIFIED":
-            self.owe(
-                task_id=bound_task_id,
-                area="contract-verification",
-                description=f"Execution {execution_id} awaits Oracle requirement verification",
-                evidence={
-                    "execution_id": execution_id,
-                    "receipt_sha256": receipt_sha256,
-                    "status": "UNVERIFIED",
-                    "requirement_evaluation": requirement_evaluation,
-                },
-            )
-        elif verified_execution:
+            associated = []
+            if isinstance(records, list):
+                for record in records:
+                    if not isinstance(record, dict):
+                        continue
+                    requirement_id = record.get("requirement_id")
+                    if not isinstance(requirement_id, str) or not requirement_id.strip():
+                        continue
+                    if record.get("status") == "WORKING" and record.get("acceptance_satisfied") is True:
+                        continue
+                    associated.append((requirement_id.strip(), record.get("status") or effective_req_status))
+            if associated:
+                for requirement_id, status in associated:
+                    self.owe(
+                        task_id=bound_task_id,
+                        area="contract-verification",
+                        description=(
+                            f"Execution {execution_id} awaits verification for requirement {requirement_id}"
+                        ),
+                        evidence={
+                            "execution_id": execution_id,
+                            "receipt_sha256": receipt_sha256,
+                            "requirement_id": requirement_id,
+                            "dedupe_key": f"{status}:{requirement_id}",
+                            "status": status,
+                            "requirement_evaluation": requirement_evaluation,
+                        },
+                    )
+            else:
+                self.owe(
+                    task_id=bound_task_id,
+                    area="contract-verification",
+                    description=f"Execution {execution_id} did not satisfy Oracle task requirements",
+                    evidence={
+                        "execution_id": execution_id,
+                        "receipt_sha256": receipt_sha256,
+                        "status": effective_req_status,
+                        "requirement_evaluation": requirement_evaluation,
+                    },
+                )
+        successful_execution = (
+            not failed_execution
+            and exit_code == 0
+            and overall_evidence in {"PROVEN", "REVIEW"}
+        )
+        satisfied_ids = self._satisfied_requirement_ids(
+            requirement_evaluation,
+            task_id=bound_task_id,
+            execution_id=execution_id,
+        ) if effective_req_status in {"WORKING", "UNVERIFIED", "NOT WORKING"} else set()
+        if successful_execution and not is_contract_task:
+            # Tracking is not an acceptance contract. Only a verified rerun
+            # of the same command on the same target establishes recovery
+            # automatically; unrelated diagnostics or edits do not.
             with self._lock, self._connect() as db:
-                open_exec_owed = [
-                    str(row["owed_id"])
+                rows = db.execute(
+                    """
+                    SELECT o.owed_id, opened.payload_json AS opened_payload,
+                           prior.payload_json AS execution_payload
+                    FROM owed_items o
+                    JOIN ledger_events opened ON opened.task_id=o.task_id
+                        AND opened.kind='owed.opened'
+                        AND json_extract(opened.payload_json, '$.owed_id')=o.owed_id
+                    JOIN ledger_events prior ON prior.task_id=o.task_id
+                        AND prior.kind='execution.recorded'
+                        AND json_extract(prior.payload_json, '$.execution_id')
+                            =json_extract(opened.payload_json, '$.evidence.execution_id')
+                    WHERE o.task_id=? AND o.area='execution-verification' AND o.status='open'
+                    """, (bound_task_id,),
+                ).fetchall()
+            receipt_valid, _ = self._receipt_verified(
+                payload, allow_deferred_execution_tracking=True
+            )
+            if evaluation_status == "PASS" and receipt_valid:
+                for row in rows:
+                    prior = json.loads(row["execution_payload"])
+                    if prior.get("workspace") != workspace or prior.get("argv") != argv_list:
+                        continue
+                    self.resolve_owed(
+                        owed_id=row["owed_id"],
+                        evidence={
+                            "resolved_by_execution_id": execution_id,
+                            "receipt_sha256": receipt_sha256,
+                            "task_mode": "execution_tracking",
+                            "matched_failed_execution_id": prior["execution_id"],
+                        },
+                    )
+
+        elif successful_execution and satisfied_ids:
+            # Contract tasks must not treat an unrelated success as repair.
+            # Resolve only an obligation whose original execution explicitly
+            # concerned requirements all proven by this exact task/execution
+            # evaluation. Unbound failures remain outstanding.
+            with self._lock, self._connect() as db:
+                open_execution_owed = [
+                    dict(row)
                     for row in db.execute(
                         """
                         SELECT owed_id FROM owed_items
-                        WHERE task_id=?
-                          AND area IN ('execution-verification', 'contract-verification')
-                          AND status='open'
+                        WHERE task_id=? AND area='execution-verification' AND status='open'
                         """,
                         (bound_task_id,),
                     )
                 ]
-            for oid in open_exec_owed:
-                self.resolve_owed(
-                    owed_id=oid,
-                    evidence={"resolved_by_execution_id": execution_id, "receipt_sha256": receipt_sha256},
-                )
+                opened_events = {}
+                for event_row in db.execute(
+                    """
+                    SELECT payload_json FROM ledger_events
+                    WHERE task_id=? AND kind='owed.opened'
+                    """,
+                    (bound_task_id,),
+                ):
+                    try:
+                        opened = json.loads(event_row["payload_json"])
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(opened, dict) and opened.get("owed_id"):
+                        opened_events[str(opened["owed_id"])] = opened
+            for owed in open_execution_owed:
+                owed_id = str(owed["owed_id"])
+                opened = opened_events.get(owed_id) or {}
+                evidence = opened.get("evidence") or {}
+                prior_ids = self._evaluated_requirement_ids(evidence.get("requirement_evaluation"))
+                if prior_ids and prior_ids.issubset(satisfied_ids):
+                    self.resolve_owed(
+                        owed_id=owed_id,
+                        evidence={
+                            "resolved_by_execution_id": execution_id,
+                            "receipt_sha256": receipt_sha256,
+                            "verified_requirement_ids": sorted(prior_ids),
+                        },
+                    )
+
+        if successful_execution and satisfied_ids:
+                with self._lock, self._connect() as db:
+                    open_contract_owed = list(db.execute(
+                        """
+                        SELECT owed_id FROM owed_items
+                        WHERE task_id=? AND area='contract-verification' AND status='open'
+                        """,
+                        (bound_task_id,),
+                    ))
+                    opened_events = {}
+                    for event_row in db.execute(
+                        """
+                        SELECT payload_json FROM ledger_events
+                        WHERE task_id=? AND kind='owed.opened'
+                        """,
+                        (bound_task_id,),
+                    ):
+                        try:
+                            opened = json.loads(event_row["payload_json"])
+                        except (TypeError, ValueError):
+                            continue
+                        if isinstance(opened, dict) and opened.get("owed_id"):
+                            opened_events[str(opened["owed_id"])] = opened
+                for owed in open_contract_owed:
+                    owed_id = str(owed["owed_id"])
+                    opened = opened_events.get(owed_id) or {}
+                    evidence = opened.get("evidence") or {}
+                    requirement_id = evidence.get("requirement_id")
+                    if isinstance(requirement_id, str) and requirement_id in satisfied_ids:
+                        self.resolve_owed(
+                            owed_id=owed_id,
+                            evidence={
+                                "resolved_by_execution_id": execution_id,
+                                "receipt_sha256": receipt_sha256,
+                                "verified_requirement_id": requirement_id,
+                            },
+                        )
+        if (
+            is_auto_tracking
+            and prev_status != "completed"
+            and verified_execution
+            and effective_req_status is None
+            and not failed_execution
+        ):
+            with self._lock, self._connect() as db:
+                open_owed = db.execute(
+                    "SELECT COUNT(*) AS c FROM owed_items WHERE task_id=? AND status='open'",
+                    (bound_task_id,),
+                ).fetchone()["c"]
+                if open_owed == 0:
+                    db.execute("UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?", (utc_now(), bound_task_id))
+                    db.commit()
         return {"ok": True, "task_id": bound_task_id, "execution_id": execution_id, "event_id": event["event_id"]}
 
     @staticmethod
@@ -573,6 +1361,8 @@ class ProjectLedger:
     ) -> tuple[bool, str | None]:
         if payload.get("timed_out"):
             return False, "execution timed out"
+        if payload.get("evaluation_status") == "FAIL":
+            return False, "execution evaluation failed"
         if payload.get("exit_code") != 0:
             return False, f"nonzero exit code {payload.get('exit_code')}"
         if payload.get("overall_evidence") not in {"PROVEN", "REVIEW"}:
@@ -614,6 +1404,12 @@ class ProjectLedger:
             deferred = saved.get("requirement_evaluation") or {}
             if not isinstance(deferred, dict):
                 deferred = {}
+            is_not_applicable_tracking = (
+                allow_deferred_execution_tracking
+                and req_status == "NOT_APPLICABLE"
+                and deferred.get("contract_applicable") is False
+                and not deferred.get("requirements")
+            )
             is_execution_only_defer = (
                 allow_deferred_execution_tracking
                 and req_status in {"NOT WORKING", "UNVERIFIED"}
@@ -623,7 +1419,7 @@ class ProjectLedger:
                 and saved.get("execution_id") == payload.get("execution_id")
                 and saved.get("task_id") == payload.get("task_id")
             )
-            if not is_execution_only_defer:
+            if not (is_execution_only_defer or is_not_applicable_tracking):
                 return False, f"requirement_status is {req_status}"
         return True, None
 
@@ -634,6 +1430,7 @@ class ProjectLedger:
         workspace: str,
         requirements: list[str],
         execution: dict[str, Any],
+        allow_completed: bool = False,
     ) -> str | None:
         if self.config_path is None:
             return "Owner approval policy is unavailable"
@@ -645,7 +1442,7 @@ class ProjectLedger:
             signature = signatures.get(task_id) if isinstance(signatures, dict) else None
             if not isinstance(signature, str) or len(signature) != 128:
                 return "Owner approval is missing or invalid"
-            approved = self.approved_task(self.state_dir, task_id, workspace, signature)
+            approved = self.approved_task(self.state_dir, task_id, workspace, signature, allow_completed=allow_completed)
         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
             return "Owner approval is invalid or no longer matches the task contract"
         if approved.get("requirements") != requirements:
@@ -736,6 +1533,7 @@ class ProjectLedger:
             workspace,
             task_id,
             None,
+            allow_completed=allow_completed,
         )
         if not isinstance(snapshot, dict):
             return "Current independent observation is unavailable"
@@ -800,13 +1598,19 @@ class ProjectLedger:
                     (cleaned,),
                 )
             ]
-            exec_rows = [
-                json.loads(row["payload_json"])
-                for row in db.execute(
-                    "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded' ORDER BY created_at ASC",
-                    (cleaned,),
-                )
-            ]
+            event_rows = list(db.execute(
+                "SELECT event_id, payload_json, payload_sha256 FROM ledger_events "
+                "WHERE task_id=? AND kind='execution.recorded' ORDER BY rowid ASC", (cleaned,)))
+            try:
+                exec_rows = [json.loads(row["payload_json"]) for row in event_rows]
+                if any(_canonical_sha256(payload) != row["payload_sha256"]
+                       for row, payload in zip(event_rows, exec_rows)):
+                    raise ValueError("Execution event hash mismatch")
+            except (TypeError, ValueError):
+                return {"ok": False, "status": "NOT WORKING", "error": "invalid_execution_event", "task_id": cleaned}
+            current_record = db.execute(
+                "SELECT event_id FROM ledger_events WHERE task_id=? AND kind='task.recorded' ORDER BY rowid DESC LIMIT 1",
+                (cleaned,)).fetchone()
         try:
             task_evidence = json.loads(str(task["evidence_json"] or "{}"))
             task_requirements = json.loads(str(task["requirements_json"] or "[]"))
@@ -866,6 +1670,8 @@ class ProjectLedger:
                 "task_id": cleaned,
             }
         latest = exec_rows[-1]
+        if latest.get("task_id") != cleaned or latest.get("workspace") != task["workspace"]:
+            return {"ok": False, "status": "NOT WORKING", "error": "receipt_task_scope_mismatch", "task_id": cleaned}
         ok_receipt, reason = self._receipt_verified(
             latest,
             allow_deferred_execution_tracking=execution_tracking,
@@ -920,6 +1726,19 @@ class ProjectLedger:
             "created_at": now,
         }
         with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current_task = db.execute("SELECT * FROM tasks WHERE task_id=?", (cleaned,)).fetchone()
+            latest_event = db.execute(
+                "SELECT event_id FROM ledger_events WHERE task_id=? AND kind='execution.recorded' ORDER BY rowid DESC LIMIT 1",
+                (cleaned,)).fetchone()
+            latest_record = db.execute(
+                "SELECT event_id FROM ledger_events WHERE task_id=? AND kind='task.recorded' ORDER BY rowid DESC LIMIT 1",
+                (cleaned,)).fetchone()
+            if (current_task is None or dict(current_task) != dict(task) or not latest_event
+                or latest_event["event_id"] != event_rows[-1]["event_id"]
+                or not current_record or not latest_record or latest_record["event_id"] != current_record["event_id"]
+                or db.execute("SELECT 1 FROM owed_items WHERE task_id=? AND status='open' LIMIT 1", (cleaned,)).fetchone()):
+                return {"ok": False, "status": "UNVERIFIED", "error": "task_changed_during_completion", "task_id": cleaned}
             db.execute("UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?", (now, cleaned))
             db.execute(
                 "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
@@ -936,6 +1755,10 @@ class ProjectLedger:
                 "latest_receipt_sha256": latest.get("receipt_sha256"),
             },
         )
+        if not publication["ready"]:
+            return {"ok": False, "task_id": cleaned, "status": "UNVERIFIED",
+                    "acceptance_status": "UNVERIFIED", "error": "completion_evidence_changed",
+                    "event": event, "publication": publication}
         return {
             "ok": True,
             "task_id": cleaned,

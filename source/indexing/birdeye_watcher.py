@@ -16,6 +16,8 @@ import os
 import sqlite3
 import sys
 import time
+import threading
+from collections import OrderedDict
 import uuid
 from pathlib import Path
 
@@ -137,81 +139,200 @@ def _governed(ctx: Context, root, relative: Path, virtual: str) -> bool:
 
 
 class _IndexHandler(FileSystemEventHandler):
+    MAX_CACHE_ENTRIES = 4096
+
     def __init__(self, ctx: Context, run_id: str) -> None:
         self.ctx = ctx
         self.run_id = run_id
         self.roots = ctx.roots
-        self._last_stat: dict[str, tuple[int, int]] = {}
+        self._last_stat = OrderedDict()
+        self._cache_lock = threading.RLock()
+        self._inflight = set()
+        self._pending = set()
+
+    @staticmethod
+    def _cache_key(path):
+        return str(Path(path).resolve(strict=False))
+
+    def _forget(self, path):
+        key = self._cache_key(path)
+        with self._cache_lock:
+            self._last_stat.pop(key, None)
+            self._pending.discard(key)
+
+    def _sqlite_companion_source(self, path):
+        resolved = Path(path).resolve(strict=False)
+        raw = str(resolved)
+        if raw.endswith("-shm"):
+            return None
+        for root in self.roots:
+            for source in root.sources:
+                source_value = getattr(source, "path", None)
+                if not source_value:
+                    continue
+                source_path = Path(source_value).resolve(strict=False)
+                if source_path.suffix.lower() not in {".db", ".sqlite", ".sqlite3", ".jsonl"}:
+                    continue
+                if raw in {str(source_path) + "-wal", str(source_path) + "-journal"}:
+                    return source_path
+        return None
+
+    @staticmethod
+    def _signature(path, fallback, event_token):
+        try:
+            stat = path.stat()
+        except OSError:
+            stat = fallback.stat()
+        return (
+            int(stat.st_size),
+            int(stat.st_mtime_ns),
+            int(getattr(stat, "st_ctime_ns", 0)),
+            int(getattr(stat, "st_ino", 0)),
+            int(getattr(stat, "st_dev", 0)),
+            event_token,
+        )
 
     def _resolve(self, path: str):
         resolved = Path(path).resolve()
         if _is_birdeye_database_artifact(resolved):
             return None, None
         for root in self.roots:
-            # Explicit sources are more specific than their containing root.
             for source in root.sources:
                 source_path = source.path.resolve()
                 try:
                     source_relative = resolved.relative_to(source_path)
                 except ValueError:
                     continue
-                if source_path.is_file() and not source_relative.parts:
+                if not source_path.is_dir() and not source_relative.parts:
                     source_relative = Path(source_path.name)
                 return root, Path("sources") / source.name / source_relative
             try:
                 relative = resolved.relative_to(root.path)
             except ValueError:
                 continue
-            if root.path.is_file() and not relative.parts:
+            if not root.path.is_dir() and not relative.parts:
                 relative = Path(root.path.name)
             return root, relative
         return None, None
 
-    def _index(self, src_path: str, dest_path: str | None = None) -> None:
-        target = dest_path or src_path
-        root, relative = self._resolve(target)
-        if root is None or relative is None:
+    @staticmethod
+    def _index_ok(result):
+        return (
+            isinstance(result, dict)
+            and result.get("ok") is True
+            and result.get("hash_status") != "unreadable"
+        )
+
+    def _index(
+        self, src_path, dest_path=None, *, cache_path=None, signature_path=None,
+        force_change=False, event_token="file", retry_on_pending=True
+    ):
+        event_path = Path(src_path)
+        companion = self._sqlite_companion_source(event_path)
+        if companion is not None:
+            target = companion
+            cache_path = cache_path or event_path
+            signature_path = signature_path or event_path
+            force_change = True
+            if event_token == "file":
+                event_token = "sqlite-companion"
+        else:
+            target = Path(dest_path or src_path).resolve(strict=False)
+            cache_path = cache_path or target
+            signature_path = signature_path or target
+
+        root, relative = self._resolve(str(target))
+        if root is None or relative is None or not target.is_file():
             return
         if root.root_class == "workspace" and (
-            is_generated_workspace_path(relative) or _is_transient_skills_artifact(relative, Path(target))
+            is_generated_workspace_path(relative) or _is_transient_skills_artifact(relative, target)
         ):
             return
         virtual = _virtual(root, relative)
         if not _governed(self.ctx, root, relative, virtual):
             return
-        # Coalesce duplicate inotify/watchdog modified events with identical size+mtime_ns.
-        try:
-            st = Path(target).stat()
-            sig = (int(st.st_size), int(st.st_mtime_ns))
-            if self._last_stat.get(target) == sig:
-                return
-            self._last_stat[target] = sig
-        except OSError:
-            pass
-        try:
-            result = agent.index_file_event(
-                self.ctx, root, Path(target), virtual, run_id=self.run_id
-            )
-        except Exception as exc:
-            result = {"ok": False, "action": "error", "error": f"{type(exc).__name__}: {exc}"}
-        try:
-            eye_result = record_file_event(target, "modified")
-        except (OSError, RuntimeError, ValueError) as exc:
-            eye_result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-        print(f"[watcher] {result.get('action', 'skip')} {virtual}", file=sys.stderr, flush=True)
-        if eye_result.get("ok") is False:
-            print(f"[eye] persistence failed for {virtual}: {eye_result.get('error', 'unknown error')}", file=sys.stderr, flush=True)
-        self._update_domain_query(target, root, virtual, "modified")
 
-    def _remove(self, src_path: str) -> None:
+        cache_key = self._cache_key(cache_path)
+        try:
+            signature = self._signature(Path(signature_path), target, event_token)
+        except OSError:
+            return
+
+        with self._cache_lock:
+            if self._last_stat.get(cache_key) == signature:
+                self._last_stat.move_to_end(cache_key)
+                return
+            if cache_key in self._inflight:
+                self._pending.add(cache_key)
+                return
+            self._inflight.add(cache_key)
+
+        result = {"ok": False, "action": "not-run"}
+        eye_result = {"ok": False, "error": "not-run"}
+        try:
+            if event_token.startswith("sqlite-companion"):
+                # SQLite WAL/journal events are ingested by EYES through the
+                # database-aware read-only extractor below. Do not also send the
+                # parent database through the legacy workspace index, which
+                # performs an unnecessary full-file hash for large databases.
+                result = {"ok": True, "action": "sqlite_companion"}
+            else:
+                try:
+                    result = agent.index_file_event(
+                        self.ctx, root, target, virtual, run_id=self.run_id
+                    )
+                except Exception as exc:
+                    result = {"ok": False, "action": "error", "error": f"{type(exc).__name__}: {exc}"}
+            try:
+                eye_result = record_file_event(
+                    target, "modified", force_change=force_change
+                )
+            except (OSError, RuntimeError, ValueError, sqlite3.Error, TypeError) as exc:
+                eye_result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+            action = result.get("action", "skip") if isinstance(result, dict) else "skip"
+            print(f"[watcher] {action} {virtual}", file=sys.stderr, flush=True)
+            if not self._index_ok(eye_result):
+                detail = eye_result.get("error", eye_result.get("reason", "unknown error")) if isinstance(eye_result, dict) else "invalid result"
+                print(f"[eye] persistence failed for {virtual}: {detail}", file=sys.stderr, flush=True)
+            if self._index_ok(eye_result):
+                self._update_domain_query(target, root, virtual, "modified")
+        finally:
+            success = self._index_ok(result) and self._index_ok(eye_result)
+            with self._cache_lock:
+                self._inflight.discard(cache_key)
+                pending = cache_key in self._pending
+                self._pending.discard(cache_key)
+                if success:
+                    self._last_stat[cache_key] = signature
+                    self._last_stat.move_to_end(cache_key)
+                    while len(self._last_stat) > self.MAX_CACHE_ENTRIES:
+                        self._last_stat.popitem(last=False)
+
+        if pending and retry_on_pending:
+            self._index(
+                str(target), cache_path=cache_path, signature_path=signature_path,
+                force_change=force_change, event_token=event_token,
+                retry_on_pending=False,
+            )
+
+    def _remove(self, src_path):
+        companion = self._sqlite_companion_source(src_path)
+        if companion is not None:
+            self._index(
+                str(companion), cache_path=src_path, signature_path=companion,
+                force_change=True, event_token="sqlite-companion-deleted",
+            )
+            return
+
         root, relative = self._resolve(src_path)
+        self._forget(src_path)
         if root is None or relative is None:
             return
         if root.root_class == "workspace" and (
             is_generated_workspace_path(relative) or _is_transient_skills_artifact(relative, Path(src_path))
         ):
             return
-        self._last_stat.pop(src_path, None)
         virtual = _virtual(root, relative)
         try:
             result = agent.index_file_event(
@@ -221,12 +342,38 @@ class _IndexHandler(FileSystemEventHandler):
             result = {"ok": False, "action": "error", "error": f"{type(exc).__name__}: {exc}"}
         try:
             eye_result = record_file_event(src_path, "deleted")
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError, sqlite3.Error, TypeError) as exc:
             eye_result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         print(f"[watcher] deleted {virtual}", file=sys.stderr, flush=True)
-        if eye_result.get("ok") is False:
-            print(f"[eye] persistence failed for {virtual}: {eye_result.get('error', 'unknown error')}", file=sys.stderr, flush=True)
-        self._update_domain_query(Path(src_path), root, virtual, "deleted")
+        if not self._index_ok(eye_result):
+            detail = eye_result.get("error", eye_result.get("reason", "unknown error")) if isinstance(eye_result, dict) else "invalid result"
+            print(f"[eye] persistence failed for {virtual}: {detail}", file=sys.stderr, flush=True)
+        if self._index_ok(eye_result):
+            self._update_domain_query(Path(src_path), root, virtual, "deleted")
+
+    def reconcile_state_sources(self):
+        """Reconcile configured SQLite and append-only JSONL file sources only."""
+        attempted = 0
+        seen = set()
+        for root in self.roots:
+            for source in root.sources:
+                source_value = getattr(source, "path", None)
+                if not source_value:
+                    continue
+                source_path = Path(source_value).resolve(strict=False)
+                if source_path.suffix.lower() not in {".db", ".sqlite", ".sqlite3", ".jsonl"}:
+                    continue
+                if source_path.is_file() and str(source_path) not in seen:
+                    seen.add(str(source_path))
+                    self._index(str(source_path))
+                    attempted += 1
+                if source_path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+                    wal_path = Path(str(source_path) + "-wal")
+                    if wal_path.is_file() and str(wal_path) not in seen:
+                        seen.add(str(wal_path))
+                        self._index(str(wal_path))
+                        attempted += 1
+        return attempted
 
     def _update_domain_query(self, path: Path, root, virtual: str, event: str) -> None:
         """Keep the EYES query projection current by replaying the canonical ledger."""
@@ -367,6 +514,20 @@ def start_watcher(ctx: Context, selected: set[str] | None = None):
         observer.schedule(handler, str(path), recursive=recursive)
     observer.daemon = True
     observer.start()
+    try:
+        reconciled = handler.reconcile_state_sources()
+        if reconciled:
+            print(
+                f"[watcher] reconciled {reconciled} configured state source/sidecar paths",
+                file=sys.stderr,
+                flush=True,
+            )
+    except Exception as exc:
+        print(
+            f"[watcher] SQLite startup reconciliation failed: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
     return observer, lease
 
 

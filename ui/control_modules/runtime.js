@@ -2,7 +2,7 @@
 (function () {
   const shell = window.BirdEyeShell;
   if (!shell) return;
-  const { el, append, panel, row, pill, empty, loadText, showToast, error, fmt, date, bytes } = shell.ui;
+  const { el, append, panel, row, pill, empty, loadText, showToast, error, fmt, date, bytes, confirmInline } = shell.ui;
 
   shell.registerModule({
     id: "runtime",
@@ -66,7 +66,7 @@
           const svc = data.service || {};
           statusPanel.body.append(
             row("BirdEye HTTP MCP", svc.http_host + ":" + svc.http_port + "/mcp · PID " + svc.pid + " · uptime " + svc.uptime_seconds + "s", "RUNNING", "good", "activity"),
-            row("Authentication boundary", "Mode: " + svc.auth + " · Python: " + svc.python, svc.auth === "loopback-only" ? "LOOPBACK" : "BEARER", "good", "shield"),
+            row("Authentication boundary", "Mode: " + (svc.auth === "loopback-only" ? "local machine" : svc.auth) + " · Python: " + svc.python, svc.auth === "loopback-only" ? "LOCAL" : "BEARER", "good", "shield"),
             row("Process & watcher locks", "MCP lock: " + (svc.mcp_lock || "none") + " · Watcher lock: " + (svc.watcher_lock || "none"), svc.watcher_lock ? "WATCHING" : "IDLE", svc.watcher_lock ? "good" : "neutral", "database")
           );
           const domains = ((data.eyes || {}).eyes || {}).domains || {};
@@ -93,14 +93,17 @@
           for (const b of list.slice(0, 12)) {
             const line = row(b.name, "Target: " + b.target + " · " + bytes(b.bytes) + " · " + date(b.modified_at), "BACKUP", "neutral", "file");
             const restoreBtn = el("button", "secondary-button", "Restore"); restoreBtn.type = "button";
-            restoreBtn.onclick = async () => {
-              restoreBtn.disabled = true; error("");
-              try {
-                const res = await shell.api.post("/control/api/backups/restore", { name: b.name });
-                showToast("Restored " + res.restored + " to " + res.target);
-                loadBackups(); loadRuntime(); shell.state.refresh();
-              } catch (e) { error(e.message); }
-              finally { restoreBtn.disabled = false; }
+            restoreBtn.onclick = () => {
+              const doRestore = async () => {
+                restoreBtn.disabled = true; error("");
+                try {
+                  const res = await shell.api.post("/control/api/backups/restore", { name: b.name });
+                  showToast("Restored " + res.restored + " to " + res.target);
+                  loadBackups(); loadRuntime(); shell.state.refresh();
+                } catch (e) { error(e.message); }
+                finally { restoreBtn.disabled = false; }
+              };
+              if (confirmInline) confirmInline(restoreBtn, "Confirm restore", doRestore); else doRestore();
             };
             line.append(restoreBtn);
             backupsPanel.body.append(line);

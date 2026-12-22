@@ -1,5 +1,39 @@
 # Original plan reconciliation
 
+## Current architecture addendum — 2026-12-18
+
+The December 13 standing architectural decision cited from Project Memory
+(record `2ad50b892a459b8cafc87447fb72c17027a8396ca06d7553be4fce53948ed9b1`)
+supersedes the older interpretation that BirdEye must use original LBE as a
+universal execution controller. BirdEye, LBE, and Brew are independent
+products. Reused LBE-derived features are BirdEye-owned native capabilities;
+agents select them as tools when useful. Neither original LBE nor Brew is a
+mandatory BirdEye runtime service, and no cross-product controller is required.
+
+For BirdEye, the agent owns objective interpretation, capability selection,
+execution sequencing, and evaluation of observed effects. BirdEye enforces its
+actual configured workspace policy and genuine authorization boundaries.
+Registration defines workspace scope, not blanket permission. LBE inspection,
+preflight, task registration, and receipts are not universal execution
+prerequisites or task-success proof. Ledgers and receipts remain useful for
+accountability and explicit acceptance contracts.
+
+**Applicability of historical gates:** the original Stage 0A–0C and later stage
+gates described below concern BirdEye's own redevelopment, isolation and migration
+at that historical phase. They are not universal prerequisites for routine
+authorized work in an already operating BirdEye deployment. Apply current policy
+and the actual task's acceptance conditions. Do not infer a DENY from a historical
+unverified status or use an old plan to block independent authorized recovery.
+Preserve actual security and release boundaries. The December 18 owner protocol
+(record `12a2da8a7177e58b387f5e7fcca3fccd70448ebe623b7b041e333094ea6b4bf4`)
+is the applicable agent-entry and continuation direction.
+
+This addendum corrects the architectural interpretation; it does not claim
+every BirdEye execution route has been independently runtime-verified. The
+historical R1–R11 findings below remain evidence snapshots, not current
+architecture requirements. Reconcile implementation claims against current
+source and runtime behavior.
+
 Reconciles the original BirdEye design recovered from Project Memory
 (Implementation Assessment records 42, 164, 167) against the code at
 `bedfb68` on MAIN. Statuses are evidence labels, not approvals.
@@ -178,15 +212,23 @@ updates only conclusions affected by the supplied sequence, recovered plans and
 current checkout; the R1–R11 assessment above remains a historical snapshot
 against `bedfb68`.
 
+**Owner correction — 2026-12-20:** The user's current recovery instruction
+supersedes the older Stage 0C source-execution hold for the authorized Oracle
+workspace. That historical hold is not a present execution prerequisite.
+GPT-Knowledge is retired and must not be used as a retrieval source, fallback,
+registry or runtime dependency. Preserve the old host and plan references below
+as provenance only; do not replace that route with another historical knowledge
+repository.
+
 The recovered [01 governance plan](../Plan/01_LBE_UNIVERSAL_GOVERNANCE_AND_AGENT_EXECUTION.md),
 [02 tool-architecture plan](../Plan/02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT.md)
-and [implementation plan](../Plan/BIRDEYE_IMPLEMENTATION.md) are untracked
-planning artifacts. They record Stage 0A and 0B as partial and Stage 0C as
-blocked for source execution/application testing. They add requirements and
-dependency evidence but do not establish deployed behavior or authorize
-execution. Their older Test-only source-edit boundary is superseded for this
-active task by the MAIN-checkout instruction to edit the repository root; do
-not use historical Test copies. Source implementation remains gated on Stage 0C.
+and [implementation plan](../Plan/BIRDEYE_IMPLEMENTATION.md) are planning
+artifacts. Their Stage 0A/0B/0C labels and older Test-only source-edit boundary
+are historical planning state, not current execution gates. The 2026-12-20
+owner instruction authorizes evidence-led implementation in the canonical
+Oracle repository root under live BirdEye governance. These documents do not
+establish deployed behavior; current claims still require source, runtime and
+independent verification.
 
 ### Required execution order
 
@@ -197,7 +239,9 @@ not use historical Test copies. Source implementation remains gated on Stage 0C.
 3. **Stage 0C — Enforcement and isolation:** prove LBE/A1 authorization and
    filesystem, process, network and credential isolation.
 4. **Local implementation:** complete BirdEye core, adapters, project/system
-   registration, EYES, Memory, Skills, GPT-Knowledge, connectivity and execution.
+   registration, EYES, Memory, Skills, workspace intelligence and historical
+   retrieval through existing Project Memory, agent-session, intent, test-report
+   and execution-receipt mechanisms. GPT-Knowledge is retired.
 5. **Automated acceptance:** verify functional behavior, integration, portability,
    isolation, recovery and regression against the full original contract.
 6. **Oracle readiness:** consider deployment only after local acceptance.

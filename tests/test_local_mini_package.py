@@ -142,7 +142,7 @@ class LocalMiniPackageTests(unittest.TestCase):
             env = {
                 "MINI_MCP_READ_ROOTS": str(root),
                 "MINI_MCP_EXEC_ALLOW":
-                    Path(sys.executable).name,
+                    Path(sys.executable).resolve().name,
             }
             with patch.dict(os.environ, env, clear=False):
                 result = self.mod.run_process(

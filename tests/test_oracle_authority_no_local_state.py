@@ -154,6 +154,10 @@ def test_execution_client_runs_without_local_sqlite_or_dot_folders_and_oracle_in
     assert (oracle_root / "state" / "workspace_journal.jsonl").is_file()
     ledger = ProjectLedger(oracle_root / "state")
     assert ledger.status(task_id=ingested["task_id"])["task_count"] == 1
+    assert ingested["task_id"] == res["task_id"]
+    summary = ledger.status(view="summary")
+    assert summary["auto_execution_task_count"] == 1
+    assert summary["project_task_count"] == 0
 
 
 def test_ssh_target_sets_ephemeral_flag_and_excludes_command_history_forwarding(tmp_path: Path) -> None:
@@ -179,6 +183,12 @@ def test_ssh_target_sets_ephemeral_flag_and_excludes_command_history_forwarding(
     assert out["ok"] is True
     assert "BIRDEYE_EPHEMERAL_EXECUTION" in captured["inner"]
     assert "workspace_command_history" not in machine_ssh_target._TOOLS
+    assert "WNetAddConnection2W" in captured["inner"]
+    assert "PureWindowsPath(_root).anchor" in captured["inner"]
+    assert "SSH_SHARED_ROOT_UNAVAILABLE" in captured["inner"]
+    assert "['net','use',_root" not in captured["inner"]
+    compile("def remote_wrapper():\n" + "\n".join("    "+line for line in captured["inner"].splitlines()), "<remote>", "exec")
+
 
  
 def test_oracle_ingestion_ignores_only_successful_deferred_requirement_placeholder(
@@ -417,7 +427,18 @@ def test_oracle_keeps_approved_deferred_contract_unverified_until_local_verifica
         overall_evidence="PROVEN",
         evaluation_status="PASS",
         requirement_status="WORKING",
-        requirement_evaluation={"status": "WORKING", "requirements": [{"requirement_id": "artifact"}]},
+        requirement_evaluation={
+            "scope": "task_acceptance",
+            "task_id": task_id,
+            "execution_id": history.execution_id,
+            "status": "WORKING",
+            "requirements": [{
+                "requirement_id": "artifact",
+                "status": "WORKING",
+                "acceptance_satisfied": True,
+            }],
+            "completion_gate": {"satisfied_requirement_ids": ["artifact"]},
+        },
         receipt_path=verified["receipt_path"],
         receipt_sha256=verified["receipt_sha256"],
         event_history_sha256=verified["event_history_sha256"],

@@ -117,6 +117,10 @@ def test_b1_escalated_workspace_run_succeeds_after_approval_granted(
 
     # Genuine owner approval recorded in state/lbe_approvals.json authorizes continuation.
     bridge.record_operation_approval(op_id, cfg, approved_by="control-center")
+    altered = bird.invoke("workspace_run", {**args, "argv": [sys.executable, "-c", "open('altered.txt','w').write('no')"]})
+    assert altered["ok"] is False
+    assert not (ws / "altered.txt").exists()
+    assert bridge.has_owner_approval(op_id, cfg)
     second = bird.invoke("workspace_run", args)
     assert second["ok"] is True, second
     assert second["exit_code"] == 0
@@ -136,11 +140,8 @@ def test_b2_governed_tools_with_empty_registry_and_image_boundary(
     monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
 
     desktop_res = bird.invoke("desktop_action", {"action": "cursor"})
-    assert desktop_res["ok"] is True, desktop_res
-    assert desktop_res["action"] == "cursor"
-    assert desktop_res["authority"]["decision"] == "ALLOW"
-    assert Path(desktop_res["execution_receipt_path"]).is_file()
-    assert Path(desktop_res["execution_receipt_path"]).is_relative_to(tmp_path / "state")
+    assert desktop_res["ok"] is False, desktop_res
+    assert "Specify the registered Windows workspace" in desktop_res["message"]
 
     png_b64 = base64.b64encode(
         b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
@@ -200,11 +201,9 @@ def test_b3_governance_blocked_commands_and_let129_diagnostics(
     )
     monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
 
-    # Authorized write_allowed workspace runs ordinary PowerShell autonomously with a receipt.
-    allowed_ps = bird.invoke(
-        "workspace_run",
-        {"workspace": "rw", "argv": ["powershell", "-NoProfile", "-Command", "Write-Output 'ps-ok'"]},
-    )
+    # Authorized write_allowed workspace runs a native command autonomously with a receipt.
+    native = ["powershell", "-NoProfile", "-Command", "Write-Output 'ps-ok'"] if sys.platform == "win32" else [sys.executable, "-c", "print('ps-ok')"]
+    allowed_ps = bird.invoke("workspace_run", {"workspace": "rw", "argv": native})
     assert allowed_ps["ok"] is True, allowed_ps
     assert allowed_ps["exit_code"] == 0
     assert Path(allowed_ps["execution_history"]["receipt_path"]).is_relative_to(tmp_path / "state")

@@ -34,14 +34,20 @@ def _workspace_root(ctx: Context, workspace: str | None = None):
     if workspace is not None:
         from source.adapters.machine_ssh_target import resolve_local_machine_alias_root, unwrap_local_machine_workspace
         cfg_path = Path(__file__).resolve().parents[2] / "config" / "config.json"
-        workspace = str(unwrap_local_machine_workspace(workspace, cfg_path))
+        raw_workspace = str(workspace).strip()
+        raw_key = raw_workspace.casefold()
         for root in roots:
-            if root.name == workspace:
+            if str(root.name).strip().casefold() == raw_key:
+                return root
+        unwrapped = str(unwrap_local_machine_workspace(raw_workspace, cfg_path)).strip()
+        unwrapped_key = unwrapped.casefold()
+        for root in roots:
+            if str(root.name).strip().casefold() in {raw_key, unwrapped_key}:
                 return root
 
-        alias_root = resolve_local_machine_alias_root(workspace, cfg_path, cfg_path.parent.parent)
+        alias_root = resolve_local_machine_alias_root(unwrapped, cfg_path, cfg_path.parent.parent)
         if alias_root is not None and alias_root.is_dir():
-            return _RuntimeWorkspaceRoot(workspace.strip().lower(), alias_root)
+            return _RuntimeWorkspaceRoot(unwrapped.lower(), alias_root)
 
         candidate = Path(workspace).expanduser()
         if candidate.is_absolute():

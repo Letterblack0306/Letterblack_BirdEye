@@ -276,7 +276,39 @@ def _workspace_process(argv, *, cwd, timeout):
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                    encoding="utf-8", errors="replace")
     if os.name != "nt":
-        return subprocess.run(argv, timeout=timeout, **options)
+        import signal
+
+        # A one-shot command owns its process group, not other services or
+        # processes on the machine. Reap descendants even when the leader has
+        # exited successfully, and preserve timeout output for the receipt.
+        proc = subprocess.Popen(argv, start_new_session=True, **options)
+
+        def signal_group(sig):
+            try:
+                os.killpg(proc.pid, sig)
+                return True
+            except ProcessLookupError:
+                return False
+
+        try:
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                signal_group(signal.SIGTERM)
+                try:
+                    exc.output, exc.stderr = proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    signal_group(signal.SIGKILL)
+                    exc.output, exc.stderr = proc.communicate(timeout=5)
+                raise
+            return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+        finally:
+            if signal_group(signal.SIGTERM):
+                time.sleep(0.1)
+                signal_group(signal.SIGKILL)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
 
     import psutil
     import win32api
@@ -647,20 +679,109 @@ def _is_read_only_command(argv: tuple[str, ...]) -> bool:
         return False
     executable = Path(argv[0]).name.lower()
     stem = Path(argv[0]).stem.lower()
-    if stem in {"hostname", "whoami", "where", "pwd", "which"}:
+    if stem in {
+        "hostname", "whoami", "where", "pwd", "which",
+        "ls", "dir", "cat", "head", "tail", "wc", "stat", "file",
+        "rg", "grep", "findstr", "type",
+    }:
         return True
-    if executable == "git" and len(argv) > 1:
-        return argv[1].lower() in {
-            "status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "grep", "worktree"
-        }
+    if stem == "sed":
+        flags = [arg for arg in argv[1:] if arg.startswith("-")]
+        has_in_place = any(
+            arg == "-i" or arg.startswith("-i") or arg == "--in-place" or arg.startswith("--in-place=")
+            for arg in flags
+        )
+        return not has_in_place and any(arg in {"-n", "--quiet", "--silent"} for arg in flags)
+    if stem == "git" and len(argv) > 1:
+        idx = 1
+        while idx < len(argv) and argv[idx].startswith("-"):
+            opt = argv[idx]
+            idx += 2 if opt in {"-C", "-c", "--git-dir", "--work-tree"} else 1
+        if idx >= len(argv):
+            return False
+        sub = argv[idx].lower()
+        rest = argv[idx + 1:]
+        if sub in {"status", "diff", "log", "show", "rev-parse", "ls-files", "grep"}:
+            return True
+        if sub == "branch":
+            mutating_branch_flags = {"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"}
+            return not any(arg in mutating_branch_flags for arg in rest)
+        if sub == "worktree":
+            return bool(rest) and rest[0].lower() == "list"
+        return False
     if executable in {"python", "python.exe", "python3"}:
-        if len(argv) == 2 and argv[1] == "--version":
+        # -B is an interpreter-level switch that prevents bytecode writes. It
+        # may precede the inspection mode and must not turn a harmless probe
+        # into a workspace mutation classification.
+        python_args = list(argv[1:])
+        while python_args and python_args[0] == "-B":
+            python_args.pop(0)
+        if len(python_args) == 1 and python_args[0] == "--version":
             return True
-        if len(argv) > 2 and argv[1] == "-m" and argv[2].lower() in {"pytest", "unittest"}:
+        if len(python_args) > 1 and python_args[0] == "-m" and python_args[1].lower() in {"pytest", "unittest"}:
             return True
+        if len(python_args) >= 2 and python_args[0] == "-c":
+            code = python_args[1].lower()
+            mutating_tokens = (
+                "write_text", "write_bytes", ".write(", "open(", "unlink(", "rmdir(",
+                "mkdir(", "makedirs(", "rename(", "replace(", "chmod(", "chown(",
+                "remove(", "rmtree", "shutil.", "subprocess.", "os.system", "os.popen",
+                "os.remove", "os.unlink", "os.rmdir", "os.mkdir", "os.makedirs", "os.replace",
+            )
+            if not any(tok in code for tok in mutating_tokens):
+                return True
     if executable in {"node", "node.exe", "node.cmd", "npm", "npm.cmd", "npm.exe"}:
         return len(argv) == 2 and argv[1] == "--version"
     return False
+
+
+def _compact_authority(gate: dict[str, Any]) -> dict[str, Any]:
+    """Return a non-redundant authority summary for inline responses; full gate stays in receipt.json."""
+    return {
+        k: v for k, v in gate.items()
+        if k not in {"governance_assessment", "lbe_rationale"}
+    }
+
+
+def _actionable_tool_failure_recovery(argv: tuple[str, ...], error_message: str | None, receipt_id: str | None) -> str:
+    msg = str(error_message or "")
+    exe = argv[0] if argv else "<empty>"
+    if "FileNotFoundError" in msg or "WinError 2" in msg or "No such file or directory" in msg:
+        host_os = "Windows" if os.name == "nt" else "POSIX"
+        return (
+            f"Executable '{exe}' was not found on this {host_os} host. "
+            "Check the target host OS via workspace_identity and use a native executable, "
+            "birdeye_inspect, or birdeye_search."
+        )
+    if "PermissionError" in msg or "Access is denied" in msg:
+        return (
+            f"Permission denied running '{exe}'. Check target permissions and active workspace scope "
+            f"(receipt {receipt_id}) before retrying via an authorized route."
+        )
+    return f"Inspect error_message and receipt {receipt_id} before retrying with corrected arguments or target."
+
+
+def _lifecycle_layers(
+    gate: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    is_sequence: bool = False,
+) -> dict[str, Any]:
+    """Separate authorization, execution, evidence, requirement acceptance, and task completion."""
+    timed_out = bool(result.get("timed_out", False))
+    exit_code = result.get("exit_code")
+    exec_ok = (not timed_out) and exit_code == 0
+    if is_sequence and result.get("incomplete_operations"):
+        exec_ok = False
+    req_eval = result.get("requirement_evaluation") if isinstance(result.get("requirement_evaluation"), dict) else None
+    req_status = req_eval.get("status") if req_eval else "NOT_APPLICABLE"
+    return {
+        "authorization": gate.get("decision"),
+        "execution": "completed" if exec_ok else ("timed_out" if timed_out else "failed"),
+        "evidence": (result.get("execution_evidence") or {}).get("overall_evidence"),
+        "requirement_acceptance": req_status,
+        "task_completion": "in_progress",
+    }
 
 def _is_ephemeral_client() -> bool:
     return (
@@ -759,111 +880,6 @@ def _intent_for(argv: tuple[str, ...], explicit: str | None = None) -> str:
     if explicit:
         return explicit.strip().lower()
     return " ".join(argv[:3]).strip().lower()
-
-
-def _validate_registered_mutation_contract(
-    config_path: Path,
-    workspace: "Workspace",
-    argv: tuple[str, ...],
-    *,
-    intent: str | None,
-    task_id: str | None,
-    ledger: Any,
-) -> None:
-    """Require an explicit task and PASSed LBE preflight for registered mutations."""
-    if not workspace.registered:
-        return
-    if _is_read_only_command(argv):
-        return
-    if not isinstance(intent, str) or not intent.strip():
-        raise BridgeError(
-            "MUTATION_INTENT_REQUIRED",
-            details={
-                "decision": "DENIED",
-                "reason": "Registered-workspace mutations require an explicit intent.",
-                "required": ["intent", "task_id", "ledger requirements", "lbe preflight PASS"],
-            },
-        )
-    if not isinstance(task_id, str) or not task_id.strip():
-        raise BridgeError(
-            "MUTATION_TASK_REQUIRED",
-            details={
-                "decision": "DENIED",
-                "reason": "Registered-workspace mutations require an existing ledger task contract.",
-                "required": ["intent", "task_id", "ledger requirements", "lbe preflight PASS"],
-            },
-        )
-
-    status = ledger.status(task_id=task_id.strip())
-    tasks = status.get("tasks") or []
-    if len(tasks) != 1:
-        raise BridgeError(
-            "MUTATION_TASK_NOT_FOUND",
-            details={
-                "decision": "DENIED",
-                "task_id": task_id.strip(),
-                "reason": "Mutation task contract is missing or ambiguous.",
-            },
-        )
-    task = tasks[0]
-    if str(task.get("workspace") or "") != workspace.name:
-        raise BridgeError(
-            "MUTATION_TASK_WORKSPACE_MISMATCH",
-            details={"decision": "DENIED", "reason": "Task workspace does not match the execution workspace."},
-        )
-    if str(task.get("intent") or "").strip().lower() != intent.strip().lower():
-        raise BridgeError(
-            "MUTATION_INTENT_MISMATCH",
-            details={"decision": "DENIED", "reason": "Task intent does not match the mutation intent."},
-        )
-    try:
-        requirements = json.loads(str(task.get("requirements_json") or "[]"))
-        evidence = json.loads(str(task.get("evidence_json") or "{}"))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        raise BridgeError(
-            "MUTATION_CONTRACT_INVALID",
-            details={"decision": "DENIED", "reason": "Mutation task contract is unreadable."},
-        )
-    if not isinstance(requirements, list) or not requirements or not all(
-        isinstance(item, str) and item.strip() for item in requirements
-    ):
-        raise BridgeError(
-            "MUTATION_REQUIREMENTS_REQUIRED",
-            details={"decision": "DENIED", "reason": "The mutation task must define named requirements."},
-        )
-    if not isinstance(evidence, dict):
-        raise BridgeError(
-            "MUTATION_CONTRACT_INVALID",
-            details={"decision": "DENIED", "reason": "Mutation task evidence must be an object."},
-        )
-
-    preflight = evidence.get("preflight")
-    if not isinstance(preflight, dict) or preflight.get("status") != "PASS":
-        raise BridgeError(
-            "MUTATION_PREFLIGHT_REQUIRED",
-            details={"decision": "DENIED", "reason": "A PASSed LBE preflight is required before mutation."},
-        )
-    if preflight.get("workspace") != workspace.name or str(preflight.get("intent") or "").strip().lower() != intent.strip().lower():
-        raise BridgeError(
-            "MUTATION_PREFLIGHT_MISMATCH",
-            details={"decision": "DENIED", "reason": "LBE preflight workspace or intent does not match the mutation."},
-        )
-    if preflight.get("task_id") != task_id.strip():
-        raise BridgeError(
-            "MUTATION_PREFLIGHT_TASK_MISMATCH",
-            details={"decision": "DENIED", "reason": "LBE preflight task does not match the mutation task."},
-        )
-    embedded_hash = preflight.get("sha256")
-    payload = dict(preflight)
-    payload.pop("sha256", None)
-    actual_hash = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-    if not isinstance(embedded_hash, str) or embedded_hash != actual_hash:
-        raise BridgeError(
-            "MUTATION_PREFLIGHT_HASH_INVALID",
-            details={"decision": "DENIED", "reason": "LBE preflight evidence hash is invalid."},
-        )
 
 
 def _failure_class(result: dict[str, Any]) -> str | None:
@@ -1067,6 +1083,7 @@ def _governance_blocked_rule(
 ) -> str | None:
     if not argv:
         return None
+    import re, shlex
     policy = policy if policy is not None else _load_governance_policy(config_path)
     blocked = policy.get("blocked_commands")
     if not isinstance(blocked, list):
@@ -1074,6 +1091,22 @@ def _governance_blocked_rule(
     exe_stem = Path(argv[0]).stem.lower()
     exe_name = Path(argv[0]).name.lower()
     norm_tokens = [exe_stem, *(str(arg).lower() for arg in argv[1:])]
+    extra_tokens: list[str] = []
+    if exe_stem in {"powershell", "pwsh"}:
+        for i, arg in enumerate(argv[1:], start=1):
+            flag = str(arg).lower().lstrip("-/")
+            if flag in {"c", "command"} and i + 1 < len(argv):
+                script = str(argv[i + 1])
+                try:
+                    parts = shlex.split(script, posix=False)
+                except ValueError:
+                    parts = script.split()
+                for part in parts:
+                    for sub in re.split(r"[;|&]+", part):
+                        cleaned_sub = sub.strip().strip("\"'").lower()
+                        if cleaned_sub:
+                            extra_tokens.append(cleaned_sub)
+    check_tokens = norm_tokens[1:] + extra_tokens
     for entry in blocked:
         if not isinstance(entry, str) or not entry.strip():
             continue
@@ -1084,16 +1117,26 @@ def _governance_blocked_rule(
                 return entry
             clean_tok = tok.lstrip("-/")
             if clean_tok in {"set-executionpolicy", "encodedcommand", "enc"} and any(
-                part.lstrip("-/") == clean_tok or (clean_tok == "encodedcommand" and part.lstrip("-/").startswith("enc") and "encodedcommand".startswith(part.lstrip("-/")))
-                for part in norm_tokens[1:]
+                part.lstrip("-/") == clean_tok
+                or (clean_tok == "encodedcommand" and part.lstrip("-/").startswith("enc") and "encodedcommand".startswith(part.lstrip("-/")))
+                for part in check_tokens
             ):
                 return entry
-            if exe_stem in {"powershell", "pwsh"} and any(clean_tok in part for part in norm_tokens[1:]):
+            if exe_stem in {"powershell", "pwsh"}:
+                if clean_tok and tok.startswith(("-", "/")):
+                    if any(part.lstrip("-/") == clean_tok for part in check_tokens):
+                        return entry
+                elif clean_tok:
+                    if any(part == clean_tok for part in check_tokens):
+                        return entry
+        else:
+            if len(norm_tokens) >= len(tokens) and norm_tokens[:len(tokens)] == tokens:
                 return entry
-        elif len(norm_tokens) >= len(tokens) and norm_tokens[:len(tokens)] == tokens:
-            return entry
+            if exe_stem in {"powershell", "pwsh"} and extra_tokens:
+                for idx in range(len(extra_tokens) - len(tokens) + 1):
+                    if extra_tokens[idx:idx + len(tokens)] == tokens:
+                        return entry
     return None
-
 
 def _get_process_orchestrator(state_db: Path):
     from lbe_system.integration import _ensure_lbe_import_path
@@ -1216,7 +1259,7 @@ def _authority_inputs(
     permission = current.permission
     writable = permission == "write_allowed"
     mode = resolve_mode(ModeRequest(
-        intent="inspect_workspace" if read_only else "modify",
+        intent="inspect_workspace" if read_only else "fix_issue",
         permission="write_allowed" if writable else "read_only",
         workspace_root=str(current.path),
         runtime_policy="development" if writable else "audit",
@@ -1590,6 +1633,9 @@ def _governed_execute(
                     error=(receipt.error_message if receipt_failed else gate["reason"]),
                     receipt_id=receipt.receipt_id)
     if receipt.status is not ToolReceiptStatus.EXECUTED:
+        if receipt_failed and not recovery:
+            recovery = _actionable_tool_failure_recovery(argv, receipt.error_message, receipt.receipt_id)
+            gate["recovery"] = recovery
         rule_name = (
             receipt.error_code or "tool-execution-failure"
             if receipt_failed
@@ -1670,8 +1716,7 @@ def _governed_execute(
             "mode_rationale": gate["mode_rationale"],
             "boundaries": boundary_checks,
             "approval": approval_info,
-            "authority": gate,
-            "governance_assessment": assessment,
+            "authority": _compact_authority(gate),
             "expected": expected,
             "found": found,
             "receipt_id": receipt.receipt_id,
@@ -1727,7 +1772,7 @@ def governed_tool_invoke(
     root = (workspace_root or Path(__file__).resolve().parents[2]).resolve()
     writable = capability == "modify" and not explicitly_forbidden
     mode = resolve_mode(ModeRequest(
-        intent="inspect_workspace" if capability == "inspect" else "modify",
+        intent="inspect_workspace" if capability == "inspect" else "fix_issue",
         permission="write_allowed" if writable else "read_only",
         workspace_root=str(root),
         runtime_policy="development" if writable else "audit",
@@ -2040,6 +2085,10 @@ def _execute_argv(
         "exit_code": exit_code,
         "stdout": _truncate(stdout),
         "stderr": _truncate(stderr),
+        "stdout_chars": len(stdout),
+        "stderr_chars": len(stderr),
+        "stdout_truncated": len(stdout) > MAX_OUTPUT_CHARS,
+        "stderr_truncated": len(stderr) > MAX_OUTPUT_CHARS,
         "classification": classification,
     }
 
@@ -2132,10 +2181,11 @@ def _execute_argv(
 
 def _task_snapshot(config_path, workspace, request, history=None):
     from source.evidence.execution_evidence import task_snapshot
+    from source.core.project_ledger import project_ledger_state_dir
 
     if _is_ephemeral_client():
         return {"reason": "Execution client defers ledger contract verification to Oracle"}
-    snapshot = task_snapshot(config_path, _state_dir(config_path), workspace.path,
+    snapshot = task_snapshot(config_path, project_ledger_state_dir(config_path), workspace.path,
                              workspace.name, request.task_id, request.requirement_id)
     if history is not None and "contract" in snapshot:
         history.emit("task.admitted", task_id=request.task_id,
@@ -2144,16 +2194,53 @@ def _task_snapshot(config_path, workspace, request, history=None):
     return snapshot
 
 
-def _record_acceptance(history, config_path, workspace, request, steps, before, incomplete=()):
+def _record_acceptance(
+    history,
+    config_path,
+    workspace,
+    request,
+    steps,
+    before,
+    incomplete=(),
+    *,
+    read_only_step: bool = False,
+):
     from source.evidence.execution_evidence import task_summary
 
     after = _task_snapshot(config_path, workspace, request)
+    if (
+        read_only_step
+        and not request.requirement_id
+        and before.get("contract_state") == "unsigned"
+        and not incomplete
+    ):
+        result = {
+            "scope": "task_acceptance",
+            "task_id": request.task_id,
+            "execution_id": history.execution_id,
+            "task_closed": False,
+            "contract_applicable": True,
+            "investigative_step": True,
+            "acceptance_verified": False,
+            "status": "UNVERIFIED",
+            "reason": before.get("reason") or "Read-only investigation recorded; task acceptance remains open",
+            "outcomes": {},
+            "requirements": [],
+            "failed_command_ids": [
+                step["evaluation"]["evaluation_id"]
+                for step in steps
+                if (step.get("evaluation") or {}).get("status") == "FAIL"
+            ],
+            "continue_work": True,
+        }
+        history.emit("task.evaluated", evaluation=result)
+        return result
     result = task_summary(history, request, steps, before, after)
     if incomplete:
         result.update(status="NOT WORKING", incomplete_operations=list(incomplete))
         if "completion_gate" in result:
             result["completion_gate"]["status"] = "NOT WORKING"
-    result["continue_work"] = result["status"] != "WORKING"
+    result["continue_work"] = result["status"] not in {"WORKING", "NOT_APPLICABLE"}
     history.emit("task.evaluated", evaluation=result)
     return result
 
@@ -2274,27 +2361,25 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
             f"Reason: {reason}\nSafe alternative: use a diagnostic or project-defined command"
         )
 
-    from source.core.project_ledger import ProjectLedger
+    from source.core.project_ledger import ProjectLedger, project_ledger_state_dir
     from source.evidence.execution_evidence import ExecutionHistory
     state_dir = _state_dir(config_path)
     history = ExecutionHistory(state_dir, workspace.name, request.argv)
+    tracking_id = (
+        "job-request-" + hashlib.sha256(json.dumps(
+            [workspace.name, request.request_id], separators=(",", ":")
+        ).encode()).hexdigest()
+        if request.request_id else f"job-{history.execution_id}"
+    )
     if _is_ephemeral_client():
         ledger = None
-        effective_task_id = request.task_id or f"job-{history.execution_id}"
+        effective_task_id = request.task_id or tracking_id
     else:
-        ledger = ProjectLedger(state_dir, config_path=config_path)
-        _validate_registered_mutation_contract(
-            config_path,
-            workspace,
-            request.argv,
-            intent=request.intent,
-            task_id=request.task_id,
-            ledger=ledger,
-        )
+        ledger = ProjectLedger(project_ledger_state_dir(config_path), config_path=config_path)
         effective_task_id = ledger.resolve_task_id(
             task_id=request.task_id,
             workspace=workspace.name,
-            fallback_id=f"job-{history.execution_id}",
+            fallback_id=tracking_id,
             title=f"Run in {workspace.name}: {' '.join(request.argv[:4])}",
             intent=request.intent,
         )
@@ -2331,21 +2416,35 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
         ledger=ledger,
         requirement_id=request.requirement_id,
     )
-    result["authority"] = gate
+    result["authority"] = _compact_authority(gate)
     result["registered_workspace"] = workspace.registered
     _record_circuit_result(config_path, gate, result)
     if request.requirement_id or (workspace.registered and request.task_id):
         result["requirement_evaluation"] = _record_acceptance(
-            history, config_path, workspace, request, [result], before)
-        result["status"] = result["requirement_evaluation"]["status"]
+            history,
+            config_path,
+            workspace,
+            request,
+            [result],
+            before,
+            read_only_step=(not gate.get("mutation", True)),
+        )
+        req_eval = result["requirement_evaluation"]
+        if req_eval.get("contract_applicable") is not False and not req_eval.get("investigative_step"):
+            result["status"] = req_eval["status"]
     result["task_id"] = effective_task_id
+    result["lifecycle_layers"] = _lifecycle_layers(gate, result)
     result["execution_history"] = history.finalize(
         state_dir,
         {**result["execution_evidence"], "authority": gate, "task_id": effective_task_id,
          "argv": result["argv"], "exit_code": result["exit_code"], "timed_out": result["timed_out"],
          "completed_at": result["completed_at"], "evaluation": result["evaluation"],
          "requirement_id": request.requirement_id, "reconciliation": result["reconciliation"],
-         "requirement_evaluation": result.get("requirement_evaluation")},
+         "requirement_evaluation": result.get("requirement_evaluation"),
+         "stdout": result.get("stdout", ""), "stderr": result.get("stderr", ""),
+         "stdout_chars": result.get("stdout_chars", 0), "stderr_chars": result.get("stderr_chars", 0),
+         "stdout_truncated": result.get("stdout_truncated", False),
+         "stderr_truncated": result.get("stderr_truncated", False)},
     )
     if ledger is not None:
         ledger.record_execution(
@@ -2358,6 +2457,7 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
             overall_evidence=(result.get("execution_evidence") or {}).get("overall_evidence"),
             evaluation_status=(result.get("evaluation") or {}).get("status"),
             requirement_status=(result.get("requirement_evaluation") or {}).get("status"),
+            requirement_evaluation=result.get("requirement_evaluation"),
             receipt_path=result["execution_history"]["receipt_path"],
             receipt_sha256=result["execution_history"]["receipt_sha256"],
             event_history_sha256=result["execution_history"]["event_history_sha256"],
@@ -2373,7 +2473,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
     workspace = _execution_workspace(config_path, request.workspace)
     workspace_path = workspace.path.resolve()
 
-    from source.core.project_ledger import ProjectLedger
+    from source.core.project_ledger import ProjectLedger, project_ledger_state_dir
     from source.evidence.execution_evidence import ExecutionHistory, sequence_receipt
 
     results: list[dict[str, Any]] = []
@@ -2386,24 +2486,21 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
             declared.add(step.step_id)
     state_dir = _state_dir(config_path)
     history = ExecutionHistory(state_dir, workspace.name, request.commands[0].argv)
+    tracking_id = (
+        "job-request-" + hashlib.sha256(json.dumps(
+            [workspace.name, request.request_id], separators=(",", ":")
+        ).encode()).hexdigest()
+        if request.request_id else f"job-{history.execution_id}"
+    )
     if _is_ephemeral_client():
         ledger = None
-        effective_task_id = request.task_id or f"job-{history.execution_id}"
+        effective_task_id = request.task_id or tracking_id
     else:
-        ledger = ProjectLedger(state_dir, config_path=config_path)
-        for step in request.commands:
-            _validate_registered_mutation_contract(
-                config_path,
-                workspace,
-                step.argv,
-                intent=request.intent,
-                task_id=request.task_id,
-                ledger=ledger,
-            )
+        ledger = ProjectLedger(project_ledger_state_dir(config_path), config_path=config_path)
         effective_task_id = ledger.resolve_task_id(
             task_id=request.task_id,
             workspace=workspace.name,
-            fallback_id=f"job-{history.execution_id}",
+            fallback_id=tracking_id,
             title=f"Sequence in {workspace.name}: {' '.join(request.commands[0].argv[:4])}",
             intent=request.intent,
         )
@@ -2510,15 +2607,31 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
     }
 
     if request.requirement_id or (workspace.registered and request.task_id):
+        all_read_only = bool(results) and all(not (r.get("authority") or {}).get("mutation", True) for r in results)
         response["requirement_evaluation"] = aggregate["requirement_evaluation"] = _record_acceptance(
-            history, config_path, workspace, request, results, before, incomplete)
-        response["status"] = response["requirement_evaluation"]["status"]
+            history,
+            config_path,
+            workspace,
+            request,
+            results,
+            before,
+            incomplete,
+            read_only_step=all_read_only,
+        )
+        req_eval = response["requirement_evaluation"]
+        if req_eval.get("contract_applicable") is not False and not req_eval.get("investigative_step"):
+            response["status"] = req_eval["status"]
+    last_gate = results[-1]["authority"] if results else {"decision": "DENY"}
+    response["lifecycle_layers"] = _lifecycle_layers(last_gate, response, is_sequence=True)
     if history is not None:
         response["execution_history"] = history.finalize(
             state_dir,
             {**aggregate, "decisions": [r["authority"] for r in results],
              "task_id": effective_task_id, "requirement_id": request.requirement_id},
         )
+        for step_res in results:
+            if isinstance(step_res.get("authority"), dict):
+                step_res["authority"] = _compact_authority(step_res["authority"])
         if ledger is not None:
             ledger.record_execution(
                 task_id=effective_task_id,
@@ -2530,6 +2643,7 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
                 overall_evidence=aggregate.get("overall_evidence"),
                 evaluation_status=(aggregate.get("evaluation") or {}).get("status"),
                 requirement_status=(response.get("requirement_evaluation") or {}).get("status"),
+                requirement_evaluation=response.get("requirement_evaluation"),
                 receipt_path=response["execution_history"]["receipt_path"],
                 receipt_sha256=response["execution_history"]["receipt_sha256"],
                 event_history_sha256=response["execution_history"]["event_history_sha256"],

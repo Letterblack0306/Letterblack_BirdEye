@@ -8,7 +8,7 @@ const icons = {
   activity:'<path d="M3 12h4l3-7 4 14 3-7h4"/><circle cx="12" cy="12" r="10" stroke-opacity=".18"/>',
   database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/>',
   connections:'<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 11 10-5M7 13l10 5"/>',
-  settings:'<path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="#152029"/><circle cx="16" cy="12" r="2" fill="#152029"/><circle cx="11" cy="18" r="2" fill="#152029"/>',
+  settings:'<path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="#181818"/><circle cx="16" cy="12" r="2" fill="#181818"/><circle cx="11" cy="18" r="2" fill="#181818"/>',
   refresh:'<path d="M20 5v5h-5M4 19v-5h5"/><path d="M5.5 9A7 7 0 0 1 18.7 6.4L20 10M4 14l1.3 3.6A7 7 0 0 0 18.5 15"/>',
   menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
   search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
@@ -60,7 +60,20 @@ function short(s,len=94){s=String(s||'');return s.length>len?s.slice(0,len-1)+'�
 function bytes(n){if(n==null)return 'Not measured';return Number(n)>=1073741824?(n/1073741824).toFixed(2)+' GB':Number(n)>=1048576?(n/1048576).toFixed(1)+' MB':Number(n)>=1024?(n/1024).toFixed(1)+' KB':n+' B'}
 let toolCategorySelection='All';
 let model=null,view='overview',workspaceSelection='__birdeye__',receiptSelection=null,loadCounter=0,toastTimer=0;
+let sessionState={authenticated:false,auth_required:false,proxied:false,user:null};
 const customModules=new Map();
+const CORE_NAV_ITEMS=[
+  {id:'overview',label:'Overview',glyph:'overview'},
+  {id:'workspaces',label:'Workspaces',glyph:'workspaces'},
+  {id:'tools',label:'Tools',glyph:'tools'},
+  {id:'skills',label:'Skills',glyph:'skills'},
+  {id:'planning',label:'Planning',glyph:'activity'},
+  {id:'git',label:'Git',glyph:'git'},
+  {id:'execution',label:'Executions',glyph:'activity'},
+  {id:'data',label:'Data',glyph:'database'},
+  {id:'connections',label:'Connections',glyph:'connections'},
+  {id:'settings',label:'Configuration',glyph:'settings'}
+];
 const pages={
   overview:['Overview','SYSTEM OVERVIEW','Operational intelligence from the canonical local gateway.'],
   workspaces:['Workspace Intelligence','SOURCE & CONTEXT','Understand each workspace on its own terms, from live files and revision evidence.'],
@@ -81,11 +94,172 @@ function showToast(message){
   const t=$('toast');t.textContent=message;t.hidden=false;
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},4200);
 }
+function confirmInline(triggerBtn,confirmLabel,onConfirm){
+  if(!triggerBtn||!triggerBtn.parentNode||triggerBtn.dataset.confirming==='1')return;
+  triggerBtn.dataset.confirming='1';
+  const wrap=el('span','inline-confirm');
+  const go=el('button','danger-button',confirmLabel||'Confirm');go.type='button';
+  const cancel=el('button','secondary-button','Cancel');cancel.type='button';
+  const restore=()=>{
+    delete triggerBtn.dataset.confirming;
+    triggerBtn.hidden=false;
+    wrap.remove();
+  };
+  cancel.onclick=()=>{restore();triggerBtn.focus({preventScroll:true})};
+  go.onclick=async()=>{
+    go.disabled=true;cancel.disabled=true;
+    try{
+      await onConfirm();
+      if(wrap.isConnected)restore();
+    }catch(e){
+      restore();
+      throw e;
+    }
+  };
+  wrap.addEventListener('keydown',ev=>{
+    if(ev.key==='Escape'){ev.stopPropagation();restore();triggerBtn.focus({preventScroll:true})}
+  });
+  triggerBtn.hidden=true;
+  triggerBtn.after(wrap);
+  append(wrap,go,cancel);
+  cancel.focus({preventScroll:true});
+}
+function renderShellNav(){
+  const nav=$('shell-nav');if(!nav)return;
+  nav.replaceChildren();
+  const activeId=panelOpen?view:'overview';
+  for(const item of CORE_NAV_ITEMS){
+    const b=el('button','shell-nav-btn');b.type='button';b.dataset.navView=item.id;
+    if(item.id===activeId){b.classList.add('active');b.setAttribute('aria-current','page')}
+    append(b,icon(item.glyph),el('span','',item.label));
+    b.onclick=()=>selectView(item.id,b);
+    nav.append(b);
+  }
+  const extras=[...customModules.values()].sort((a,b)=>(Number(a.order||100)-Number(b.order||100))||String(a.name||a.id).localeCompare(String(b.name||b.id)));
+  if(extras.length){
+    const div=el('span','shell-nav-divider');div.setAttribute('aria-hidden','true');nav.append(div);
+    for(const mod of extras){
+      const b=el('button','shell-nav-btn');b.type='button';b.dataset.navView=mod.id;
+      if(mod.id===activeId){b.classList.add('active');b.setAttribute('aria-current','page')}
+      append(b,icon(mod.glyph||'activity'),el('span','',mod.name||mod.id));
+      b.onclick=()=>selectView(mod.id,b);
+      nav.append(b);
+    }
+  }
+}
+function updateAccountSlot(sess){
+  const slot=$('account-slot'),label=$('account-label');if(!slot||!label)return;
+  if(sess&&sess.authenticated&&sess.user){
+    const uname=sess.user.username||'Owner';
+    const role=sess.user.role?(' ('+sess.user.role+')'):'';
+    label.textContent=uname+role;
+    slot.hidden=false;
+  }else{
+    slot.hidden=true;
+    label.textContent='';
+  }
+}
+function showAuthGate(message){
+  const gate=$('auth-gate'),err=$('auth-gate-error'),app=$('app');
+  if(!gate)return;
+  if(err){err.hidden=!message;err.textContent=message||''}
+  gate.hidden=false;
+  if(app)app.inert=true;
+  const secret=$('auth-secret');if(secret)setTimeout(()=>secret.focus({preventScroll:true}),30);
+}
+function hideAuthGate(){
+  const gate=$('auth-gate'),err=$('auth-gate-error'),app=$('app');
+  if(err){err.hidden=true;err.textContent=''}
+  if(gate)gate.hidden=true;
+  if(app)app.inert=false;
+}
+function installAuthGate(){
+  const form=$('auth-gate-form'),err=$('auth-gate-error'),submit=$('auth-submit'),logoutBtn=$('logout-btn');
+  if(form){
+    form.onsubmit=async ev=>{
+      ev.preventDefault();
+      if(submit)submit.disabled=true;
+      if(err){err.hidden=true;err.textContent=''}
+      const username=($('auth-username')||{}).value||'';
+      const secret=($('auth-secret')||{}).value||'';
+      try{
+        const res=await fetch('/control/api/login',{
+          method:'POST',
+          cache:'no-store',
+          credentials:'same-origin',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({username:username.trim()||undefined,secret})
+        });
+        let data={};try{data=await res.json()}catch(_e){}
+        if(!res.ok||data.ok===false)throw new Error(data.error||'Sign in failed');
+        sessionState={authenticated:true,auth_required:sessionState.auth_required,proxied:sessionState.proxied,user:data.user||null};
+        if($('auth-secret'))$('auth-secret').value='';
+        updateAccountSlot(sessionState);
+        hideAuthGate();
+        showToast('Signed in'+(data.user&&data.user.username?' as '+data.user.username:''));
+        await loadControlModules();
+        await refresh();
+      }catch(e){
+        if(err){err.hidden=false;err.textContent=e.message||'Sign in failed'}
+      }finally{
+        if(submit)submit.disabled=false;
+      }
+    };
+  }
+  if(logoutBtn){
+    logoutBtn.onclick=async()=>{
+      logoutBtn.disabled=true;
+      try{
+        await fetch('/control/api/logout',{method:'POST',cache:'no-store',credentials:'same-origin'});
+      }catch(_e){}
+      finally{
+        logoutBtn.disabled=false;
+        sessionState={authenticated:false,auth_required:sessionState.auth_required,proxied:sessionState.proxied,user:null};
+        updateAccountSlot(sessionState);
+        if(panelOpen)closeFloatingPanel();
+        if(sessionState.auth_required){
+          showAuthGate('Signed out.');
+        }else{
+          showToast('Signed out');
+        }
+      }
+    };
+  }
+}
+async function checkSessionAndBoot(){
+  try{
+    const r=await fetch('/control/api/session',{cache:'no-store',credentials:'same-origin'});
+    if(r.ok){
+      const d=await r.json();
+      sessionState={authenticated:!!d.authenticated,auth_required:!!d.auth_required,proxied:!!d.proxied,user:d.user||null};
+    }
+  }catch(_e){}
+  updateAccountSlot(sessionState);
+  renderShellNav();
+  if(sessionState.auth_required&&!sessionState.authenticated){
+    showAuthGate('');
+    return;
+  }
+  hideAuthGate();
+  loadControlModules();
+  refresh();
+}
 async function get(url,opt){
   const r=await fetch(url,Object.assign({cache:'no-store',credentials:'same-origin'},opt||{}));
   let data;
   try{data=await r.json()}catch(e){throw new Error('Invalid gateway response (HTTP '+r.status+')')}
-  if(!r.ok||data.ok===false)throw new Error(data.error||data.message||'HTTP '+r.status);
+  const rawErr=String(data.error||data.message||'');
+  const isAuthErr=r.status===401||(r.status===403&&/local authorization|authentication required/i.test(rawErr));
+  if(isAuthErr&&sessionState.auth_required){
+    if(!sessionState.authenticated){
+      $('side-host').textContent='Sign in required';
+      $('checked-time').textContent='Awaiting sign-in';
+      showAuthGate('Sign in to access BirdEye Control Center.');
+      throw new Error('Sign in required');
+    }
+    throw new Error('Authenticated session was rejected by the running service. Restart the BirdEye service to load the updated proxy-auth fix.');
+  }
+  if(!r.ok||data.ok===false)throw new Error(rawErr||'HTTP '+r.status);
   return data;
 }
 function loadText(target){target.replaceChildren(append(el('div','loading-state'),el('span','loading-ring'),el('span','','Loading live evidence...')))}
@@ -161,7 +335,7 @@ function openFloatingPanel(next,origin){
     panelOrigin=origin;
   }
   panelOpen=true;view=next;content=$('panel-content');
-  panelCopy(next);error('');render();
+  panelCopy(next);error('');renderShellNav();render();
   $('panel-scroll').scrollTop=0;
   $('detail-layer').classList.add('visible');
   $('detail-panel').focus({preventScroll:true});
@@ -184,6 +358,7 @@ function closeFloatingPanel(){
     view='overview';content=$('content');
     $('crumb').textContent='Overview';
     closingPanel=false;panelOrigin=null;
+    renderShellNav();
     render();
     const focus=(toFocus&&toFocus.isConnected?toFocus:lastPanelFocus);
     if(focus&&focus.isConnected&&typeof focus.focus==='function')focus.focus({preventScroll:true});
@@ -194,7 +369,7 @@ function closeFloatingPanel(){
 function selectView(next,origin){
   if(!pages[next])return;
   if(next==='overview'){if(panelOpen)closeFloatingPanel();else{
-    view='overview';content=$('content');render();
+    view='overview';content=$('content');renderShellNav();render();
     if(location.hash!=='#overview')history.replaceState(null,'','#overview');
   }return}
   openFloatingPanel(next,origin);
@@ -232,7 +407,7 @@ async function refresh(){
     $('connection-state').classList.remove('offline');$('connection-state').classList.add('online');
     $('connection-state').replaceChildren(el('span','dot'),document.createTextNode(' Online'));
     $('checked-time').textContent='CHECKED '+new Date(model.observed_at).toLocaleTimeString();
-    $('side-host').textContent=model.host||'Local machine';
+    $('side-host').textContent=model.host||'Connected';
     $('footer-host').textContent=(model.host||'BirdEye')+' / '+model.tools.length+' tools';
     const deepLink=location.hash.slice(1);
     if(!panelOpen && pages[deepLink] && deepLink!=='overview'){
@@ -243,8 +418,9 @@ async function refresh(){
     $('connection-state').classList.remove('online');$('connection-state').classList.add('offline');
     $('connection-state').replaceChildren(el('span','dot'),document.createTextNode(' Unverified'));
     document.documentElement.classList.add('stale-data');
-    if(model)$('checked-time').textContent='STALE · last observation '+date(model.observed_at);
-    error(e.message);if(!model)empty(content,'Gateway unavailable','The existing service must respond before its state can be displayed.');
+    if(model){$('checked-time').textContent='STALE · '+date(model.observed_at);}
+    else{$('checked-time').textContent='Unavailable';if($('side-host').textContent==='Connecting…'||$('side-host').textContent==='Discovering host…')$('side-host').textContent='Offline';}
+    error(e.message);if(!model)empty(content,'Unable to load live state',e.message);
   }finally{refreshButtonState(false)}
 }
 function render(){
@@ -306,8 +482,7 @@ function capabilityNetwork(){
   const firstSide=Math.ceil(areas.length/2);
   const maxPerSide=Math.max(firstSide,areas.length-firstSide);
   if(maxPerSide>5){
-    section.style.minHeight=(maxPerSide*84+90)+'px';
-    section.style.height=(maxPerSide*84+90)+'px';
+    section.style.setProperty('--network-height',(maxPerSide*84+90)+'px');
   }
   // Ambient dot-grid interaction is bounded to the overview and stops on pointer exit.
   // CSS supplies the static treatment for touch devices and reduced-motion users.
@@ -866,6 +1041,7 @@ function settingsView(){
     if(!data.roots.length){
       p.body.append(note('No source roots are configured. Add a path above to begin indexing.'));
     }
+    const machineChoices=Array.isArray(data.machines)?data.machines:[];
     for(const item of data.roots){
       const card=el('details','config-card'),head=el('summary');
       append(head,icon('folder'),el('strong','',item.id),el('span','config-path',item.path),pill(item.enabled?'Enabled':'Disabled'));
@@ -874,18 +1050,55 @@ function settingsView(){
       const path=el('input','field');path.value=item.path;path.required=true;path.name='path';
       const excluded=el('textarea','field');excluded.value=(item.exclusions||[]).join('\n');excluded.rows=3;excluded.name='exclusions';
       append(form,fieldLabel('Workspace directory',path),fieldLabel('Excluded names or patterns · one per line',excluded));
+      const machineSel=el('select','field');machineSel.name='machine';
+      machineSel.add(new Option('Local / unassigned',''));
+      const seenMachines=new Set();
+      for(const m of machineChoices){
+        const mid=typeof m==='string'?m:(m&&m.id)||'';
+        if(!mid||seenMachines.has(mid))continue;
+        seenMachines.add(mid);
+        const mlabel=typeof m==='string'?m:((m.name?m.name+' ('+mid+')':mid));
+        machineSel.add(new Option(mlabel,mid));
+      }
+      if(item.machine&&!seenMachines.has(item.machine)){machineSel.add(new Option(item.machine,item.machine))}
+      machineSel.value=item.machine||'';
+      form.append(fieldLabel('Assigned machine',machineSel));
+      let permSel=null,extCheck=null;
+      if(item.class==='workspace'){
+        permSel=el('select','field');permSel.name='permission';
+        permSel.add(new Option('Read only','read_only'));
+        permSel.add(new Option('Allow local commands and writes (trusted clients only)','write_allowed'));
+        permSel.value=item.permission||'read_only';
+        form.append(fieldLabel('Workspace permission',permSel));
+      }
       const checks=el('div','config-checks'),inputs={};
       for(const [key,label] of [['enabled','Participate in discovery'],['index','Index files'],['git','Inspect Git state']]){
         const check=el('input');check.type='checkbox';check.checked=!!item[key];check.name=key;inputs[key]=check;
         const lab=el('label','check-label');append(lab,check,document.createTextNode(label));checks.append(lab);
       }
+      if(item.class==='workspace'){
+        extCheck=el('input');extCheck.type='checkbox';extCheck.checked=!!item.allow_external_paths;extCheck.name='allow_external_paths';
+        const extLab=el('label','check-label');append(extLab,extCheck,document.createTextNode('Allow external paths outside root'));
+        checks.append(extLab);
+      }
       const actions=el('div','form-actions'),save=el('button','primary-button','Save changes'),reset=el('button','secondary-button','Reset');
       save.type='submit';reset.type='reset';const status=el('span','helper-text');status.setAttribute('role','status');
       append(actions,save,reset,status);append(form,checks,actions);
-      form.onreset=e=>{e.preventDefault();path.value=item.path;excluded.value=(item.exclusions||[]).join('\n');for(const k of Object.keys(inputs))inputs[k].checked=!!item[k];status.textContent='Changes reset';};
+      form.onreset=e=>{
+        e.preventDefault();
+        path.value=item.path;
+        excluded.value=(item.exclusions||[]).join('\n');
+        machineSel.value=item.machine||'';
+        if(permSel)permSel.value=item.permission||'read_only';
+        if(extCheck)extCheck.checked=!!item.allow_external_paths;
+        for(const k of Object.keys(inputs))inputs[k].checked=!!item[k];
+        status.textContent='Changes reset';
+      };
       form.onsubmit=async e=>{
         e.preventDefault();save.disabled=true;status.textContent='Saving…';
-        const patch={path:path.value.trim(),exclusions:excluded.value.split('\n').map(x=>x.trim()).filter(Boolean)};
+        const patch={path:path.value.trim(),exclusions:excluded.value.split('\n').map(x=>x.trim()).filter(Boolean),machine:machineSel.value||null};
+        if(permSel)patch.permission=permSel.value;
+        if(extCheck)patch.allow_external_paths=extCheck.checked;
         for(const k of Object.keys(inputs))patch[k]=inputs[k].checked;
         try{
           const result=await get('/control/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,patch,revision})});
@@ -996,29 +1209,90 @@ function registryManager(mode){
       registered.body.replaceChildren();
       const list=mode==='roots'?state.roots.map(r=>({id:r.id,path:r.class==='workspace'?r.class+' / '+r.permission:r.class,action:'remove_root'})):
         mode==='sources'?state.roots.flatMap(r=>(r.sources||[]).map(x=>({id:x.id,path:r.id+' / '+x.path,root_id:r.id,action:'remove_source'}))):
-        state.connections.map(x=>({id:x.id,path:x.user+'@'+x.host+':'+x.port+' / '+x.workspace,action:'remove_connection'}));
+        state.connections.map(x=>({id:x.id,path:x.user+'@'+x.host+':'+x.port+' / '+(x.workspace||x.default_workspace||''),action:'remove_connection',raw:x}));
       if(!list.length){registered.body.append(el('p','helper-text','No entries registered.'));return;}
       for(const item of list){
         const holder=el('div','registry-entry');
         const info=el('div','registry-info');
         append(info,el('strong','',item.id),el('small','',short(item.path,104)));
+        const actionsWrap=el('div','registry-entry-actions');
+        if(mode==='connections'&&item.raw){
+          const editBtn=el('button','secondary-button','Edit');editBtn.type='button';
+          editBtn.setAttribute('aria-label','Edit '+item.id);
+          let editorEl=null;
+          editBtn.onclick=()=>{
+            if(editorEl){editorEl.remove();editorEl=null;holder.classList.remove('has-editor');editBtn.textContent='Edit';return;}
+            const x=item.raw;
+            const ef=el('form','config-form registry-edit-form');
+            const efHost=el('input','field');efHost.type='text';efHost.required=true;efHost.value=x.host||'';
+            const efExpected=el('input','field');efExpected.type='text';efExpected.required=true;efExpected.value=x.expected_hostname||'';
+            const efUser=el('input','field');efUser.type='text';efUser.required=true;efUser.value=x.user||'';
+            const efPort=el('input','field');efPort.type='number';efPort.required=true;efPort.min='1';efPort.max='65535';efPort.value=String(x.port||22);
+            const efKey=el('input','field');efKey.type='text';efKey.placeholder='Leave blank to keep existing key path';
+            const efWs=el('input','field');efWs.type='text';efWs.required=true;efWs.value=x.workspace||x.default_workspace||'';
+            const efRoot=el('input','field');efRoot.type='text';efRoot.placeholder='Optional (defaults to workspace path)';efRoot.value=x.birdeye_root||'';
+            const efStatus=el('span','helper-text');efStatus.setAttribute('role','status');
+            const efSave=el('button','primary-button','Save target');efSave.type='submit';
+            const efCancel=el('button','secondary-button','Cancel');efCancel.type='button';
+            efCancel.onclick=()=>{ef.remove();editorEl=null;holder.classList.remove('has-editor');editBtn.textContent='Edit';};
+            const efActions=el('div','form-actions');append(efActions,efSave,efCancel,efStatus);
+            append(ef,
+              fieldLabel('Host/IP address',efHost),
+              fieldLabel('Verified machine hostname',efExpected),
+              fieldLabel('SSH user',efUser),
+              fieldLabel('SSH port',efPort),
+              fieldLabel('Private-key path (leave blank to keep current)',efKey),
+              fieldLabel('Workspace path on remote PC',efWs),
+              fieldLabel('BirdEye root path (optional)',efRoot),
+              efActions
+            );
+            ef.onsubmit=async ev=>{
+              ev.preventDefault();efSave.disabled=true;efStatus.textContent='Saving…';
+              const payload={
+                action:'update_connection',
+                id:item.id,
+                revision:state.revision,
+                host:efHost.value.trim(),
+                expected_hostname:efExpected.value.trim(),
+                user:efUser.value.trim(),
+                port:Number(efPort.value),
+                workspace:efWs.value.trim(),
+                birdeye_root:efRoot.value.trim()||efWs.value.trim()
+              };
+              if(efKey.value.trim())payload.identity_file=efKey.value.trim();
+              try{
+                const result=await registryWrite(payload);
+                state.revision=result.revision;
+                Object.assign(x,{host:payload.host,expected_hostname:payload.expected_hostname,user:payload.user,port:payload.port,workspace:payload.workspace,default_workspace:payload.workspace,birdeye_root:payload.birdeye_root});
+                if(payload.identity_file)x.identity_file=payload.identity_file;
+                entries();
+                showToast(result.live_refreshed?'Updated '+item.id+' (live)':'Updated '+item.id+'; restart to apply');
+              }catch(e){efStatus.textContent=e.message;error(e.message)}
+              finally{efSave.disabled=false;}
+            };
+            editorEl=ef;holder.classList.add('has-editor');holder.append(ef);editBtn.textContent='Close';
+          };
+          actionsWrap.append(editBtn);
+        }
         const remove=el('button','secondary-button','Remove');remove.type='button';
         remove.setAttribute('aria-label','Remove '+item.id);
-        remove.onclick=async()=>{
-          if(!confirm('Remove '+item.id+' from BirdEye configuration? Files and SSH keys will not be deleted.'))return;
-          remove.disabled=true;
-          try{
-            const payload={action:item.action,id:item.id,revision:state.revision};
-            if(item.root_id)payload.root_id=item.root_id;
-            const result=await registryWrite(payload);
-            state.revision=result.revision;
-            if(mode==='roots')state.roots=state.roots.filter(x=>x.id!==item.id);
-            else if(mode==='sources'){const root=state.roots.find(x=>x.id===item.root_id);if(root)root.sources=(root.sources||[]).filter(x=>x.id!==item.id);}
-            else state.connections=state.connections.filter(x=>x.id!==item.id);
-            entries();showToast(result.live_refreshed?'Removed '+item.id+' and refreshed EYES':'Removed '+item.id+' from registry; restart required');
-          }catch(e){error(e.message);remove.disabled=false;}
+        remove.onclick=()=>{
+          confirmInline(remove,'Confirm remove',async()=>{
+            remove.disabled=true;
+            try{
+              const payload={action:item.action,id:item.id,revision:state.revision};
+              if(item.root_id)payload.root_id=item.root_id;
+              const result=await registryWrite(payload);
+              state.revision=result.revision;
+              if(mode==='roots')state.roots=state.roots.filter(x=>x.id!==item.id);
+              else if(mode==='sources'){const root=state.roots.find(x=>x.id===item.root_id);if(root)root.sources=(root.sources||[]).filter(x=>x.id!==item.id);}
+              else state.connections=state.connections.filter(x=>x.id!==item.id);
+              entries();showToast(result.live_refreshed?'Removed '+item.id+' and refreshed EYES':'Removed '+item.id+' from registry; restart required');
+            }catch(e){error(e.message);remove.disabled=false;}
+          });
         };
-        append(holder,info,remove);registered.body.append(holder);
+        actionsWrap.append(remove);
+        append(holder,info,actionsWrap);registered.body.append(holder);
       }
     }
     entries();
@@ -1032,7 +1306,7 @@ function registryManager(mode){
         const result=await registryWrite(payload);state.revision=result.revision;
         if(mode==='roots')state.roots.push({id:payload.id,class:payload.class,permission:payload.permission,sources:[]});
         else if(mode==='sources'){const root=state.roots.find(r=>r.id===payload.root_id);if(root)root.sources.push({id:payload.id,path:payload.path});}
-        else state.connections.push({id:payload.id,user:payload.user,host:payload.host,port:payload.port,workspace:payload.workspace});
+        else state.connections.push({id:payload.id,user:payload.user,host:payload.host,port:payload.port,expected_hostname:payload.expected_hostname,identity_file:payload.identity_file,workspace:payload.workspace,default_workspace:payload.workspace,birdeye_root:payload.workspace});
         const msg=result.live_refreshed?'Saved, verified, and live-refreshed in EYES':'Saved and verified. Restart BirdEye to apply.';
         status.textContent=msg;
         form.reset();entries();showToast('Registered '+payload.id+(result.live_refreshed?' (live)':' (restart required)'));
@@ -1183,7 +1457,7 @@ function gitView(options={}){
   if(embedded)host.append(layout,remote.outer); // Workspace: inspect local graph before remote work.
   else host.append(remote.outer,layout); // Full history: show issues and PRs before the long graph.
   let selectedSha='',shownRows=[],initialToken=loadCounter,query='';
-  const palette=['#9de6c2','#a9b8f3','#f1d094','#d3a4e2','#8bd0e6','#edaa9c','#b8cb96','#d6bab0'];
+  const palette=['#9de6c2','#b8b8b8','#f1d094','#c2c2c2','#a6a6a6','#edaa9c','#b8cb96','#d6bab0'];
   function graphLayout(commits){
     const active=[];
     const out=[];
@@ -1287,7 +1561,7 @@ function gitView(options={}){
       const circle=document.createElementNS(xmlns,'circle');
       circle.setAttribute('cx',String(xFor(c)));circle.setAttribute('cy',String((i+.5)*rowHeight));
       circle.setAttribute('r',c.is_head?'7':'5');
-      circle.setAttribute('fill',c.is_head?'#dcefe5':'#172127');
+      circle.setAttribute('fill',c.is_head?'#e6e6e6':'#1c1c1c');
       circle.setAttribute('stroke',palette[c.lane%palette.length]);
       circle.setAttribute('stroke-width',c.is_head?'3':'2');
       svg.append(circle);
@@ -1415,7 +1689,7 @@ function installAppControls(){
 }
 function initBirdEyeShell(){
   window.BirdEyeShell={
-    ui:{el,append,mono,pill,panel,row,empty,fmt,date,short,bytes,note,fieldLabel,loadText,showToast,error,icon},
+    ui:{el,append,mono,pill,panel,row,empty,fmt,date,short,bytes,note,fieldLabel,loadText,showToast,error,icon,confirmInline},
     api:{
       get:(url)=>get(url),
       post:(url,body)=>get(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})
@@ -1431,6 +1705,7 @@ function initBirdEyeShell(){
       if(!mod||!mod.id)return;
       customModules.set(mod.id,mod);
       pages[mod.id]=[mod.name||mod.id,mod.eyebrow||'MODULE',mod.subtitle||''];
+      renderShellNav();
       if(model){
         const deepLink=location.hash.slice(1);
         if(!panelOpen&&deepLink===mod.id)openFloatingPanel(mod.id);
@@ -1444,7 +1719,7 @@ async function loadControlModules(){
     const manifest=await get('/control/api/modules');
     const items=Array.isArray(manifest.modules)?manifest.modules:[];
     await Promise.all(items.map(mod=>new Promise(resolve=>{
-      const src=mod.scriptUrl||(mod.script?'/control/modules/'+encodeURIComponent(mod.script):'');
+      const src=mod.scriptUrl||(mod.script?'/control/modules/'+encodeURIComponent(mod.script)+'?v=polish-20261221':'');
       if(src){
         const script=document.createElement('script');
         script.src=src;
@@ -1458,14 +1733,15 @@ async function loadControlModules(){
     })));
     if(model && view==='overview' && !panelOpen)render();
   }catch(e){
-    error('Control modules discovery unavailable: '+e.message);
+    if(!/Sign in required|Restart the BirdEye service/i.test(e.message||''))error('Module list unavailable: '+e.message);
   }
 }
 initBirdEyeShell();
 document.querySelectorAll('[data-icon]').forEach(x=>x.append(icon(x.dataset.icon)));
 installFloatingPanel();
 installAppControls();
+installAuthGate();
 $('refresh').onclick=refresh;
-const requested=location.hash.replace('#','');if(pages[requested])selectView(requested);else selectView('overview');
-loadControlModules();
-refresh();
+renderShellNav();
+const requested=location.hash.replace('#','');if(pages[requested]&&requested!=='overview')selectView(requested);else selectView('overview');
+checkSessionAndBoot();

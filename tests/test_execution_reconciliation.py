@@ -80,7 +80,11 @@ def test_verified_sequence(local_workspace):
     result = invoke(PROBE, PROBE)
     assert all(s["reconciliation"]["performed"] for s in result["commands"])
     assert result["status"] == "NOT WORKING" and result["sequence_status"] == "completed"
-    assert receipt(result)["overall_evidence"] == "PROVEN"
+    saved = receipt(result)
+    assert saved["overall_evidence"] == "PROVEN"
+    assert saved["steps"][0]["stdout"] == result["commands"][0]["stdout"]
+    assert saved["steps"][0]["stderr"] == result["commands"][0]["stderr"]
+    assert saved["steps"][0]["stdout_truncated"] is False
 
 @pytest.mark.parametrize("invalid", [{}, {"evidence_status": "VERIFIED"},
     {"evidence_status": "VERIFIED", "execution_evidence_sha256": "0" * 64},
@@ -113,6 +117,86 @@ def test_independent_observation_rejects_mismatch(local_workspace, monkeypatch, 
     assert result["evaluation"]["status"] == "UNVERIFIED"
     assert not result["commands"][0]["reconciliation"]["performed"]
     assert receipt(result)["overall_evidence"] == "UNVERIFIED"
+
+
+def test_execution_tracking_task_ignores_caller_requirement_binding(local_workspace):
+    root, cfg = local_workspace
+    init(root)
+    state_dir = cfg.parent / "state"
+    ledger = __import__("source.core.project_ledger", fromlist=["ProjectLedger"]).ProjectLedger(
+        state_dir, config_path=cfg
+    )
+    ledger.record_task(task_id="tracking-no-contract", title="Diagnostic run", workspace="project")
+
+    snapshot = evidence.task_snapshot(
+        cfg, state_dir, root, "project", "tracking-no-contract", "caller-invented-requirement"
+    )
+
+    assert snapshot["contract_applicable"] is False
+    assert snapshot["reason"] == "No acceptance contract is registered for this execution-tracking task"
+
+
+def test_receipt_persists_stdout_stderr_and_truncation_disclosure(local_workspace):
+    root, _ = local_workspace
+    init(root)
+    command = [
+        sys.executable, "-c",
+        "import sys; print('stdout-marker'); print('stderr-marker', file=sys.stderr)",
+    ]
+    result = invoke(command, sequence=False)
+    saved = receipt(result)
+
+    assert "stdout-marker" in saved["stdout"]
+    assert "stderr-marker" in saved["stderr"]
+    assert saved["stdout_truncated"] is False
+    assert saved["stderr_truncated"] is False
+    assert saved["stdout_chars"] == len(saved["stdout"])
+    assert saved["stderr_chars"] == len(saved["stderr"])
+
+
+def test_receipt_discloses_truncated_output(local_workspace):
+    root, _ = local_workspace
+    init(root)
+    command = [sys.executable, "-c", f"print('x' * {bridge.MAX_OUTPUT_CHARS + 50})"]
+    result = invoke(command, sequence=False)
+    saved = receipt(result)
+
+    assert saved["stdout_truncated"] is True
+    assert saved["stdout_chars"] == bridge.MAX_OUTPUT_CHARS + 51
+    assert "...[truncated" in saved["stdout"]
+
+
+def test_execution_tracking_task_with_caller_requirement_is_not_applicable(local_workspace):
+    from types import SimpleNamespace
+    from source.core.project_ledger import ProjectLedger, project_ledger_state_dir
+
+    root, cfg = local_workspace
+    init(root)
+    state_dir = project_ledger_state_dir(cfg)
+    ledger = ProjectLedger(state_dir, config_path=cfg)
+    ledger.record_task(task_id="tracking-caller-requirement", title="Diagnostic run", workspace="project")
+    snapshot = evidence.task_snapshot(
+        cfg, state_dir, root, "project", "tracking-caller-requirement", "caller-invented-requirement"
+    )
+
+    result = evidence.task_summary(
+        SimpleNamespace(execution_id="tracking-execution"),
+        SimpleNamespace(task_id="tracking-caller-requirement", requirement_id="caller-invented-requirement"),
+        [{"evaluation": {"evaluation_id": "tracking-execution:1", "status": "PASS"}}],
+        snapshot,
+        snapshot,
+    )
+
+    assert result["status"] == "NOT_APPLICABLE"
+    assert result["contract_applicable"] is False
+    assert result["requirements"] == []
+    assert ledger.status(task_id="tracking-caller-requirement")["open_owed_count"] == 0
+
+    live = bird.invoke("workspace_run", {"workspace": "project", "task_id": "tracking-caller-requirement",
+        "requirement_id": "caller-invented-requirement", "argv": PROBE})
+    assert live["exit_code"] == 0
+    assert live["requirement_evaluation"]["status"] == "NOT_APPLICABLE"
+    assert ledger.status(task_id="tracking-caller-requirement")["open_owed_count"] == 0
 
 
 def test_failed_command_not_masked_when_continuing(local_workspace):
@@ -154,8 +238,9 @@ def test_non_repository_has_no_diff_proof(local_workspace):
 
 @pytest.mark.parametrize("sequence", [True, False])
 def test_exit_zero_does_not_complete_named_requirement(local_workspace, sequence):
-    root, _ = local_workspace
+    root, cfg = local_workspace
     init(root)
+    approve_fixture(root, cfg)
     result = invoke([sys.executable, "-c", "pass"], sequence=sequence)
     assert not (root / "expected").exists()
     assert receipt(result)["requirement_evaluation"]["requirements"][0]["audit_finding"] == "UNVERIFIED"
@@ -349,7 +434,9 @@ def test_caller_cannot_approve(local_workspace, sequence, attack):
         with ledger._connect() as db:
             db.execute("UPDATE tasks SET requirements_json='[]'")
     elif attack == "resubmit":
-        approve_fixture(root, cfg, pin=False)
+        # A changed contract creates a new event and cannot reuse the old signature.
+        approve_fixture(root, cfg, pin=False, path="changed-effect")
+        assert ledger.status(task_id="LET-113")["events"][-1]["event_id"] != row["event_id"]
     else:
         attacker = Ed25519PrivateKey.generate()
         fake = {"task_contract_sha256": {"LET-113": digest}}
@@ -362,6 +449,20 @@ def test_caller_cannot_approve(local_workspace, sequence, attack):
     result = invoke(WRITE, sequence=sequence)
     assert result["status"] == "NOT WORKING"
     assert receipt(result)["requirement_evaluation"]["status"] == "NOT WORKING"
+
+
+@pytest.mark.parametrize("sequence", [False, True])
+def test_exact_signed_contract_replay_keeps_original_event(local_workspace, sequence):
+    root, cfg = local_workspace
+    init(root)
+    ledger = approve_fixture(root, cfg)
+    event = ledger.status(task_id="LET-113")["events"][0]
+    approve_fixture(root, cfg, pin=False)
+    events = ledger.status(task_id="LET-113")["events"]
+    assert [row["event_id"] for row in events] == [event["event_id"]]
+    result = invoke(WRITE, sequence=sequence)
+    assert result["status"] == "WORKING"
+    assert receipt(result)["requirement_evaluation"]["status"] == "WORKING"
 
 
 @pytest.mark.parametrize("sequence", [False, True])
@@ -610,3 +711,18 @@ def test_circuit_recovery_retries_original_task_to_working(local_workspace, sequ
     assert task["completion_gate"]["status"] == "WORKING"
     assert receipt(retried)["requirement_evaluation"] == task
     assert "project:deliver" not in circuit_state(cfg)
+
+
+def test_receipt_hashes_preexisting_dirty_file(local_workspace):
+    root, _ = local_workspace
+    init(root)
+    path = root / "config.json"
+    path.write_bytes(b"original")
+    subprocess.run(["git", "add", "config.json"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=BirdEye", "-c", "user.email=test@example.invalid", "commit", "-qm", "config"], cwd=root, check=True)
+    path.write_bytes(b"already dirty")
+    result = invoke([sys.executable, "-c", "open('config.json','wb').write(b'corrected')"], sequence=False)
+    saved = receipt(result)
+    assert saved["before"]["dirty_file_sha256"]["config.json"] == hashlib.sha256(b"already dirty").hexdigest()
+    assert saved["after"]["dirty_file_sha256"]["config.json"] == hashlib.sha256(b"corrected").hexdigest()
+    assert result["reconciliation"]["performed"] is True

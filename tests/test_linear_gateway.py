@@ -47,5 +47,27 @@ class LinearGatewayTests(unittest.TestCase):
             self.assertEqual(mcp_server.invoke("linear_update_issue",{"id":"LET-41","title":"Test"})["error"],"LINEAR_TEAM_DENIED")
             mock_call.assert_not_called()
 
+    def test_rate_limit_does_not_retry_mutation_or_long_wait(self):
+        import urllib.error
+        for query, delay in [("mutation { x }", "1"), ("query { x }", "60")]:
+            error = urllib.error.HTTPError(linear_gateway.API, 429, "rate limited", {"Retry-After": delay}, None)
+            with patch.object(linear_gateway, "_key", return_value="test"), patch.object(linear_gateway.urllib.request, "urlopen", side_effect=error) as call, patch("time.sleep") as sleep:
+                self.assertEqual(linear_gateway._request(query, {})["error"], "LINEAR_RATE_LIMITED")
+                self.assertEqual(call.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_oversized_response_rejected(self):
+        from unittest.mock import MagicMock
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b" " * 1000001
+        with patch.object(linear_gateway, "_key", return_value="test"), patch.object(linear_gateway.urllib.request, "urlopen", return_value=response):
+            self.assertEqual(linear_gateway._request("query { x }", {})["error"], "LINEAR_INVALID_RESPONSE")
+
+    def test_mutation_requires_boolean_success_and_issue_identity(self):
+        for op in ("issueCreate", "issueUpdate"):
+            for payload in (None, [], {"success":"true"}, {"success":True}, {"success":True,"issue":{"id":""}}):
+                self.assertFalse(linear_gateway._validate_mutation({"ok":True,"data":{op:payload}}, op)["ok"])
+            self.assertTrue(linear_gateway._validate_mutation({"ok":True,"data":{op:{"success":True,"issue":{"id":"test-id"}}}}, op)["ok"])
+
 if __name__=="__main__":
     unittest.main()

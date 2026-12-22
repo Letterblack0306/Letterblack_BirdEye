@@ -196,6 +196,26 @@ def _capture_diff_state(root: Path) -> dict[str, Any]:
         except OSError:
             untracked.append({"path": path, "sha256": "UNREADABLE"})
     incomplete = truncated or any(item["sha256"] in {"UNREADABLE", "TOO_LARGE"} for item in untracked)
+    # Observe dirty regular files without following symlinks or escaping the root.
+    dirty_hashes = {}
+    paths = _required_git(root, "diff", "--name-only", "-z", "HEAD").split("\0")
+    paths = sorted(set(filter(None, paths)) | {item["path"] for item in untracked})
+    budget = 16 * 1024 * 1024
+    for rel in paths[:_MAX_UNTRACKED_FILES]:
+        path = root / rel
+        try:
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+                dirty_hashes[rel] = "UNSUPPORTED_PATH"
+            elif not path.exists():
+                dirty_hashes[rel] = "ABSENT"
+            elif not path.is_file() or path.stat().st_size > min(budget, _MAX_UNTRACKED_FILE_BYTES):
+                dirty_hashes[rel] = "NOT_CAPTURED"
+            else:
+                data = path.read_bytes()
+                budget -= len(data)
+                dirty_hashes[rel] = _sha256(data)
+        except OSError:
+            dirty_hashes[rel] = "UNREADABLE"
     canonical = {
         "head": head.strip(),
         "unstaged_patch_sha256": _sha256_text(unstaged),
@@ -210,6 +230,8 @@ def _capture_diff_state(root: Path) -> dict[str, Any]:
         "head": canonical["head"],
         "branch": branch_out.strip() or None,
         "changed_paths": _changed_paths(root),
+        "dirty_file_sha256": dirty_hashes,
+        "dirty_file_hashes_truncated": len(paths) > _MAX_UNTRACKED_FILES,
         "unstaged_patch_sha256": canonical["unstaged_patch_sha256"],
         "staged_patch_sha256": canonical["staged_patch_sha256"],
         "untracked_count": len(canonical["untracked"]),
@@ -277,8 +299,8 @@ def build_execution_receipt(
         "started_at": started_at,
         "completed_at": completed_at,
         "elapsed_seconds": elapsed_seconds,
-        "before": {k: before.get(k) for k in ("head", "branch", "diff_state_sha256")},
-        "after": {k: after.get(k) for k in ("head", "branch", "diff_state_sha256")},
+        "before": {k: before.get(k) for k in ("head", "branch", "diff_state_sha256", "dirty_file_sha256", "dirty_file_hashes_truncated")},
+        "after": {k: after.get(k) for k in ("head", "branch", "diff_state_sha256", "dirty_file_sha256", "dirty_file_hashes_truncated")},
         "workspace_changed_by_command": changed_by_command,
         "command_introduced_paths": introduced,
         "command_removed_paths": removed,
@@ -445,11 +467,11 @@ def evaluate_execution(root: Path, result: dict[str, Any], *, evaluation_id: str
                 and evidence["stdout_sha256"] == _sha256_text(stdout)
                 and evidence["stderr_sha256"] == _sha256_text(stderr)
                 and before_state.get("verified") is True
-                and all(before[key] == before_state[key] for key in ("head", "branch", "diff_state_sha256"))
+                and all(before[key] == before_state.get(key) for key in ("head", "branch", "diff_state_sha256", "dirty_file_sha256", "dirty_file_hashes_truncated"))
                 and observed.get("verified") is True and observed.get("is_repository") is True
                 and not observed.get("error") and not observed.get("untracked_truncated")
                 and all(state.get("head") and state.get("diff_state_sha256") for state in (before, after))
-                and all(after[key] == observed[key] for key in ("head", "branch", "diff_state_sha256"))
+                and all(after[key] == observed.get(key) for key in ("head", "branch", "diff_state_sha256", "dirty_file_sha256", "dirty_file_hashes_truncated"))
                 and evidence["workspace_changed_by_command"] is (
                     before["diff_state_sha256"] != after["diff_state_sha256"]
                     or set(before_state["changed_paths"]) != set(observed["changed_paths"]))
@@ -478,19 +500,75 @@ def evaluate_execution(root: Path, result: dict[str, Any], *, evaluation_id: str
     })
 
 
+def _read_ledger_task_mode(state: Path, task_id: str) -> tuple[bool, str | None, list[str]]:
+    """Read-only lookup of whether a ledger task is a contract or execution-tracking task."""
+    from contextlib import closing
+
+    db_path = state / "project_ledger.sqlite3"
+    if not db_path.is_file():
+        return False, None, []
+    try:
+        uri = db_path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "SELECT owner, requirements_json, evidence_json FROM tasks WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+    except (OSError, sqlite3.Error, ValueError):
+        return False, None, []
+    if row is None:
+        return False, None, []
+    try:
+        requirements = json.loads(str(row["requirements_json"] or "[]"))
+        evidence = json.loads(str(row["evidence_json"] or "{}"))
+    except (TypeError, ValueError):
+        return True, "contract", []
+    if not isinstance(requirements, list):
+        requirements = []
+    if not isinstance(evidence, dict):
+        evidence = {}
+    is_contract = (
+        evidence.get("task_mode") == "contract"
+        or bool(requirements)
+        or "acceptance" in evidence
+        or bool(row["owner"])
+    )
+    req_ids = [r for r in requirements if isinstance(r, str) and r.strip()]
+    return True, ("contract" if is_contract else "execution_tracking"), req_ids
+
+
 def task_snapshot(config: Path, state: Path, root: Path, workspace: str,
-                  task_id: str | None, requirement_id: str | None) -> dict[str, Any]:
+                  task_id: str | None, requirement_id: str | None, *, allow_completed: bool = False) -> dict[str, Any]:
     """Only owner-pinned ledger events may define expected effects."""
     from source.core.project_ledger import ProjectLedger
 
     if not task_id:
         return {"reason": "No task ID"}
+    found_task, task_mode, task_requirements = _read_ledger_task_mode(state, task_id)
+    if found_task and task_mode == "execution_tracking":
+        return {
+            "contract_applicable": False,
+            "reason": "No acceptance contract is registered for this execution-tracking task",
+        }
     try:
-        policy = json.loads(config.with_name("governance.json").read_text(encoding="utf-8-sig"))
-        signature = policy["task_owner_signatures"][task_id]
+        gov_path = config.with_name("governance.json")
+        if not gov_path.is_file():
+            return {
+                "reason": "No governance policy file available for task owner approval",
+                "contract_state": "unsigned",
+                "task_requirements": task_requirements,
+            }
+        policy = json.loads(gov_path.read_text(encoding="utf-8-sig"))
+        signatures = policy.get("task_owner_signatures") if isinstance(policy, dict) else None
+        signature = signatures.get(task_id) if isinstance(signatures, dict) else None
         if not isinstance(signature, str) or len(signature) != 128:
-            return {"reason": "Invalid owner approval"}
-        contract = ProjectLedger.approved_task(state, task_id, workspace, signature)
+            return {
+                "reason": "No owner approval signature registered for task",
+                "contract_state": "unsigned",
+                "task_requirements": task_requirements,
+            }
+        contract = ProjectLedger.approved_task(state, task_id, workspace, signature, allow_completed=allow_completed)
         checks = contract["acceptance"]
         ids = contract["requirements"]
         if (not isinstance(ids, list) or not ids or any(not isinstance(k, str) or not k.strip() for k in ids)
@@ -572,6 +650,15 @@ def task_summary(history, request, steps, before, after):
                "task_closed": False,
                "failed_command_ids": [ev["evaluation_id"] for ev in commands if ev["status"] == "FAIL"]}
     if not contract or contract != after.get("contract"):
+        if before.get("contract_applicable") is False:
+            return {
+                **context,
+                "status": "NOT_APPLICABLE",
+                "contract_applicable": False,
+                "reason": before.get("reason", "No acceptance contract registered"),
+                "outcomes": {},
+                "requirements": [],
+            }
         reason = before.get("reason", "Contract changed during execution")
         ids = contract["requirements"] if contract else ([request.requirement_id] if request.requirement_id else [])
         return {**context, "status": "NOT WORKING", "reason": reason,
@@ -675,7 +762,8 @@ def sequence_receipt(results: list[dict[str, Any]]) -> dict[str, Any]:
     evaluations = [step["evaluation"] for step in results]
     summary = completion_summary(evaluations, None)
     steps = [{key: step[key] for key in (
-        "index", "step_id", "execution_evidence", "evaluation", "reconciliation", "exit_code", "timed_out"
+        "index", "step_id", "execution_evidence", "evaluation", "reconciliation", "exit_code", "timed_out",
+        "stdout", "stderr", "stdout_chars", "stderr_chars", "stdout_truncated", "stderr_truncated"
     )} for step in results]
     verified = bool(steps) and all(step["reconciliation"]["performed"] for step in steps)
     failed = next((s for s in results if s["timed_out"] or s["exit_code"] != 0), None)

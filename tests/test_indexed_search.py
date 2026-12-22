@@ -276,3 +276,41 @@ def test_disabled_root_is_not_searched_by_live_fallback(tmp_path, monkeypatch):
     assert result["search_completed"] is True
     assert result["result_count"] == 0
     assert result["outcome"] == "scope_empty"
+
+
+def test_concurrent_last_search_writers_use_distinct_temporary_files(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    target = tmp_path / "last_search.json"
+    barrier = Barrier(2)
+    original_replace = Path.replace
+
+    def concurrent_replace(self, destination):
+        barrier.wait(timeout=5)
+        return original_replace(self, destination)
+
+    monkeypatch.setattr(Path, "replace", concurrent_replace)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda i: agent.write_json(target, {"writer": i}), (1, 2)))
+    assert json.loads(target.read_text())["writer"] in (1, 2)
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_search_failure_is_not_reported_as_success(tmp_path, monkeypatch):
+    from source.mcp.mcp_server import _add_contract_receipt
+    _use_database(tmp_path, monkeypatch)
+    context = _context(tmp_path)
+    original_write = agent.write_json
+
+    def fail_last_search(path, value):
+        if path == agent.LAST_SEARCH_PATH:
+            raise OSError("isolated last-search write failure")
+        return original_write(path, value)
+
+    monkeypatch.setattr(agent, "write_json", fail_last_search)
+    result = _add_contract_receipt(agent.search_workspace(context, "needle"))
+    assert result["ok"] is False
+    assert result["search_completed"] is False
+    assert result["status"] == "NOT WORKING"
+    assert "isolated last-search write failure" in result["error"]

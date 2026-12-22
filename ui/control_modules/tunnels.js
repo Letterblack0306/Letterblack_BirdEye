@@ -74,7 +74,7 @@
           urlIn.placeholder = "http://127.0.0.1:8766/mcp";
           const bindActions = el("div", "form-actions");
           const saveUrlBtn = el("button", "primary-button", "Save client endpoint"); saveUrlBtn.type = "submit";
-          const localBtn = el("button", "secondary-button", "Use local loopback (8766)"); localBtn.type = "button";
+          const localBtn = el("button", "secondary-button", "Use local endpoint (8766)"); localBtn.type = "button";
           const bindStatus = el("span", "helper-text"); bindStatus.setAttribute("role", "status");
           append(bindActions, saveUrlBtn, localBtn, bindStatus);
           append(bindForm, fieldLabel("BirdEye MCP serverUrl", urlIn), bindActions);
@@ -95,8 +95,8 @@
           targetsPanel.body.replaceChildren();
           const bridge = data.local_mini_bridge || {};
           targetsPanel.body.append(row(
-            "Local Mini Remote Bridge (127.0.0.1:8765)",
-            bridge.ok ? "Responding on loopback" : ("Not responding (" + (bridge.reason || "offline") + ")"),
+            "Local Remote Bridge (127.0.0.1:8765)",
+            bridge.ok ? "Responding locally" : ("Not responding (" + (bridge.reason || "offline") + ")"),
             bridge.ok ? "ONLINE" : "OFFLINE", bridge.ok ? "good" : "neutral", "connections"
           ));
           const targets = data.ssh_targets || [];

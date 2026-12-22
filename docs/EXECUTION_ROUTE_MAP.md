@@ -1,5 +1,13 @@
 # Execution route map and LBE dispatch ownership
 
+> **Historical implementation snapshot:** The route findings below describe
+> earlier source revisions and do not define BirdEye's current product
+> architecture. The December 13 independent-products decision makes reused
+> LBE-derived code a BirdEye-owned implementation; agents may use the `lbe`
+> inspection tool but do not require it as a universal preflight. Original LBE
+> and Brew are not separate BirdEye runtime dependencies. Verify current source
+> before relying on the historical “sole authority” or Stage 0C conclusions.
+
 Stage 0B deliverable: every execution route in the current tree, its owner, and
 whether the LBE clone authorizes it. Evidence is source at `bedfb68` plus the
 dispatch change recorded at the bottom. No route is listed without a file and a

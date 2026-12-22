@@ -393,8 +393,6 @@ def _eligible_files_under(base_path: Path) -> list[Path]:
             fp = p_dir / fn
             suf = fp.suffix.lower()
             if suf in {".jsonl", ".db", ".sqlite", ".sqlite3"}:
-                if low == "events.jsonl" and (p_dir / "receipt.json").is_file():
-                    continue
                 found.append(fp)
             elif suf == ".json" and (low.endswith(".messages.json") or low == "receipt.json"):
                 found.append(fp)
@@ -457,13 +455,27 @@ def extract_records_for_file(file: Path, meta: dict):
                             yield r
                 for row in conn.execute("SELECT * FROM ledger_events ORDER BY created_at"):
                     d = dict(row)
-                    eid = d.get("event_id") or hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:12]
+                    eid = str(d.get("event_id") or hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:12])
+                    task_id = str(d["task_id"])
+                    kind = str(d.get("kind") or d.get("event_type") or "event")
+                    payload_raw = d.get("payload_json")
+                    try:
+                        payload_obj = json.loads(payload_raw) if isinstance(payload_raw, str) else payload_raw
+                        payload_text = json.dumps(payload_obj, ensure_ascii=False, sort_keys=True)
+                    except (TypeError, ValueError):
+                        payload_text = str(payload_raw or "")
+                    payload_hash = str(d.get("payload_sha256") or "")
+                    event_text = f"Ledger event {kind}: {payload_text}"
+                    if payload_hash:
+                        event_text += f" (payload_sha256={payload_hash})"
+                    sctx = {
+                        "session_id": task_id, "task_id": task_id, "event_id": eid,
+                        "machine_id": machine, "agent_id": meta.get("agent") or "birdeye",
+                    }
                     r = _rec(
-                        f"ledger-task-{d['task_id']}", f"event-{eid}",
-                        f"Event {d.get('event_type')} on {d['task_id']}", "assistant",
-                        d.get("created_at"),
-                        f"Ledger event {d.get('event_type')}: {d.get('payload_json')}",
-                        meta, "project-ledger",
+                        f"ledger-task-{task_id}", f"event-{eid}",
+                        f"Event {kind} on {task_id}", "assistant",
+                        d.get("created_at"), event_text, meta, "project-ledger", sctx,
                     )
                     if r:
                         yield r
@@ -528,6 +540,14 @@ def extract_records_for_file(file: Path, meta: dict):
     claude_cid = f"claude-{machine}-{file.stem}"
     claude_title = file.parent.name
     claude_cwd = None
+    execution_receipt = None
+    if file.name.lower() == "events.jsonl" and (file.parent / "receipt.json").is_file():
+        try:
+            execution_receipt = json.loads(
+                (file.parent / "receipt.json").read_text(encoding="utf-8-sig", errors="replace")
+            )
+        except (OSError, ValueError):
+            execution_receipt = {}
     try:
         with file.open(encoding="utf-8-sig", errors="replace") as stream:
             for idx, line in enumerate(stream):
@@ -539,6 +559,57 @@ def extract_records_for_file(file: Path, meta: dict):
                 except ValueError:
                     continue
                 if not isinstance(d, dict):
+                    continue
+                # Execution event history is a first-class record stream. Keep its
+                # own source_path (events.jsonl) and bind it to the receipt's task.
+                if execution_receipt is not None:
+                    eid = str(d.get("execution_id") or execution_receipt.get("execution_id") or file.parent.name)
+                    tid = str(execution_receipt.get("task_id") or d.get("task_id") or eid)
+                    seq = str(d.get("sequence") or idx)
+                    event_name = str(d.get("event") or d.get("type") or "event")
+                    sctx = {
+                        "session_id": tid, "task_id": tid, "execution_id": eid,
+                        "machine_id": machine, "agent_id": meta.get("agent") or "birdeye",
+                        "project_path": execution_receipt.get("workspace"),
+                    }
+                    r = _rec(
+                        f"execution-{tid}", f"event-{eid}-{seq}",
+                        f"Execution event {event_name} ({seq})", "assistant",
+                        d.get("timestamp"), json.dumps(d, ensure_ascii=False),
+                        meta, "execution-event", sctx,
+                    )
+                    if r:
+                        yield r
+                    continue
+                # Append-only Project Ledger JSONL events share the SQLite event
+                # identity, allowing INSERT OR REPLACE to deduplicate overlapping
+                # records while retaining events unique to either representation.
+                if (
+                    file.name.lower() == "project_ledger.jsonl"
+                    and d.get("event_id") is not None
+                    and d.get("task_id") is not None
+                    and d.get("kind") is not None
+                    and "payload" in d
+                ):
+                    eid = str(d.get("event_id") or hashlib.sha1(raw_line.encode()).hexdigest()[:12])
+                    task_id = str(d.get("task_id"))
+                    kind = str(d.get("kind") or "event")
+                    payload_text = json.dumps(d.get("payload"), ensure_ascii=False, sort_keys=True)
+                    payload_hash = str(d.get("payload_sha256") or "")
+                    event_text = f"Ledger event {kind}: {payload_text}"
+                    if payload_hash:
+                        event_text += f" (payload_sha256={payload_hash})"
+                    sctx = {
+                        "session_id": task_id, "task_id": task_id, "event_id": eid,
+                        "machine_id": machine, "agent_id": meta.get("agent") or "birdeye",
+                    }
+                    r = _rec(
+                        f"ledger-task-{task_id}", f"event-{eid}",
+                        f"Event {kind} on {task_id}", "assistant",
+                        d.get("created_at"), event_text, meta, "project-ledger", sctx,
+                    )
+                    if r:
+                        yield r
                     continue
                 # 1. Native BirdEye Memory record
                 if ("conversation_id" in d or "node_id" in d) and ("content_text" in d or "content" in d):
@@ -1102,7 +1173,9 @@ def _correlate_session_context(
     ctx = dict(sctx)
     if not ctx.get("project_path"):
         cid = str(row.get("conversation_id") or "")
-        inferred = _LOCAL_EXTRACTOR_NS["_infer_project_path"](ctx.get("launch_cwd"), None)
+        inferred = _LOCAL_EXTRACTOR_NS["_infer_project_path"](
+            ctx.get("launch_cwd"), ctx.get("active_cwd")
+        )
         if not inferred:
             for ref in ctx.get("referenced_paths") or []:
                 inferred = _LOCAL_EXTRACTOR_NS["_extract_project_from_text"](str(ref), known_roots)
@@ -1260,8 +1333,6 @@ def _apply_incremental_memory_changes(
             replayed += 1
             continue
         if target.is_file() and target in _LOCAL_EXTRACTOR_NS["_eligible_files_under"](target):
-            if target.name.lower() == "events.jsonl" and (target.parent / "receipt.json").is_file():
-                continue
             query_conn.execute(
                 "DELETE FROM embeddings WHERE namespace='memory' AND source_path=?",
                 (str(target),),
@@ -2360,3 +2431,145 @@ def health() -> dict[str, Any]:
         "delegated_domains": [],
         "generation_lag_zero": generation_lag_zero,
     }
+
+
+def probe_memory_sources(config: dict, *, timeout: int = 6) -> list[dict]:
+    """Probe configured memory sources on their owning machine without mutating enabled flags."""
+    import subprocess as _sp
+    roots = config.get("roots") or []
+    mem_root = next((r for r in roots if isinstance(r, dict) and r.get("id") == "memory"), {})
+    sources = [s for s in (mem_root.get("sources") or []) if isinstance(s, dict)]
+    targets = [t for t in (config.get("ssh_targets") or []) if isinstance(t, dict)]
+
+    # Rank routes per machine by priority ascending (1 = primary, 2 = fallback)
+    by_machine: dict[str, list[dict]] = {}
+    for t in sorted(targets, key=lambda x: int(x.get("priority") or 99)):
+        host_id = str(t.get("default_workspace_id") or t.get("id") or "").split("-")[0].lower()
+        if host_id in ("main", "mini"):
+            by_machine.setdefault(host_id, []).append(t)
+
+    results: list[dict] = []
+    for s in sources:
+        sid = s.get("id")
+        machine = (s.get("machine") or "oracle").lower()
+        enabled = bool(s.get("enabled", True))
+        raw_path = str(s.get("path") or "")
+        if machine in ("", "oracle", "none"):
+            resolved = Path(raw_path) if Path(raw_path).is_absolute() else (Path("/srv/Birdeye_MCP/current") / raw_path)
+            exists = resolved.exists()
+            results.append({
+                "id": sid,
+                "machine": "oracle",
+                "enabled": enabled,
+                "route": "local",
+                "availability": "ready" if exists else "unavailable",
+                "path": str(resolved),
+            })
+            continue
+
+        chosen_route = None
+        last_err = None
+        exists = False
+        for t in by_machine.get(machine, []):
+            key = str(Path(str(t.get("identity_file") or "~/.ssh/id_rsa")).expanduser())
+            cmd = [
+                "ssh", "-o", "BatchMode=yes", f"-o", f"ConnectTimeout={timeout}",
+                "-i", key, "-p", str(t.get("port") or 22),
+                f"{t.get('user')}@{t.get('host')}",
+                f"powershell -NoProfile -Command \"if (Test-Path -LiteralPath '{raw_path}') {{ 'OK' }} else {{ 'MISS' }}\"",
+            ]
+            try:
+                r = _sp.run(cmd, capture_output=True, text=True, timeout=timeout + 4)
+                out = (r.stdout or "").strip()
+                if r.returncode == 0 and out in ("OK", "MISS"):
+                    chosen_route = t.get("id")
+                    exists = (out == "OK")
+                    break
+                last_err = (r.stderr or out or f"rc={r.returncode}").strip()[:160]
+            except Exception as exc:
+                last_err = str(exc)[:160]
+
+        results.append({
+            "id": sid,
+            "machine": machine,
+            "enabled": enabled,
+            "route": chosen_route,
+            "availability": "ready" if (chosen_route and exists) else ("missing" if chosen_route else "unreachable"),
+            "error": None if chosen_route else last_err,
+            "path": raw_path,
+        })
+    return results
+
+
+DEFAULT_WINDOWS_MEMORY_CANDIDATES: dict[str, list[tuple[str, str]]] = {
+    "main": [
+        ("main-antigravity-cli", r"C:\Users\Letterblack\.gemini\antigravity-cli\brain"),
+        ("main-codex-sessions", r"C:\Users\Letterblack\.codex\sessions"),
+        ("main-codex-logs", r"C:\Users\Letterblack\Documents\Codex"),
+        ("main-claude-sessions", r"C:\Users\Letterblack\.claude\projects"),
+        ("main-cline-sessions", r"C:\Users\Letterblack\.cline\data"),
+        ("main-terminal-history", r"C:\Users\Letterblack\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"),
+    ],
+    "mini": [
+        ("mini-antigravity-cli", r"C:\Users\prave\.gemini\antigravity-cli\brain"),
+        ("mini-codex-sessions", r"C:\Users\prave\.codex\sessions"),
+        ("mini-claude-sessions", r"C:\Users\prave\.claude\projects"),
+        ("mini-cline-sessions", r"C:\Users\prave\.cline\data"),
+        ("mini-terminal-history", r"C:\Users\prave\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"),
+    ],
+}
+
+
+def discover_memory_sources(config: dict, *, timeout: int = 6) -> list[dict]:
+    """Discover existing memory sources on owning machines via priority-ranked SSH routes."""
+    import subprocess as _sp
+    roots = config.get("roots") or []
+    mem_root = next((r for r in roots if isinstance(r, dict) and r.get("id") == "memory"), {})
+    configured = {
+        str(s.get("id")): s
+        for s in (mem_root.get("sources") or [])
+        if isinstance(s, dict) and s.get("id")
+    }
+    targets = [t for t in (config.get("ssh_targets") or []) if isinstance(t, dict)]
+    by_machine: dict[str, list[dict]] = {}
+    for t in sorted(targets, key=lambda x: int(x.get("priority") or 99)):
+        host_id = str(t.get("default_workspace_id") or t.get("id") or "").split("-")[0].lower()
+        if host_id in ("main", "mini"):
+            by_machine.setdefault(host_id, []).append(t)
+
+    discovered: list[dict] = []
+    for machine, candidates in DEFAULT_WINDOWS_MEMORY_CANDIDATES.items():
+        for sid, raw_path in candidates:
+            route = None
+            exists = False
+            last_err = None
+            for t in by_machine.get(machine, []):
+                key = str(Path(str(t.get("identity_file") or "~/.ssh/id_rsa")).expanduser())
+                cmd = [
+                    "ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={timeout}",
+                    "-i", key, "-p", str(t.get("port") or 22),
+                    f"{t.get('user')}@{t.get('host')}",
+                    f"powershell -NoProfile -Command \"if (Test-Path -LiteralPath '{raw_path}') {{ 'OK' }} else {{ 'MISS' }}\"",
+                ]
+                try:
+                    r = _sp.run(cmd, capture_output=True, text=True, timeout=timeout + 4)
+                    out = (r.stdout or "").strip()
+                    if r.returncode == 0 and out in ("OK", "MISS"):
+                        route = t.get("id")
+                        exists = (out == "OK")
+                        break
+                    last_err = (r.stderr or out or f"rc={r.returncode}").strip()[:160]
+                except Exception as exc:
+                    last_err = str(exc)[:160]
+            existing_cfg = configured.get(sid)
+            discovered.append({
+                "id": sid,
+                "machine": machine,
+                "path": raw_path,
+                "configured": existing_cfg is not None,
+                "enabled": bool(existing_cfg.get("enabled", True)) if existing_cfg else True,
+                "route": route,
+                "availability": "ready" if (route and exists) else ("missing" if route else "unreachable"),
+                "error": None if route else last_err,
+            })
+    return discovered

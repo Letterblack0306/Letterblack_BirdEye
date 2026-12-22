@@ -2,5 +2,12 @@
   "schema_version": 1,
   "kind": "eye_skills",
   "description": "Optional local Skills root. Register a path through Control Center when needed.",
-  "root": null
+  "root": {
+    "id": "skills",
+    "path": "Skills",
+    "class": "knowledge",
+    "enabled": true,
+    "index": true,
+    "git": false
+  }
 }

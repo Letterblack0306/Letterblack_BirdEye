@@ -1,0 +1,11 @@
+{
+  "id": "freellmapi",
+  "name": "Free LLM API",
+  "eyebrow": "MULTI-PROVIDER GATEWAY",
+  "subtitle": "Manage API tokens, inspect models, verify provider fallback routing, and test chat completions through BirdEye.",
+  "desc": "Models, tokens & playground",
+  "glyph": "tools",
+  "group": "operations",
+  "order": 55,
+  "script": "freellmapi.js"
+}

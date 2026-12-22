@@ -197,3 +197,24 @@ def test_machine_scoped_write_allowed_permits_external_paths_and_shells(tmp_path
     route_main = machine_ssh_target._route(r"main:C:\Projects\Demo", cfg)
     assert route_main is not None and route_main[0] == "target" and route_main[2] == r"C:\Projects\Demo"
     assert machine_ssh_target._route(r"C:\Projects\Demo", cfg) is None
+
+
+def test_unregistered_sequence_failure_is_not_masked(local_workspace):
+    from http_mcp_server import _invoke_tool
+    root, cfg = local_workspace
+    other = root.parent / "ordinary-sequence"
+    other.mkdir()
+    result = _invoke_tool("workspace_run_sequence", {
+        "workspace": str(other), "stop_on_failure": True, "commands": [
+            {"step_id": "identity", "argv": ["hostname"]},
+            {"step_id": "expected-failure", "argv": [sys.executable, "-c", "raise SystemExit(7)"]},
+            {"step_id": "independent", "argv": ["hostname"], "depends_on": []},
+        ],
+    })
+    assert result["registered_workspace"] is False
+    assert [step["exit_code"] for step in result["commands"]] == [0, 7, 0]
+    assert result["sequence_status"] == "failed"
+    assert result["status"] == "NOT WORKING" and result["ok"] is False
+    assert result["lifecycle_layers"]["execution"] == "failed"
+    assert result["lifecycle_layers"]["requirement_acceptance"] == "NOT_APPLICABLE"
+    assert not list(other.iterdir())

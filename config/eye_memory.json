@@ -13,14 +13,12 @@
     "git": false,
     "sources": [
       {
-        "id": "project-memory-plans",
-        "kind": "remote-mcp-memory",
-        "endpoint_env": "BIRDEYE_SHARED_MEMORY_URL",
-        "key_env": "BIRDEYE_SHARED_MEMORY_KEY",
-        "state_config": "shared_memory_plans.json",
-        "source_category": "project-memory-plans",
-        "source_class": "project-plans",
-        "agent": "project-memory",
+        "id": "oracle-project-ledger-jsonl",
+        "path": "state/project_ledger.jsonl",
+        "machine": "oracle",
+        "agent": "birdeye",
+        "source_category": "birdeye-operational",
+        "source_class": "decision-ledger",
         "enabled": true
       },
       {
@@ -29,7 +27,8 @@
         "source_category": "birdeye-operational",
         "source_class": "decision-ledger",
         "agent": "birdeye",
-        "enabled": true
+        "enabled": true,
+        "machine": "oracle"
       },
       {
         "id": "oracle-workspace-journal",
@@ -37,7 +36,8 @@
         "source_category": "birdeye-operational",
         "source_class": "decision-ledger",
         "agent": "birdeye",
-        "enabled": true
+        "enabled": true,
+        "machine": "oracle"
       },
       {
         "id": "oracle-execution-receipts",
@@ -45,7 +45,8 @@
         "source_category": "birdeye-operational",
         "source_class": "decision-ledger",
         "agent": "birdeye",
-        "enabled": true
+        "enabled": true,
+        "machine": "oracle"
       },
       {
         "id": "oracle-config-changes",
@@ -53,6 +54,43 @@
         "source_category": "birdeye-operational",
         "source_class": "decision-ledger",
         "agent": "birdeye",
+        "enabled": true,
+        "machine": "oracle"
+      },
+      {
+        "id": "oracle-gateway-project-ledger-jsonl",
+        "path": "/srv/Birdeye_MCP/state/project_ledger.jsonl",
+        "machine": "oracle",
+        "agent": "birdeye",
+        "source_category": "birdeye-operational",
+        "source_class": "decision-ledger",
+        "enabled": true
+      },
+      {
+        "id": "oracle-gateway-project-ledger",
+        "path": "/srv/Birdeye_MCP/state/project_ledger.sqlite3",
+        "machine": "oracle",
+        "agent": "birdeye",
+        "source_category": "birdeye-operational",
+        "source_class": "decision-ledger",
+        "enabled": true
+      },
+      {
+        "id": "oracle-gateway-workspace-journal",
+        "path": "/srv/Birdeye_MCP/state/workspace_journal.jsonl",
+        "machine": "oracle",
+        "agent": "birdeye",
+        "source_category": "birdeye-operational",
+        "source_class": "decision-ledger",
+        "enabled": true
+      },
+      {
+        "id": "oracle-gateway-execution-receipts",
+        "path": "/srv/Birdeye_MCP/state/executions",
+        "machine": "oracle",
+        "agent": "birdeye",
+        "source_category": "birdeye-operational",
+        "source_class": "decision-ledger",
         "enabled": true
       },
       {

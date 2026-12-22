@@ -2,7 +2,7 @@
 (function () {
   const shell = window.BirdEyeShell;
   if (!shell) return;
-  const { el, append, panel, row, pill, note, empty, fieldLabel, loadText, showToast, error, date, short } = shell.ui;
+  const { el, append, panel, row, pill, note, empty, fieldLabel, loadText, showToast, error, date, short, confirmInline } = shell.ui;
 
   shell.registerModule({
     id: "integrations",
@@ -15,7 +15,7 @@
     order: 50,
     render(ctx) {
       const { host, token } = ctx;
-      const linearPanel = panel("Linear integration", "DPAPI-backed gateway connection. Credentials are never exposed in the UI.", "LINEAR");
+      const linearPanel = panel("Linear integration", "Encrypted local gateway connection. Credentials are never exposed in the UI.", "LINEAR");
       const issuesPanel = panel("Live Linear explorer", "Query projects and issues directly through the local BirdEye Linear gateway.", "LIVE QUERY");
       const servicesPanel = panel("Local connected services", "FreeLLMAPI, Browser Relay, and GitHub CLI live status.", "SERVICES");
       append(host, linearPanel.outer, issuesPanel.outer, servicesPanel.outer);
@@ -33,7 +33,7 @@
         function renderLinearStatus(nextStatus) {
           const cur = nextStatus || st;
           statusHost.replaceChildren(row(
-            "Linear DPAPI connection",
+            "Linear gateway connection",
             "Scope: " + (cur.connection_scope || "owner") + " · Auth: " + (cur.authentication || "Windows DPAPI") + " · Policy: " + (lin.policy_path || ""),
             cur.credential_usable ? "CONNECTED" : (cur.credential_stored ? "KEY UNREADABLE" : "NOT CONFIGURED"),
             cur.credential_usable ? "good" : "warn", "shield"
@@ -46,12 +46,12 @@
         const keyIn = el("input", "field"); keyIn.type = "password"; keyIn.autocomplete = "off";
         keyIn.placeholder = st.credential_stored ? "Configured in Windows DPAPI · paste new key to replace" : "Paste Linear API key (stored encrypted via Windows DPAPI)";
         const keyActions = el("div", "form-actions");
-        const keySaveBtn = el("button", "primary-button", "Save DPAPI key"); keySaveBtn.type = "submit";
+        const keySaveBtn = el("button", "primary-button", "Save API key"); keySaveBtn.type = "submit";
         const keyClearBtn = el("button", "secondary-button", "Clear key"); keyClearBtn.type = "button";
         keyClearBtn.disabled = !st.credential_stored;
         const keyStatus = el("span", "helper-text"); keyStatus.setAttribute("role", "status");
         append(keyActions, keySaveBtn, keyClearBtn, keyStatus);
-        append(keyForm, fieldLabel("Linear API key (DPAPI encrypted, never returned)", keyIn), keyActions);
+        append(keyForm, fieldLabel("Linear API key (stored encrypted locally, never returned)", keyIn), keyActions);
         keyForm.onsubmit = async (ev) => {
           ev.preventDefault();
           const val = keyIn.value.trim();
@@ -67,17 +67,19 @@
           } catch (e) { keyStatus.textContent = e.message; error(e.message); }
           finally { keySaveBtn.disabled = false; }
         };
-        keyClearBtn.onclick = async () => {
-          if (!confirm("Remove the stored Linear DPAPI key on this Windows account?")) return;
-          keyClearBtn.disabled = true; keyStatus.textContent = "Clearing DPAPI key…"; error("");
-          try {
-            const res = await shell.api.post("/control/api/integrations", { action: "clear_linear_key" });
-            keyIn.value = "";
-            if (res.status) renderLinearStatus(res.status);
-            keyClearBtn.disabled = !(res.status && res.status.credential_stored);
-            keyStatus.textContent = res.changed ? "Linear DPAPI key removed" : "No stored key present";
-            showToast(keyStatus.textContent);
-          } catch (e) { keyStatus.textContent = e.message; error(e.message); }
+        keyClearBtn.onclick = () => {
+          const doClear = async () => {
+            keyClearBtn.disabled = true; keyStatus.textContent = "Clearing stored key…"; error("");
+            try {
+              const res = await shell.api.post("/control/api/integrations", { action: "clear_linear_key" });
+              keyIn.value = "";
+              if (res.status) renderLinearStatus(res.status);
+              keyClearBtn.disabled = !(res.status && res.status.credential_stored);
+              keyStatus.textContent = res.changed ? "Linear API key removed" : "No stored key present";
+              showToast(keyStatus.textContent);
+            } catch (e) { keyStatus.textContent = e.message; error(e.message); keyClearBtn.disabled = false; }
+          };
+          if (confirmInline) confirmInline(keyClearBtn, "Confirm clear key", doClear); else doClear();
         };
         linearPanel.body.append(keyForm);
 

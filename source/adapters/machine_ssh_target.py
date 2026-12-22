@@ -281,6 +281,15 @@ def resolve_machine_identity(
     }
 
 
+def _remote_python_cmd(target: dict[str, Any]) -> str:
+    raw = str(target.get("remote_python") or "python").strip()
+    if not raw or "\n" in raw or "\r" in raw or "\x00" in raw:
+        return "python -"
+    if any(ch.isspace() for ch in raw):
+        return f'"{raw}" -'
+    return f"{raw} -"
+
+
 def run_ssh_program(
     target: dict[str, Any],
     inner_python: str,
@@ -318,7 +327,7 @@ def run_ssh_program(
         "-o", "ConnectionAttempts=1", "-o", "NumberOfPasswordPrompts=0",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
         "-o", "LogLevel=ERROR", "-p", str(port),
-        f"{username}@{address}", "python -",
+        f"{username}@{address}", _remote_python_cmd(target),
     ]
     try:
         completed = subprocess.run(
@@ -491,7 +500,10 @@ def _route(workspace: Any, config_path: Path):
             )
             if matched is None:
                 return ("unconfigured_remote", None, machine, False)
-            return ("target", matched, root.get("remote_id") or root.get("id") or root.get("path"), False)
+            # Absolute project paths belong to the owning machine, not its default root.
+            project_path = root.get("path")
+            target_workspace = project_path if (_is_windows_abs(project_path) or _is_posix_abs(project_path)) else (root.get("remote_id") or root.get("id") or project_path)
+            return ("target", matched, target_workspace, False)
     return None
 
 
@@ -546,15 +558,7 @@ def _invoke_target(
         "import os,shutil,sys,tempfile\n"
         f"request=json.loads({repr(request_json)})\n"
         "_root=request['root']\n"
-        "if _root.startswith('\\\\\\\\'):\n"
-        "    try:\n"
-        "        os.listdir(_root)\n"
-        "    except OSError:\n"
-        "        try:\n"
-        "            import subprocess as _sp\n"
-        "            _cred=open(os.path.join(os.path.expanduser('~'),'.ssh','birdeye_smb_password.txt')).read().splitlines()\n"
-        "            if len(_cred)>=2: _sp.run(['net','use',_root,_cred[1].strip(),'/user:'+_cred[0].strip()],capture_output=True,timeout=30)\n"
-        "        except Exception: pass\n"
+        'if _root.startswith(\'\\\\\\\\\'):\n    try:\n        os.listdir(_root)\n    except OSError as _first:\n        try:\n            import ctypes\n            from ctypes import wintypes\n            from pathlib import Path,PureWindowsPath\n            _share=PureWindowsPath(_root).anchor.rstrip(chr(92))\n            class _NETRESOURCE(ctypes.Structure):\n                _fields_=[("dwScope",wintypes.DWORD),("dwType",wintypes.DWORD),("dwDisplayType",wintypes.DWORD),("dwUsage",wintypes.DWORD),("lpLocalName",wintypes.LPWSTR),("lpRemoteName",wintypes.LPWSTR),("lpComment",wintypes.LPWSTR),("lpProvider",wintypes.LPWSTR)]\n            _credential_path=Path.home()/\'.ssh\'/\'birdeye_smb_password.txt\'\n            _cred=_credential_path.read_text().splitlines()\n            if len(_cred)<2:\n                return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing SMB credential file is incomplete"}\n            _res=_NETRESOURCE(0,1,0,0,None,_share,None,None)\n            _connect=ctypes.windll.mpr.WNetAddConnection2W\n            _connect.argtypes=[ctypes.POINTER(_NETRESOURCE),wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD]\n            _connect.restype=wintypes.DWORD\n            _rc=_connect(ctypes.byref(_res),_cred[1].strip(),_cred[0].strip(),4)\n            del _cred\n            try:\n                os.listdir(_root)\n            except OSError as _after:\n                return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing share reconnect did not restore source access","smb_reconnect_code":_rc,"winerror":getattr(_after,"winerror",None)}\n        except Exception as _failure:\n            return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing share reconnect failed","failure_type":type(_failure).__name__}\n'
         "_tmp=tempfile.mkdtemp(prefix='birdeye_ssh_')\n"
         "os.environ['BIRDEYE_EPHEMERAL_EXECUTION']='1'\n"
         "os.environ['BIRDEYE_LOCAL_STATE_ROOT']=os.path.join(_tmp,'state')\n"

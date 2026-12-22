@@ -1,5 +1,45 @@
 # BirdEye current status
 
+
+## Current Oracle governance reconciliation — 2026-12-18 UTC
+
+Canonical source: `/srv/Birdeye_MCP/current`, Git HEAD
+`a51f4d07b9bdd7d58c2861ed6f477cd56d9fa91b` with intentionally retained working-tree changes.
+Oracle is the provider; MAIN and MINI are execution endpoints. This record supersedes
+conflicting historic local-stabilization status below, without deleting that history.
+
+| Scope | Observed result |
+| --- | --- |
+| Oracle HTTP MCP | WORKING; existing service restarted, PID 72942; 47 tools; existing optional auth unchanged |
+| MCP first contact | WORKING; a fresh initialization returned corrected agent instructions and live tool list |
+| Governance/ledger | WORKING for verified cases; task-specific summary/full/publication use one readiness decision; blank/unknown IDs reject readiness; original requirements and receipt correlations preserved |
+| Authorized execution | WORKING; an unregistered, permitted local temporary path produced a verified filesystem effect; no artificial ledger/preflight prerequisite |
+| MAIN | WORKING for the tested remote command, verified machine Letterblack; hostname returned exit code 0 and Oracle recorded the receipt |
+| Execution-tracking closure | WORKING; receipt `bird-20261218-202749-c9f04179`, completion event `8f3e6268-d7d5-4f35-b6f0-cf97806fcefe`; summary/full/publication agree, acceptance NOT_APPLICABLE and outcome_accepted false |
+| Full BirdEye regression | 362 passed, one platform-specific skip, zero failures; isolated fixture with matching immutable installed source |
+| FreeLLMAPI | NOT WORKING; managed runtime absent at its configured installation location; live tool returns connection refused |
+| Live owner-signed task | Not accepted in production; signed artifact acceptance and wrong-scope rejection verified with isolated owner-signature fixtures; existing real trust anchor/signatures absent; no authorization provisioned or invented |
+| MINI | Not exercised in this reconciliation; no dependency introduced |
+
+The authority model remains unchanged: independent BirdEye, original LBE and Brew;
+agent-owned reasoning; actual workspace policy enforced; task acceptance distinct from
+execution and publication. A stable request tracking identity preserves valid owner
+approval across a retry, but changing arguments cannot reuse that approval. Ledger
+connections now close deterministically and same-process access is serialized per
+canonical ledger path. Remote receipt ingestion retries transient SQLite contention
+without repeating the remote command; a verified existing MAIN receipt was recovered
+without rerun before the final clean MAIN test.
+
+The installation file and SQLite backups are under
+`/home/ubuntu/.local/state/birdeye-maintenance/` (cutovers
+`20261218T201114Z` and `20261218T202604Z`). No live credentials, host configuration,
+existing historical ledger rows, or unrelated product state were replaced.
+The isolated test result is not proof of every external provider or user's
+unrelated project acceptance. GitHub publication was not requested or performed.
+
+## Historical status snapshots
+
+
 **Status date:** 2026-10-02
 
 This document separates repository truth from machine-local/runtime observations. Re-check current GitHub and runtime state before treating it as a permanent status ledger.
@@ -73,14 +113,14 @@ This must use BirdEye's own system-execution surface. Success through an indepen
 ## 2026-12-14 local LBE integration reconciliation
 
 The repository root is the canonical local BirdEye implementation; `Test/` is
-recovery/verification material and is not a second runtime. LBE Guard Inspector
-is included locally under `lbe_system/`. Workspace selection requires an
-enabled BirdEye root; profile signal reads and guard corroboration use
-BirdEye's `inspect_file`, while indexed evidence search uses
-`search_workspace`. Five LBE MCP tools are registered, and Control Center
-Diagnostics reads LBE status through the existing modular API. The historical
-LBE memory archive is read-only and does not become current workspace
-authority. No Oracle fallback or separate LBE service is required.
+recovery/verification material and is not a second runtime. BirdEye, original
+LBE, and Brew are independent products. BirdEye exposes one optional `lbe` MCP
+tool whose operations adapt BirdEye-owned inspection capabilities. Agents
+choose whether to invoke them; they are not prerequisites for ordinary actions.
+Workspace selection requires an enabled BirdEye root; profile signal reads and
+guard corroboration use BirdEye's `inspect_file`, while indexed evidence search
+uses `search_workspace`. The historical memory archive is read-only and is not
+current workspace authority. No separate LBE or Brew service is required.
 
 **Classification:** IMPLEMENTED. On the Main PC, `python -m pytest -q tests/test_lbe_integration.py` returned **5 passed in 0.69s** at `2026-12-14T17:31:45.713+04:00`. This is focused source/test evidence, not a live-service acceptance claim; the runtime was not started for this check.
 ## 2026-12-15 MAIN reconciliation
@@ -115,3 +155,50 @@ Continues from `e036312f55e2e075edaa7487904382e83f66da15` without modifying prio
 - **Isolated owed-item behavioral verification:** Against a temp dir (zero live mutation), `test_project_ledger.py` passed `29/29`; `test_eye_database_generation.py`, `test_birdeye_projection.py`, `test_requirement_receipt_binding.py` passed `33/33`. Custom matrix confirmed: failed execution keeps open owed items (`2`); `UNVERIFIED` adds `contract-verification` (`3`); same-task success with `requirement_status=None` prematurely resolves all 3 owed items (`0`); `complete_task()` independently still blocks (`contract_requirements_unverified`), **but `publication_gate(target=...)` returned `{'ok': True, 'status': 'ready', 'reason': 'all owed items resolved'}`** — confirmed real publication-gate gap. Cross-task isolation held (`1` open).
 - **Discoverability check:** Live `knowledge_route` returned `no knowledge root configured`; `birdeye_search("CURRENT_STATUS.md")` returned historical pasted `memory/Docs/...` copies, not canonical repo `docs/`; `memory_search` returned historical records, not `e036312`. Canonical repo docs are discoverable via Git/filesystem, not yet via BirdEye `knowledge_route`/EYES workspace query.
 - **Disproven / rejected:** Samba restart unnecessary; MAIN port `22010` obsolete; `codex app-server` is actively consumed by MINI Remote SSH (not idle bloat); `execution_events` table assumption remains disproven; blank `cmdkey` in SSH Session 0 did not imply Session 1 lacked SMB access.
+
+## Capability baseline continuation — 2026-12-20 UTC (14:04–14:16 observations)
+
+This supplements, not replaces, the prior infrastructure and Phase 03 evidence. Canonical HEAD and GitHub master independently verified at 7857e942459f505e5defd5a484e7736cf9c1e4d8; original documentation commit e036312f55e2e075edaa7487904382e83f66da15 is remotely present and a local ancestor. Concurrent investigation edits observed; do not reset or infer exact loaded revision from HEAD. Service PID 111584 started 13:32:56 UTC, before current ledger, MCP and query-source edits (bird-20261220-141221-04ee6462). No restart or deployment in this continuation.
+
+- Inventory: connected client 47 tool definitions; live /health 47 and /control/api/snapshot 47 (bird-20261220-140642-f9e53d46). Counts are discovery only. Embedded LBE reports 8 operations including audit (exec_e20bec3d0ffd425c8a42c253ace471db) while connected lbe enum omits audit. Source revision c8d9bc1c7811118888704faee457d0610125aa1e is embedded component lineage, not provider drift. Profile/context for MAIN returned insufficient_evidence (exec_1e9fde908d6b448c881cfdc8010fe072; exec_67b893ceeb774c21a8d024cc03ef7db8); foundation guards only, no evidence that project features are absent.
+- Workspace identity: MAIN Letterblack via main-host and MINI LetterBlack_Min via mini-host-oracle verified (exec_2b4777991986408eb79e3663d1dcf125; exec_4d910e07c1fe46959720eb10f416a513), not full remote workload acceptance. mini2 and mini-brew-rebuild unavailable under observed root config; local_projects empty is not proof of absent machine projects. Oracle runner identity receipt bird-20261220-140423-7d4bfbbe. Separate state roots both contain ledger, receipts and journal; service BIRDEYE_STATE_ROOT=/srv/Birdeye_MCP/state while memory source paths point at current/state.
+- Memory: search, recall, conversation, timeline, message, related and source provenance exercised on historical receipt conversation execution-birdeye-20261216-path-index-receipt. Memory sources reported 54,068 rows; configured Oracle/MAIN/MINI session entries unresolved despite registered machines. Fresh source resolver independently classifies oracle local, main and mini remote, bogus identity unresolved (bird-20261220-141242-17395936). Runtime/source mismatch remains open; no continuous ingestion or fresh task retrieval acceptance. Project Memory plans source READY is source registration, not verified synchronization.
+- Skills: effective root null, zero files and query/catalog return empty; /control/api/snapshot reports UNCONFIGURED, MCP status response formerly WORKING (exec_8912ee506dae4771a807e435b06fdb95). /srv/Birdeye_MCP/Skills contains TASK_PROGRESS.md only. Do not assume a required gallery source or add a replacement root without owner-source reconciliation. knowledge_route/read both no knowledge root configured (exec_e2b8759daad04ee8bb3a967db70c632b; exec_d7327240be75475789b227f55b8e1220); user retirement decision governs applicability, not historical GPT-K restoration.
+- EYES retirement report: workspace generation 0/0, memory 3574/3574, skills UNCONFIGURED; retirement not ready; deterministic rebuild, incremental CRUD, hash reuse, projection parity/replay/restart/concurrency/full regression not proven by this report (exec_e646891627eb43b99d45d61713da1766). No activation/rebuild performed.
+- Linear read list/search succeed (exec_5c1fd34a8dad43c6a8105b453ee518aa; exec_88c7f6f4d4564caa945a9e047567187e), credential configured, write disabled, status alone not remote auth proof. LLM status connection refused (exec_731e373126f1460295a52b211d30aac8), models missing FreeLLMAPI DB (exec_7e683b8c895b4f2d9cddd7f97cd753fc). No paid generation or external writes. Loop list empty and unknown ID returns LOOP_NOT_FOUND; historical Dec 6 exclusion remains; exposure is a reconciliation question not authorization to delete data.
+- Confirmed search race: live birdeye_search failed replacing shared last_search.json.tmp yet returned WORKING (exec_40cbcc32e0af49468f5fff33ac592ca0). Isolated two-writer barrier reproduced identical FileNotFoundError (bird-20261220-141518-ddf74acd). Existing agent.write_json now uses per-writer UUID temp + atomic replacement/cleanup; failed search explicitly ok=false; existing test_indexed_search.py regressions added (bird-20261220-141551-8d6e7fe0). Source tests 25 passed + 9 subtests (bird-20261220-141606-1e497b11). Not deployed/live retested.
+- Confirmed status masking cause: _add_contract_receipt overwrote explicit domain states with WORKING on ok=true. Kept existing envelope and preserved known functional states in source/mcp/mcp_server.py; focused existing HTTP test asserts repeat normalization preserves states (bird-20261220-140941-de17ab78). 16 passed + 9 subtests (bird-20261220-140949-5c5c9c45; concurrent dirty hash changed, no introduced/removed paths); subsequent 25-test run unchanged. Source correction not loaded in active process yet.
+- Owed-item prior broad resolution finding superseded at current dirty-source layer only: record_execution now resolves contract-verification rows using exact satisfied requirement IDs; unrelated success no longer clears both fixture obligations, partial verification clears only matching requirement, publication/completion remain blocked for unresolved contract. Existing test had undefined initial_id before actual receipt identity assignment; removed only premature fixture key (bird-20261220-140602-90d6a0a1). Original suite 37 pass/1 NameError; focused rerun 38 pass (bird-20261220-140609-bcd2c532). No production ledger test mutation; loaded-runtime behavior remains unverified.
+- Board: source/control/control_center_api.py collect_snapshot -> /control/api/snapshot -> ui/control_center.js toolsView; catalog is registrations plus schema, explicitly warns that registration is not independent success. Snapshot served HTTP 200; not a complete per-capability functional-state board. Browser navigation to existing Caddy route https://agent.letterblack.net/apps/birdeye-control failed ERR_NAME_NOT_RESOLVED in this client. Rendered view/refresh transitions remain unverified; no second dashboard or status registry created.
+
+### Further capability probes — 14:18–14:23 UTC
+
+- Agent entry now includes canonical documentation pointers and explicit GPT-K retirement in AGENTS.md lines 72–79 (bird-20261220-141818-cbfffea0). Correct disposition for unconfigured knowledge_route/read: RETIRED for obsolete GPT-K retrieval dependency; existing advertised operations are historical/exposure reconciliation, not a reason to add a root. Fresh direct read confirmed new addenda; automatic task-specific client delivery remains unverified.
+- MAIN/MINI live scope directories independently verified empty; mini2 nonexistent at configured local path (bird-20261220-141837-585cc772). Positive memory inspect returned existing README first 8 lines and matching file SHA (exec_209c8f2868924ea1ba67960ea63f4aa1). Hash denied for container file because eye_database._source_for deliberately selects explicit indexed sources, not parent container, and excludes non-indexed roots (exec_37d1143a46aa4624a7de117005a0cb9d; bird-20261220-141916-2cd4fed8). Positive configured receipt hash independently matched; incorrect digest yielded match=false, not a failed hash operation (exec_b7848765996746ada6de3544ea083da8; exec_a8de47be9ae24d049deec75da17622b1). Do not widen access for the parent-root denial.
+- LBE guard generic.index_present returns rule failed for zero indexed files but workspace verdict INSUFFICIENT_EVIDENCE; evidence operation reports missing current/indexed records, not universal noncompliance (exec_dfaa7589c4174f099d72f490543b527e; exec_a38921781d8540bb835add84e26063b0).
+- Governed sequence live receipt bird-20261220-141945-18e1eea5: identity exit 0, intentionally failing isolated command exit 7, explicitly independent pwd exit 0. Correct independent continuation and aggregate receipt FAIL, but MCP status WORKING despite sequence_status failed. Existing MCP transport envelope now translates native sequence status only when not overridden by applicable acceptance; no bridge policy changes. Source edit bird-20261220-142109-61506a80, focused HTTP regression test corrected to exercise actual adapter bird-20261220-142226-9c42d11b. Final affected suites 79 passed + 9 subtests (bird-20261220-142234-de7e8fa2). Concurrent diff hash changed with no introduced/removed paths; source tests not proof of loaded-service acceptance.
+
+### 2026-12-20 — rendered Control Center and final baseline checkpoint
+
+Authenticated owner Control Center overview and MCP Tools panel rendered at https://agent.letterblack.net/apps/birdeye-control, 18:29:53 UAE (14:29:53 UTC): Oracle Online; 47 live registry entries; 5 configured roots; 0 indexed skills, UNCONFIGURED; workspace generation 0/0; Memory projection 3596/3597, ISSUE (lag one); MAIN/MINI indexing EXCLUDED; mini2 and mini-brew-rebuild unavailable at reported paths; memory workspace root PARTIAL, no completed index. The Tools panel showed 47 of 47 registered, not 47 verified workflows. Connected-browser DNS failure differed from successful cloud-browser access. No network changes. Board transitions and per-operation functional acceptance remain unverified.
+
+Linear get LET-150 succeeded (exec_a04e37397da44b22850aec72ac97c232); issue describes historical observations/owner direction, not current defect proof; writes disabled. Isolated skills/EYES/locking regression 30 passed (bird-20261220-142451-a883c125), concurrent working-tree change observed, not full content-level preservation proof.
+
+Active runtime predates targeted source corrections; deployment and runtime retest outstanding. No restart, rebuild, paid generation, publication or new commit/push during this session. Existing documentation commit e036312f55e2e075edaa7487904382e83f66da15 verified in canonical and remote lineage. Outstanding: agent-entry context delivery, session ingestion/identity resolution, skills source authority, model dependency, image generation/delivery, live ledger/loop mutation verification, board transition tests and complete per-operation acceptance. No artificial production task records or charges.
+
+## 2026-12-20 UTC — Session 3 integration readiness checkpoint (HOLD reload)
+
+Recovery task: `bird-eye-original-architecture-recovery-20261220`. Session 3 scope is capability exposure, transport, target routing, browser/control-center and coordinated runtime acceptance; no ledger/index algorithm changes. Canonical HEAD `7857e942459f505e5defd5a484e7736cf9c1e4d8`; 68 pre-existing changed paths at entry. Oracle service PID 137565, active since 15:50:27 UTC, working directory `/srv/Birdeye_MCP/current`, systemd unit `birdeye-mcp.service`; observed via bird-20261220-214705-e61c0db7. Source edits postdate process start. Do not infer loaded-source parity from HEAD.
+
+- Direct connected LBE capability discovery returns eight operations (exec_9a03c73bba0143d194289ecb055ab0bc). Although this chat's advertised enum omits audit, a direct audit call with workspace/intent succeeded (exec_f8390186fabb42efa4c517b53ee160be). Fresh HTTP initialization/list/call against the active Oracle listener advertises all eight, accepts audit, rejects an invalid operation, and lists 47 tools (bird-20261220-214942-71f007b4). Divergence is the agent-facing imported schema, not the live backend handler; connector registration/cache ownership remains unproven. No re-registration or restart justified to repair the enum alone.
+- Live HTTP LBE annotations readOnlyHint=false/destructiveHint=true, while saved http_mcp_server.py already includes lbe in read-only set, SHA256 4644c081d01d35ee197c5bf7cc61ab98d0b1068f1032452668221599260d69aa. Session 3 changed only the canonical LBE description to include audit (bird-20261220-215225-1672e2de; source/mcp/mcp_server.py before 1dc34e43cf19993e06b28de3500e4415197e63326b91f5bff078b01f38fac7d3, after 510ad5e4dee8a1dc5adddd5069dd74cd93737a1673e7ed9802a54e8249197bc6). Focused HTTP + LBE regression: 17 passed, 9 subtests passed, unchanged diff-state hash a85da23c862cfef262f4eade065a3ea37ddb022029c3d18a0731afe4a5105ed1 (bird-20261220-215256-354f2243). Source-tested, not deployed.
+- MAIN/MINI identities verified independently (exec_085e020e691d4dc6a25863c123df8b69; exec_e875a4024ff843b58bd96b0ca54032ae). MAIN command initially SSH_TRANSPORT_UNAVAILABLE/TimeoutExpired (exec_455155dd812b4276b32a96da31a655b1); configured TCP22 reachable (bird-20261220-215327-48404b9f); lightweight same-target hostname retry returned Letterblack (bird-20261220-215424-c41a1eed). MINI command returned LetterBlack_Min, UNC workspace and local Python (bird-20261220-215142-1ab3986a). Unknown workspace rejected rather than silently routed (exec_ac68e3796a534e5db321c2b15b3cc093). No intentional disconnect or full isolation test.
+- LBE status, profile, context, evidence, guard and memory all exercised: exec_b9aa767130b641f0a6886436273131be, exec_9059f0ad37b0495ea67bcd5b02935d27, exec_8098b6b1b1344f90bb81d9f4ededdbb8, exec_97cf05a2467e44dc8e5f776ffc926066, exec_7c8b425e07e748e498affdf3db7296e8, exec_0b6558fa0d8843129d92b5efff9b2981. MAIN evidence/guard reports missing evidence and INSUFFICIENT_EVIDENCE, not universal compliance failure. Historical memory snapshot remains historical; depth/freshness unresolved.
+- Control Center HTML, JS/CSS, session, snapshot and apps status HTTP 200; snapshot exposes actual host/tools/roots/eyes/config domains (bird-20261220-214942-71f007b4). Current browser and model probes fail independently; FreeLLMAPI connection refused (exec_6aa28f3eb32c4405849b60463191f4bb). Oracle MCP operations remained available. Browser adapter source uses retired relay at 127.0.0.1:7726 exclusively, not advertised in active tool list; browser snapshot reports URLError (bird-20261220-215327-48404b9f; bird-20261220-215454-a8945eaa). Do not restore retired relay or assume separate Browser Agent absent. Need existing non-relay owner and functional route; interactive Control Center verification pending. Empty local_projects is no proof projects absent (exec_f2dd104a0ef74c95a4c6c7c6c992b734).
+- Latest task digest (exec_730b74d4deda49ab935bde566918b4dc) shows 243 executions, 3 open obligations, two unverified recorded requirements, publication false; concurrent Session 1 work continues. No acceptance closure or fabricated owner signature. Sessions 1/2 must explicitly hand off readiness/source hashes, active changes and independent domain tests before coordinated reload. Session 3 will check active process, source hashes and existing supervisor/rollback, then repeat fresh HTTP and native connector operations, annotations, target paths, negative cases and independent optional failure after reload. No reload, commit, push, publication, duplicate service, additional registration or new infrastructure performed.
+
+## 2026-12-21 UAE — recurring-failure recovery verification checkpoint
+
+Existing recovery task: `bird-eye-original-architecture-recovery-20261220`. Canonical Oracle HEAD is unchanged. Source repair receipt `bird-20261220-224939-f9077d91`: execution-tracking obligations now require a successful evidenced rerun of the same argv on the same workspace, rather than unrelated same-task success; remote desktop CLI propagates functional failure as a nonzero exit status; the caller-requirement regression exercises the actual agent-facing workspace_run route again. Contract requirement acceptance safeguards were not relaxed. Focused regression: 10 passed (`bird-20261220-224948-ab05b8a9`); broader ledger, execution, desktop, HTTP tests: 115 passed plus 9 subtests (`bird-20261220-225021-096b4a5e`); EYES/watcher/indexing/memory baseline 33 passed (`bird-20261220-225321-be5ac169`).
+
+Runtime acceptance is **not established**: the existing process was still PID 137565 and the Python read-only probe remained classified modify (`bird-20261220-225250-464f41bc`). Coordinate handoff and reload before repeating the same runtime checks. No manual obligation closure or publication. MAIN SSH probe returned SSH_TRANSPORT_UNAVAILABLE; its configured direct TCP22 endpoint was reachable, as was MINI's configured Oracle loopback endpoint; the MINI local hostname was not resolvable on Oracle (`bird-20261220-225311-8c43e146`). This is not evidence for a new tunnel or DNS registration. Original Browser Agent remains on hold (LET-140 historical decision); investigate standard browser/computer-use without restoring the relay. Skills domain remains unconfigured; three new untracked SKILL.md files under current/Skills coexist with the previously observed shared /srv/Birdeye_MCP/Skills location. Confirm intended curated source ownership before moving files or configuring a root. Retain existing architecture and all unresolved functional criteria.

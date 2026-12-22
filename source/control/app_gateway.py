@@ -286,7 +286,7 @@ def register_routes(app: Any) -> None:
     methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
     from source.control import control_center_modules
     control_center_modules.register_module_routes(app)
-    from source.control.control_center_api import snapshot, skill_query, history, config, workspace, workspace_search, receipt, storage, git_history, git_commit, github_work, registry, upload_file
+    from source.control.control_center_api import snapshot, skill_query, history, config, workspace, workspace_search, receipt, storage, git_history, git_commit, github_work, registry, upload_file, session_status, login, logout
     app.router.add_route("/", dashboard, methods=["GET"])
     from starlette.responses import FileResponse
     app.router.add_route("/apps/birdeye-control/", lambda request: HTMLResponse((Path(__file__).resolve().parents[2].joinpath("ui/control_center.html")).read_text(encoding="utf-8")), methods=["GET"])
@@ -315,6 +315,9 @@ def register_routes(app: Any) -> None:
     app.router.add_route("/control/api/storage", storage, methods=["GET"])
     app.router.add_route("/control/api/config", config, methods=["GET", "POST"])
     app.router.add_route("/control/api/registry", registry, methods=["GET", "POST"])
+    app.router.add_route("/control/api/session", session_status, methods=["GET"])
+    app.router.add_route("/control/api/login", login, methods=["POST"])
+    app.router.add_route("/control/api/logout", logout, methods=["POST"])
     app.router.add_route("/control/api/upload", upload_file, methods=["POST"])
     app.router.add_route("/apps/status", app_status, methods=["GET"])
     app.router.add_route("/apps/{app_id}", proxy_http, methods=methods)

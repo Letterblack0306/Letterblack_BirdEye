@@ -23,7 +23,7 @@ def test_receipt_and_event_history(local_workspace):
     assert len(events.splitlines()) == history["event_count"]
 
 
-def test_execution_auto_binds_active_ledger_task_and_completes_lifecycle(local_workspace):
+def test_execution_requires_explicit_task_binding_and_completes_lifecycle(local_workspace, monkeypatch):
     import subprocess
     from source.core.project_ledger import ProjectLedger
     from source.mcp import mcp_server as bird
@@ -36,17 +36,29 @@ def test_execution_auto_binds_active_ledger_task_and_completes_lifecycle(local_w
         check=True,
     )
     state_dir = cfg.parent / "state"
+    monkeypatch.setenv("BIRDEYE_STATE_ROOT", str(cfg.parent / "receipt-state"))
     ledger = ProjectLedger(state_dir)
     recorded = ledger.record_task(task_id="job-active", title="Active job", workspace="project")
     assert recorded["ok"] is True
 
-    # Execution without explicit task_id binds automatically to the active in_progress task for the workspace.
-    res = bird.invoke("workspace_run", {"workspace": "project", "argv": [sys.executable, "--version"]})
+    # An unrelated invocation in the same workspace cannot steal the active task.
+    unrelated = bird.invoke("workspace_run", {"workspace": "project", "argv": [sys.executable, "--version"]})
+    assert unrelated["ok"] and unrelated["task_id"] != "job-active"
+    assert unrelated["task_continuation"]["outcome_accepted"] is False
+    failed = bird.invoke("workspace_run", {"workspace": "project", "task_id": unrelated["task_id"], "argv": ["git", "rev-parse", "--verify", "refs/heads/__missing_test__"]})
+    assert not failed["ok"]
+    assert "Recover or reconcile" in failed["task_continuation"]["next_action"]
+    recovered = bird.invoke("workspace_run", {"workspace": "project", "task_id": unrelated["task_id"], "argv": ["git", "rev-parse", "--verify", "HEAD"]})
+    assert recovered["ok"] and recovered["task_continuation"]["outcome_accepted"] is False
+
+    assert ledger.task_continuity_digest("job-active")["execution_count"] == 0
+    res = bird.invoke("workspace_run", {"workspace": "project", "task_id": "job-active", "argv": [sys.executable, "--version"]})
     assert res["ok"] is True
     assert res["task_id"] == "job-active"
     assert res["ledger_recorded"] is True
     persisted = json.loads(Path(res["execution_history"]["receipt_path"]).read_text(encoding="utf-8"))
     assert persisted["task_id"] == "job-active"
+    assert Path(res["execution_history"]["receipt_path"]).is_relative_to(cfg.parent / "receipt-state")
 
     completed = ledger.complete_task(task_id="job-active", summary="Done", target="project")
     assert completed["ok"] is True

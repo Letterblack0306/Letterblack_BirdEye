@@ -115,6 +115,7 @@ def _connect(path: Path) -> sqlite3.Connection:
             physical_path TEXT NOT NULL,
             size INTEGER NOT NULL,
             modified_ns INTEGER NOT NULL,
+            ctime_ns INTEGER NOT NULL DEFAULT 0,
             sha256 TEXT,
             hash_status TEXT NOT NULL,
             error TEXT,
@@ -153,6 +154,7 @@ def _connect(path: Path) -> sqlite3.Connection:
         ("physical_path", "TEXT"),
         ("size", "INTEGER"),
         ("modified_ns", "INTEGER"),
+        ("ctime_ns", "INTEGER NOT NULL DEFAULT 0"),
         ("sha256", "TEXT"),
         ("hash_status", "TEXT"),
         ("error", "TEXT"),
@@ -201,6 +203,10 @@ def _source_for(path: Path) -> tuple[str, str, str | None, Path] | None:
         # Explicit sources are more specific than their containing root.
         for source in sources:
             source_path = Path(str(source["path"])).resolve()
+            if resolved == source_path and not source_path.is_dir():
+                # A file-valued source is indexed relative to its parent so its
+                # stable relative path is the filename, not ".".
+                return domain, str(source["id"]), source.get("agent", root.get("agent")), source_path.parent
             try:
                 resolved.relative_to(source_path)
             except ValueError:
@@ -250,7 +256,13 @@ def _file_features(path: Path, max_bytes: int = 5_000_000) -> tuple[str, str, in
         return extension, file_type, None, None, ""
 
 
-def record_file_event(path: str | Path, event: str = "modified", max_bytes: int = 5_000_000) -> dict[str, Any]:
+def record_file_event(
+    path: str | Path,
+    event: str = "modified",
+    max_bytes: int = 5_000_000,
+    *,
+    force_change: bool = False,
+) -> dict[str, Any]:
     """Persist one EYES file event. Missing files are recorded as deletions."""
     physical = Path(path).resolve()
     source = _source_for(physical)
@@ -267,16 +279,31 @@ def record_file_event(path: str | Path, event: str = "modified", max_bytes: int 
     conn = _connect(db_path)
     try:
         previous = conn.execute(
-            "SELECT sha256 FROM files WHERE domain=? AND source_id=? AND relative_path=?",
+            "SELECT sha256,size,modified_ns,ctime_ns,hash_status,error FROM files "
+            "WHERE domain=? AND source_id=? AND relative_path=?",
             (domain, source_id, relative),
         ).fetchone()
-        old_sha = previous[0] if previous else None
+        old_sha = previous["sha256"] if previous else None
         now = _now()
         mutation = event == "deleted" or not physical.is_file()
         if not mutation:
             stat = physical.stat()
             new_sha, status, error = _hash_file(physical, max_bytes)
-            mutation = old_sha != new_sha or previous is None
+            metadata_changed = (
+                previous is None
+                or int(previous["size"] or 0) != int(stat.st_size)
+                or int(previous["modified_ns"] or 0) != int(stat.st_mtime_ns)
+                or int(previous["ctime_ns"] or 0) != int(stat.st_ctime_ns)
+                or previous["hash_status"] != status
+                or previous["error"] != error
+            )
+            # Preserve the configured hash cutoff while detecting large-file changes.
+            mutation = (
+                old_sha != new_sha
+                or previous is None
+                or force_change
+                or (status in {"too_large", "unreadable"} and metadata_changed)
+            )
         else:
             stat = None
             new_sha, status, error = None, "deleted", None
@@ -307,12 +334,12 @@ def record_file_event(path: str | Path, event: str = "modified", max_bytes: int 
         extension, file_type, line_count, token_count, feature_terms = _file_features(physical, max_bytes)
         values = (
             domain, source_id, agent, relative, str(physical), stat.st_size,
-            stat.st_mtime_ns, new_sha, status, error, now, now, event,
+            stat.st_mtime_ns, stat.st_ctime_ns, new_sha, status, error, now, now, event,
             extension, file_type, line_count, token_count, feature_terms, generation,
         )
         columns = (
             "domain", "source_id", "agent", "relative_path", "physical_path",
-            "size", "modified_ns", "sha256", "hash_status", "error",
+            "size", "modified_ns", "ctime_ns", "sha256", "hash_status", "error",
             "first_seen_at", "last_seen_at", "last_event", "extension",
             "file_type", "line_count", "token_count", "feature_terms", "last_generation",
         )

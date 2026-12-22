@@ -1,6 +1,24 @@
 # BirdEye local completion status
 
-BirdEye is being consolidated as a standalone local application. Oracle,
+## Current architecture addendum — 2026-12-18
+
+The December 13 standing architectural decision cited from Project Memory
+(record `2ad50b892a459b8cafc87447fb72c17027a8396ca06d7553be4fce53948ed9b1`)
+supersedes historical statements below that make original LBE or Brew a
+BirdEye runtime authority/dependency, require LBE preflight before each
+mutation, or make ledger records universal execution prerequisites. BirdEye,
+LBE, and Brew are independent products. BirdEye owns its reused LBE-derived
+capabilities; agents choose when to invoke the optional inspection tool.
+BirdEye's active workspace policy and real authorization boundaries govern
+BirdEye execution. Ledgers and receipts support accountability and task-specific
+acceptance, not universal action gating. Older sections remain historical
+evidence and must not be read as the current architecture.
+
+Current deployment evidence: [Current status](CURRENT_STATUS.md). Oracle is the canonical provider; MAIN and MINI are separate execution endpoints.
+
+## Historical local-stabilization records (superseded where conflicting)
+
+BirdEye was being consolidated as a standalone local application. Oracle,
 LetterBlack LBE, and Brew are not runtime authorities or required dependencies.
 Optional integrations must remain explicitly configured and must not populate
 source roots automatically.
@@ -888,3 +906,21 @@ Continues from `e036312f55e2e075edaa7487904382e83f66da15`.
 - **Live verified (post-restart):** `birdeye_status` `WORKING` (`0.01s`); `workspace_identity` `main`/`mini` `WORKING`; `workspace_run(main, ["hostname"])` `ALLOW` / `Letterblack` (`bird-20261220-133426-b5be7d9a`, `receipt-c07d5ae155f74ad8a46df756e3d8dd5a`); `workspace_run(mini, ["hostname"])` `ALLOW` / `LetterBlack_Min` (`bird-20261220-133444-9caca7ac`, `receipt-e4f0b801e664481d886f7f18f2a927ce`); MINI Session 0 `WNetAddConnection2W` UNC `rc=0`; both receipts ingested by watcher with only 1 `project_ledger.sqlite3` upsert and `16.0%` CPU / `143.7 MiB` RSS.
 - **Isolated tests:** `pytest` `33 passed` (projection/generation/receipt-binding) + `29 passed` (`test_project_ledger.py`); isolated temp-dir matrix proved `requirement_status=None` same-task success prematurely clears `contract-verification` owed items and allows `publication_gate` to return `ready`, while `complete_task` independently still rejects (`contract_requirements_unverified`).
 - **Open / unverified:** `publication_gate` / `record_execution` fix (separate production approval); `eye_database` >5 MiB handling for `project_ledger.sqlite3` (plus `source_stamp` drift `c23ebb13...` vs `a03c0042...`); registering canonical repo `docs/` for `knowledge_route`/`birdeye_search`; sustained multi-day Oracle memory monitoring; split state-root consolidation (`state/` vs `current/state/`). Note: earlier connector timeouts/HTTP 429/Banner timeouts had multiple causes (OOM thrashing on Oracle + access-route issues); do not collapse them into one cause.
+
+## Capability-level continuation evidence — 2026-12-20 UTC (14:04–14:16)
+
+See CURRENT_STATUS.md dated capability baseline continuation for new observations and exact receipts. Reused original architecture Plan/02_BIRDEYE_TOOL_ARCHITECTURE_AND_REDEVELOPMENT.md and Project Memory Dec 7/16/18 records; original complete-clone/universal-preflight direction superseded by independent-product and discretionary-inspection corrections. Reconciled public connected client and active board counts (47 top-level, LBE nested operation schema discrepancy). GitHub exact e036312 and watcher commit 7857e94 independently present. Current source tested from canonical Oracle checkout; active provider started before later edits. GPT-local requested host route returned MCP SSE HTTP 429; existing governed BirdEye Oracle execution succeeded instead. Do not infer target failure from connector error.
+
+Changes in this continuation only: tests/test_project_ledger.py one undefined fixture field (38 passed); source/mcp/mcp_server.py status-preserving envelope + tests/test_http_mcp_server.py; agent.py unique atomic temporary file and explicit search failure + tests/test_indexed_search.py (isolated reproduction then 25 passed, 9 subtests). Byte-level targeted replacements preserve all other bytes of each file at time of edit. Concurrent independent investigation edits are observed; no claim of whole-tree preservation across sessions. No commit, deployment, restart, index rebuild, external write or paid model call for these corrections.
+
+Outstanding: complete per-operation source-to-runtime coverage (including valid inspect/hash, skills lock/fetch lifecycle, image outputs, LLM generation, Linear write authorization, loop exclusion and downstream consumers), current agent-entry delivery and task-relevant canonical documentation retrieval, board rendered status and transitions, session-source runtime/config reconciliation, live search correction acceptance, actual execution stage profiling, independent provider outage/restart/reboot tests and contract publication acceptance. Existing live evidence is partial, not universal completion. Preserve working paths; do not create duplicate authorities or restore retired/unconfigured dependencies just for green status.
+
+Further positive/negative coverage (14:18–14:23 UTC): canonical AGENTS.md discoverability via read-only source, memory inspect and exact positive/negative hash, deliberate explicit-source confinement, LBE guard/evidence, independent sequence recovery. Source correction to existing MCP sequence status mapping verified by HTTP adapter regression and registered contract/scope/index tests: 79 passed + 9 subtests (bird-20261220-142234-de7e8fa2). No production restart; suite receipt overall REVIEW due overlapping dirty-tree changes, no new/removed paths. Refer CURRENT_STATUS.md additional probes. Remaining live acceptance and rendered board verification remain open.
+
+### 2026-12-20 — rendered Control Center and final baseline checkpoint
+
+Authenticated owner Control Center overview and MCP Tools panel rendered at https://agent.letterblack.net/apps/birdeye-control, 18:29:53 UAE (14:29:53 UTC): Oracle Online; 47 live registry entries; 5 configured roots; 0 indexed skills, UNCONFIGURED; workspace generation 0/0; Memory projection 3596/3597, ISSUE (lag one); MAIN/MINI indexing EXCLUDED; mini2 and mini-brew-rebuild unavailable at reported paths; memory workspace root PARTIAL, no completed index. The Tools panel showed 47 of 47 registered, not 47 verified workflows. Connected-browser DNS failure differed from successful cloud-browser access. No network changes. Board transitions and per-operation functional acceptance remain unverified.
+
+Linear get LET-150 succeeded (exec_a04e37397da44b22850aec72ac97c232); issue describes historical observations/owner direction, not current defect proof; writes disabled. Isolated skills/EYES/locking regression 30 passed (bird-20261220-142451-a883c125), concurrent working-tree change observed, not full content-level preservation proof.
+
+Active runtime predates targeted source corrections; deployment and runtime retest outstanding. No restart, rebuild, paid generation, publication or new commit/push during this session. Existing documentation commit e036312f55e2e075edaa7487904382e83f66da15 verified in canonical and remote lineage. Outstanding: agent-entry context delivery, session ingestion/identity resolution, skills source authority, model dependency, image generation/delivery, live ledger/loop mutation verification, board transition tests and complete per-operation acceptance. No artificial production task records or charges.

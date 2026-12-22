@@ -30,6 +30,51 @@ def test_job_timeout_closes_children_and_filters_environment(local_workspace, mo
     assert not outside.exists()
 
 
+def test_posix_command_releases_owned_descendants(local_workspace):
+    import os
+    import signal
+    from pathlib import Path
+    import time
+    import pytest
+    from source.workspace import workspace_bridge as bridge
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux process group lifecycle")
+    root, cfg = local_workspace
+    program = root / "owned_worker.py"
+    program.write_text(
+        "import subprocess,sys,time\n"
+        "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],"
+        "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+        "open('owned.pid','w').write(str(p.pid))\n"
+        "if len(sys.argv)>1: time.sleep(60)\n"
+    )
+    for timed in (False, True):
+        args = (sys.executable, program.name) + (("wait",) if timed else ())
+        result = bridge.run_command(bridge.RunRequest("project", args, timeout_seconds=2), cfg)
+        pid = int((root / "owned.pid").read_text())
+        stat = Path(f"/proc/{pid}/stat")
+        def running():
+            try:
+                return stat.read_text().split(") ", 1)[1][0] != "Z"
+            except FileNotFoundError:
+                return False
+        try:
+            assert bool(result["timed_out"]) == timed
+            if not timed:
+                assert result["exit_code"] == 0
+            deadline = time.monotonic() + 2
+            while running() and time.monotonic() < deadline:
+                time.sleep(.05)
+            assert not running(), "owned descendant still running after command"
+        finally:
+            if running():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
 def test_embedded_lbe_scope_and_no_effect(local_workspace):
     import json
     from pathlib import Path
@@ -353,3 +398,25 @@ def test_escalate_approval_correlation_and_stale_policy_rejection(local_workspac
     assert app_disk["authority"]["policy"]["sha256"] == sha_v2
     assert app_disk["authority"]["approval"]["applied"] is True
     assert bridge.verify_receipt_policy_freshness(app_disk, cfg)["current"] is True
+
+
+def test_remote_ledger_lock_retries_ingestion_only(monkeypatch):
+    import sqlite3
+    from source.mcp import mcp_server as bird
+    remote = {"ok": True, "exit_code": 0, "execution_history": {"execution_id": "existing"}}
+    calls = []
+    def ingest(tool, params, result):
+        calls.append(result)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return {**result, "ledger_recorded": True}
+    monkeypatch.setattr(bird, "_ingest_remote_execution_receipt", ingest)
+    out = bird._ingest_remote_with_recovery("workspace_run", {}, remote)
+    assert out["ledger_recorded"] is True and len(calls) == 2
+    assert all(x is remote for x in calls)
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(bird, "_ingest_remote_execution_receipt", locked)
+    out = bird._ingest_remote_with_recovery("workspace_run", {"task_id": "contract"}, remote)
+    assert out["exit_code"] == 0 and out["ledger_recorded"] is False
+    assert out["status"] == "UNVERIFIED" and out["task_continuation"]["outcome_accepted"] is False

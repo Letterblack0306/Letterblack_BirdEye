@@ -2,7 +2,6 @@ from pathlib import Path
 import json
 
 import agent
-from source.indexing import birdeye_projection as projection
 from source.adapters import remote_transport
 from source.workspace import workspace_bridge
 from bridge import birdeye_request_bridge
@@ -21,12 +20,6 @@ def test_root_registry_loads_bom_without_mutation(tmp_path):
     assert agent.load_json(path)=={"roots":[]}
     assert path.read_bytes()==raw
 
-
-def test_projection_registry_loads_bom(tmp_path):
-    path=tmp_path/"projection.json"
-    raw=bom_json(path,{"schemaVersion":1,"projects":[]})
-    assert projection.Registry(path).list_projects()==[] if hasattr(projection.Registry(path),"list_projects") else projection.Registry(path)._projects==[]
-    assert path.read_bytes()==raw
 
 
 def test_workspace_bridge_loads_bom(tmp_path):

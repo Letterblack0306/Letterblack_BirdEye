@@ -2,6 +2,16 @@
 
 **Stage 0A | 29 November 2026; owner direction updated 7 December 2026 | Status: proposed, not runtime-authorized**
 
+> **Historical planning artifact:** Its BirdEye-as-clone-controller, universal
+> LBE authorization, and mandatory LBE lifecycle requirements are superseded
+> by the independent-products decision recorded in Project Memory on
+> 2026-12-13 (record `2ad50b892a459b8cafc87447fb72c17027a8396ca06d7553be4fce53948ed9b1`).
+> BirdEye owns its reused LBE-derived capabilities; agents choose when to use
+> them. Original LBE and Brew are not BirdEye runtime dependencies. Follow the
+> current [architecture contract](../docs/ARCHITECTURE_CONTRACT.md) and
+> [governance routing](../docs/GOVERNANCE_RULE_ROUTING.md), not superseded
+> requirements below.
+
 ## 1. Objective and authority
 Establish one discipline-neutral governance contract for engineering, creative, research and automation agents. Govern actions, authority, resource use and acceptance without prescribing every reasoning or creative decision. The owner retains final integration and release control. BirdEye is master for task/workflow, capability catalog, and execution orchestration. BirdEye must contain the complete LBE CLI feature and tool set through its existing independent clone, and that clone governs all execution. A registered workspace ID bounds workspace operations and supplies the exact scope for intent-triggered indexing; it does not limit governance to registered paths. Do not add a separate guard or replace the clone with selected features. Make implementation changes only to cloned BirdEye items in the authorized Test workspace; do not modify the original LBE CLI or the separate PC indexer project. The agent-facing LBE audit service remains a distinct workspace-audit interface. Oracle is the central service provider; MAIN and MINI are independent consumers and execution environments, not subordinate copies of one machine. The Image Generation Engine remains independently owned.
 

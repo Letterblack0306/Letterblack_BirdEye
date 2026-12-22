@@ -34,7 +34,7 @@ AREAS = {
 TOP = {"agent.py", "http_mcp_server.py", "verify.py", "README.md", "AGENTS.md",
        ".gitignore", ".env.example", "pytest.ini"}
 CONFIG = {"config.json", "eye_workspace.json", "eye_memory.json", "eye_skills.json",
-          "governance.json", "birdeye_projection_config.json", "managed_child_ports.json"}
+          "governance.json", "managed_child_ports.json", "auth.json"}
 LOCAL = {"state", "eye_Databa", "systems", ".venv", ".pytest_cache", ".git", ".skills",
          "archive", "authority", "lbe_system/source/state",
          "lbe_system/source/lbe_guard_inspector.egg-info", "lbe_system/source/build",
@@ -103,7 +103,7 @@ def inventory(root, installed):
                 if p.suffix == ".py" and (parts[0] == "source" or area == "root"):
                     entry["imports"] = dependencies(p)
     walk(root)
-    for rel in TOP | {a for a in AREAS if not a.startswith(".")} | {"config/" + n for n in CONFIG}:
+    for rel in TOP | {a for a in AREAS if not a.startswith(".")} | {"config/" + n for n in CONFIG - {"auth.json"}}:
         if prefix + rel not in entries:
             raise ValueError(f"Missing required path: {rel}")
     shared = {k[len(prefix):]: v["sha256"] for k, v in entries.items()

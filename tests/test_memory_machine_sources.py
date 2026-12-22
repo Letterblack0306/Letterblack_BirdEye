@@ -644,3 +644,27 @@ def test_shared_project_memory_plans_recall_sources_and_message(
     degraded = eye_query.memory_query("search", query="BirdEye plan", k=5)
     assert degraded["ok"] is True and degraded["count"] >= 1
     assert any("project-memory-plans" in w for w in degraded.get("warnings", []))
+
+
+def test_session_correlation_uses_active_cwd_when_project_path_is_missing():
+    conn = sqlite3.connect(":memory:")
+    row = {
+        "conversation_id": "codex-main-active-cwd",
+        "session_context": json.dumps({
+            "machine_id": "main",
+            "agent_id": "codex",
+            "session_id": "session-1",
+            "launch_cwd": "/home/ubuntu",
+            "active_cwd": "/srv/Birdeye_MCP/current",
+            "project_path": None,
+            "project_association": "UNRESOLVED",
+        }),
+        "content_text": "Continuing the BirdEye workspace task",
+    }
+    correlated = eye_query._correlate_session_context(
+        row, known_roots=[], conv_cache={}, conn=conn
+    )
+    conn.close()
+    assert correlated is not None
+    assert correlated["project_path"] == "/srv/Birdeye_MCP/current"
+    assert correlated["project_association"] == "RESOLVED"

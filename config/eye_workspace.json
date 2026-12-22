@@ -23,16 +23,6 @@
       "enabled": true,
       "index": false,
       "git": false
-    },
-    {
-      "id": "gpt-knowledge",
-      "path": "docs",
-      "class": "knowledge",
-      "source_class": "knowledge",
-      "authority": "current",
-      "enabled": true,
-      "index": false,
-      "git": false
     }
   ]
 }

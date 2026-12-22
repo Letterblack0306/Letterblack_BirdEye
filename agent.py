@@ -103,7 +103,7 @@ _AUTHORIZED_PROGRESS_FIELDS: frozenset[str] = frozenset({
 })
 
 
-_ALLOWED_ROOT_CLASSES: frozenset[str] = frozenset({"workspace", "reference", "knowledge", "memory"})
+_ALLOWED_ROOT_CLASSES: frozenset[str] = frozenset({"workspace", "reference", "knowledge", "memory", "skills"})
 
 
 
@@ -129,12 +129,16 @@ def load_json(path: Path) -> dict[str, Any]:
 
 def write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(value, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    temporary.replace(path)
+    # Each writer owns its temporary file; concurrent readers see complete JSON.
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps(value, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def sha256_file(path: Path) -> str:
@@ -1844,6 +1848,7 @@ def search_workspace(
         return output
     except (sqlite3.Error, OSError, IOError) as exc:
         return {
+            "ok": False,
             "query": query,
             "search_completed": False,
             "outcome": "search_failed",
@@ -1856,7 +1861,7 @@ def search_workspace(
             connection.close()
 
 
-def database_status() -> dict[str, Any]:
+def database_status(*, include_totals: bool = True) -> dict[str, Any]:
     # A status read must never compete for the single-writer SQLite lock.
     # open_database() executes schema DDL and registry UPSERTs; using it here
     # used to block live MCP root/status calls behind an active index trace.
@@ -1871,7 +1876,7 @@ def database_status() -> dict[str, Any]:
         connection.execute("PRAGMA query_only=ON")
     try:
         ctx = Context.load()
-        if connection is not None:
+        if connection is not None and include_totals:
             totals = connection.execute(
                 """
                 SELECT COUNT(*) AS file_count, COALESCE(SUM(size),0) AS total_bytes,
@@ -1881,6 +1886,17 @@ def database_status() -> dict[str, Any]:
                 FROM files
                 """
             ).fetchone()
+            last_run = connection.execute(
+                "SELECT * FROM runs ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+        elif connection is not None:
+            totals = {
+                "file_count": 0,
+                "total_bytes": 0,
+                "hashed_count": 0,
+                "large_count": 0,
+                "unreadable_count": 0,
+            }
             last_run = connection.execute(
                 "SELECT * FROM runs ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
@@ -1895,7 +1911,7 @@ def database_status() -> dict[str, Any]:
             last_run = None
         roots = []
         for root in ctx.roots:
-            if connection is not None:
+            if connection is not None and include_totals:
                 counts = connection.execute(
                     """
                     SELECT COUNT(*) AS indexed_files,

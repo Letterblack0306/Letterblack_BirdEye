@@ -36,3 +36,13 @@ authority/
 .pytest_cache/
 lbe_system/source/build/
 *.egg-info/
+
+# Secrets and credentials: never commit
+config/auth.json
+config/*.secret*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.tmp

@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "projection": {
-    "noWebhook": true,
-    "readOnly": true,
-    "noNewRuntimeAuthority": true
-  },
-  "projects": []
-}

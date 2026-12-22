@@ -113,29 +113,71 @@ def _team_of_issue(issue_id: str) -> str | None:
     return ((result.get("data") or {}).get("issue") or {}).get("team",{}).get("id")
 
 def _request(query: str, variables: dict) -> dict:
+    import time
     token = _key()
     if not token:
         return {"ok":False,"error":"LINEAR_NOT_CONNECTED","message":"Configure Linear once in the BirdEye gateway owner's protected credential store. No per-agent authentication is needed."}
-    req = urllib.request.Request(API, json.dumps({"query":query,"variables":variables}).encode("utf-8"),
-        {"Content-Type":"application/json","Authorization":token, "User-Agent":"BirdEye-Linear/1"},method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=12) as response:
-            obj = json.loads(response.read(1000000).decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        return {"ok":False,"error":"LINEAR_HTTP_ERROR","status":exc.code}
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        return {"ok":False,"error":"LINEAR_UNAVAILABLE"}
-    if obj.get("errors"):
-        return {"ok":False,"error":"LINEAR_GRAPHQL_ERROR","messages":[str(x.get("message","GraphQL error"))[:160] for x in obj["errors"][:3]]}
-    return {"ok":True,"data":obj.get("data",{})}
+    body = json.dumps({"query":query,"variables":variables}).encode("utf-8")
+    headers = {"Content-Type":"application/json","Authorization":token, "User-Agent":"BirdEye-Linear/1"}
+    last_error = None
+    for attempt in range(2):
+        req = urllib.request.Request(API, body, headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=12) as response:
+                raw = response.read(1000001)
+                if len(raw) > 1000000:
+                    return {"ok":False,"error":"LINEAR_INVALID_RESPONSE","message":"Response exceeds size limit."}
+                obj = json.loads(_decode_text_bytes(raw))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt == 0 and query.lstrip().startswith("query"):
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    delay = float(retry_after) if retry_after else 1.0
+                except ValueError:
+                    from email.utils import parsedate_to_datetime
+                    try:
+                        delay = max(0.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+                    except (ValueError, TypeError, OverflowError):
+                        return {"ok":False,"error":"LINEAR_RATE_LIMITED","status":429}
+                if not 0 <= delay <= 5:
+                    return {"ok":False,"error":"LINEAR_RATE_LIMITED","status":429}
+                time.sleep(delay)
+                last_error = {"ok":False,"error":"LINEAR_RATE_LIMITED","status":429}
+                continue
+            return {"ok":False,"error":"LINEAR_RATE_LIMITED" if exc.code == 429 else "LINEAR_HTTP_ERROR","status":exc.code}
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            return {"ok":False,"error":"LINEAR_UNAVAILABLE"}
+        if not isinstance(obj, dict):
+            return {"ok":False,"error":"LINEAR_INVALID_RESPONSE","message":"Expected JSON object from Linear GraphQL endpoint."}
+        if obj.get("errors"):
+            errs = obj["errors"] if isinstance(obj["errors"], list) else [obj["errors"]]
+            return {"ok":False,"error":"LINEAR_GRAPHQL_ERROR","messages":[str(x.get("message","GraphQL error") if isinstance(x, dict) else x)[:160] for x in errs[:3]]}
+        data = obj.get("data")
+        if data is None or not isinstance(data, dict):
+            return {"ok":False,"error":"LINEAR_INVALID_RESPONSE","message":"Missing GraphQL data object."}
+        return {"ok":True,"data":data}
+    return last_error or {"ok":False,"error":"LINEAR_UNAVAILABLE"}
+
+def _validate_mutation(result: dict, operation: str) -> dict:
+    if not result.get("ok"):
+        return result
+    data = result.get("data")
+    payload = data.get(operation) if isinstance(data, dict) else None
+    issue = payload.get("issue") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        return {"ok":False,"error":"LINEAR_MUTATION_FAILED"}
+    if not isinstance(issue, dict) or not isinstance(issue.get("id"), str) or not issue["id"].strip():
+        return {"ok":False,"error":"LINEAR_INVALID_RESPONSE","message":"Mutation result lacks issue identity."}
+    return result
 
 def invoke(name: str, params: dict) -> dict:
     if name not in NAMES:
         return {"ok":False,"error":"UNKNOWN_LINEAR_TOOL"}
     if name == "linear_status":
+        key_readable = bool(_key())
         return {"ok":True,"provider":"linear","connection_scope":"BirdEye gateway owner","credential_stored":credential_present(),
-                "credential_usable":bool(_key()),"write_enabled":bool(_write_policy()),
-                "authentication":_credential_backend()}
+                "credential_readable":key_readable,"credential_usable":key_readable,"remote_auth_verified":False,
+                "write_enabled":bool(_write_policy()),"authentication":_credential_backend()}
     if name in ("linear_create_issue","linear_update_issue"):
         policy = _write_policy()
         if not policy:
@@ -145,8 +187,9 @@ def invoke(name: str, params: dict) -> dict:
             desc = params.get("description","")
             if not isinstance(title,str) or not title.strip() or len(title)>250 or not isinstance(desc,str) or len(desc)>15000:
                 return {"ok":False,"error":"INVALID_INPUT"}
-            return _request("mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id identifier title url}}}",
-                            {"input":{"teamId":policy["team_id"],"title":title.strip(),"description":desc}})
+            res = _request("mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id identifier title url}}}",
+                           {"input":{"teamId":policy["team_id"],"title":title.strip(),"description":desc}})
+            return _validate_mutation(res, "issueCreate")
         issue = params.get("id")
         changes={key:params[key] for key in ("title","description") if key in params}
         if (not isinstance(issue,str) or not issue.strip() or len(issue)>80 or not changes or
@@ -155,8 +198,9 @@ def invoke(name: str, params: dict) -> dict:
             return {"ok":False,"error":"INVALID_INPUT"}
         if _team_of_issue(issue)!=policy["team_id"]:
             return {"ok":False,"error":"LINEAR_TEAM_DENIED"}
-        return _request("mutation($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success issue{id identifier title url}}}",
-                        {"id":issue,"input":changes})
+        res = _request("mutation($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success issue{id identifier title url}}}",
+                       {"id":issue,"input":changes})
+        return _validate_mutation(res, "issueUpdate")
     if name == "linear_search_issues":
         raw_term = params.get("query")
         term = raw_term.strip() if isinstance(raw_term,str) else ""
