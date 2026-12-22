@@ -25,10 +25,17 @@ Copy-Item -Path (Join-Path $sourceDir '*') -Destination $desktopDst -Recurse -Fo
 New-Item -ItemType Directory -Path $cacheDesk -Force | Out-Null
 Copy-Item -Path (Join-Path $sourceDir '*') -Destination $cacheDesk -Recurse -Force
 
-$bridgeSrc = Join-Path $parentDir 'Windows-Puppeteer-Command-Bridge'
-if ((Test-Path (Join-Path $bridgeSrc 'src\browser.mjs')) -and -not (Test-Path (Join-Path $bridgeDst 'src\browser.mjs'))) {
-  New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
-  robocopy $bridgeSrc $bridgeDst /E /XD artifacts .git /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+$bundleTar = Join-Path $parentDir 'runtime-bundle.tar'
+if (-not (Test-Path (Join-Path $bridgeDst 'src\browser.mjs'))) {
+  if (Test-Path $bundleTar) {
+    tar -xf $bundleTar -C $installRoot Windows-Puppeteer-Command-Bridge
+  } else {
+    $bridgeSrc = Join-Path $parentDir 'Windows-Puppeteer-Command-Bridge'
+    if (Test-Path (Join-Path $bridgeSrc 'src\browser.mjs')) {
+      New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
+      robocopy $bridgeSrc $bridgeDst /E /XD artifacts .git /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+    }
+  }
 }
 
 $exePath = Join-Path $desktopDst 'Desktop.exe'
