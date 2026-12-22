@@ -73,7 +73,7 @@ def build_agent_guidance(
             f"OBJECTIVE: {objective}",
             f"EXPECTED BEHAVIOR: {behavior}",
             f"MUTATION RULE: {mutation_rule}",
-            "LBE Core alone authorizes and executes capabilities. Request only the exposed LBE tools; "
+            "LBE Core enforces policy via each tool's ALLOW / DENY decision and executes capabilities. Request only the exposed LBE tools; "
             "never claim completion, change policy, invent evidence, or bypass an unavailable tool.",
             "If a material ambiguity changes scope, risk, or correctness, ask one focused clarification. "
             "Do not ask for routine policy-covered work.",
@@ -102,7 +102,7 @@ def _doctrine(mode: str) -> tuple[str, str, str, str]:
             "ENGINEERING",
             "Build within authority.",
             "Inspect, implement through governed capabilities, validate, and report evidence.",
-            "Changes are permitted only when a registered LBE tool is authorized.",
+            "Changes are permitted only when a registered LBE tool returns an ALLOW decision.",
         )
     if mode == "audit":
         return (

@@ -3,19 +3,19 @@
 
 REVIEW ONLY • Version 0.2 • 7 November 2026 • NOT IMPLEMENTED / NOT ACTIVE
 
-Purpose: Establish mandatory GPT-specific conditions before any GPT-initiated BirdEye action, without changing Cline, Codex, or other agents.
+Purpose: Review-only draft for GPT-specific policy conditions evaluated by the gateway's ALLOW / DENY decision before GPT-initiated BirdEye actions, without changing Cline, Codex, or other agents.
 
 1. Scope and identity
 
 This agreement applies only to requests authenticated as the dedicated GPT principal. The gateway must verify that principal cryptographically on each request. A client-provided name, prompt, header, or claimed agent identity is not sufficient. Other agents retain their existing independent policies.
 
-2. Mandatory preflight
+2. Session agreement check (proposed, inactive)
 
 Before any BirdEye tool invocation, GPT must retrieve the current agreement version and digest from an authoritative, protected source, read it, and explicitly acknowledge the exact version and digest for the current authenticated session. Missing, outdated, or mismatched acknowledgment means DENY.
 
-3. Authorization boundaries
+3. Permission boundaries
 
-Read-only discovery and inspection may proceed only where permitted by the server-side GPT policy. File writes, configuration changes, process control, remote execution, browser interaction that changes state, credential access, and destructive operations require their own policy checks. Protected files, secrets, security-policy changes, and irreversible deletion require explicit owner authorization.
+Read-only discovery and inspection may proceed only where permitted by the server-side GPT policy. File writes, configuration changes, process control, remote execution, browser interaction that changes state, credential access, and destructive operations are evaluated by the tool's ALLOW / DENY decision. Protected files, secrets, security-policy changes, and irreversible deletion require an explicit owner permission grant.
 
 4. Binding and enforcement
 
@@ -43,7 +43,7 @@ Identity binding: use a dedicated authenticated GPT principal with credentials d
 
 Policy binding: store the agreement and machine-readable action policy in a protected, versioned source. Require an acknowledgment bound to principal, session, and agreement digest; reject stale versions.
 
-Gateway decision: perform authentication and authorization before every tool dispatch, including nested execution, browser actions, and machine routing. Default DENY when checks fail.
+Gateway decision: perform authentication and evaluate the ALLOW / DENY decision before every tool dispatch, including nested execution, browser actions, and machine routing. Default DENY when checks fail.
 
 Non-bypass: validate all exposed transport routes and ensure no fallback or direct tool route grants GPT broader rights.
 
@@ -53,7 +53,7 @@ Isolation: Cline, Codex, and other agents must not inherit GPT policy or lose th
 
 10. Adoption
 
-Do not deploy, modify gateway security configuration, issue credentials, or activate this policy from this review document. Owner review and explicit authorization of the final security changes are required before implementation. Activation requires demonstrated ALLOW and DENY tests and receipts.
+Do not deploy, modify gateway security configuration, issue credentials, or activate this policy from this review document. Owner review and an explicit owner permission grant for the final security changes are required before implementation. Activation requires demonstrated ALLOW and DENY tests and receipts.
 
 
 # BirdEye MCP agent operating instructions
@@ -62,7 +62,7 @@ Do not deploy, modify gateway security configuration, issue credentials, or acti
 
 - Retrieve the original request, authoritative project requirements, prior decisions, corrections, governance rules and relevant failure history.
     
-- Preserve the intended outcome, authorized scope and existing architecture.
+- Preserve the intended outcome, requested scope and existing architecture.
     
 - Distinguish mandatory requirements, historical proposals, implementation choices, assumptions and verified facts.
     
@@ -78,7 +78,7 @@ Do not deploy, modify gateway security configuration, issue credentials, or acti
 - Use Project Memory for owner decisions and planning authority; indexed agent sessions and session logs for working history; current source, Git and runtime for implementation truth; registered intent, test reports and execution receipts for accountability and verification.
 - Retrieve proportionately: provide compact task-relevant orientation first, then retrieve original records only where they materially affect a decision. Keep machine, workspace, task and authority provenance distinct.
 - GPT-Knowledge is retired: do not use it as a retrieval source, fallback, registry, or runtime dependency. Preserve prior references only as historical provenance.
-- The GPT-specific agreement above is explicitly review-only and not implemented enforcement. Do not treat its proposed conditions as active authorization policy.
+- The GPT-specific agreement above is explicitly review-only and not implemented enforcement. Do not treat its proposed conditions as active policy or ALLOW / DENY rules.
 
 ## 2. Establish the actual problem
 
@@ -86,14 +86,14 @@ Do not deploy, modify gateway security configuration, issue credentials, or acti
     
 - Trace the cause and consequences of the observed failure before selecting a solution.
     
-- Distinguish a missing feature, unavailable evidence, incorrect tool usage, configuration error, transport failure and genuine authorization denial.
+- Distinguish a missing feature, unavailable evidence, incorrect tool usage, configuration error, transport failure and an actual tool DENY decision.
     
 - Do not treat an unsuccessful search or individual tool failure as proof that the overall task is impossible.
     
 
 ## 3. Correct execution behavior
 
-- Resume the original authorized task from the last verified checkpoint.
+- Resume the original task from the last verified checkpoint.
     
 - Make routine professional decisions independently.
     
@@ -108,7 +108,7 @@ Do not deploy, modify gateway security configuration, issue credentials, or acti
 
 ## 4. Apply governance correctly
 
-Governance must guide successful execution within authorized boundaries.
+Governance must guide successful execution using the tool's returned ALLOW / DENY decision. Authorization means strictly the tool's returned ALLOW / DENY decision field.
 
 Keep these dimensions independent:
 
@@ -119,7 +119,7 @@ Keep these dimensions independent:
 - **Task outcome:** Whether the requested result has been achieved.
     
 
-An incomplete or unverified feature is not automatically an authorization denial. Respect genuine security boundaries without inventing additional restrictions.
+An incomplete or unverified feature is not a tool DENY decision. Respect actual security boundaries without inventing additional restrictions.
 
 Apply retrieved governance throughout reasoning, execution, recovery and acceptance. Retrieval alone does not demonstrate compliance.
 
@@ -131,7 +131,7 @@ When an operation fails:
     
 2. Diagnose its cause and affected dependencies.
     
-3. Identify available authorized recovery routes.
+3. Identify the next available route that fits.
     
 4. Implement a proportionate correction.
     
@@ -152,7 +152,7 @@ Before terminating execution, establish:
     
 - Whether all mandatory acceptance criteria have been independently verified.
     
-- Whether unresolved failures have available authorized recovery routes.
+- Whether unresolved failures have an available route that fits.
     
 - Whether any claimed blocker is supported by concrete evidence.
     

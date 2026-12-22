@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import hmac
 import json
 import os
@@ -18,6 +19,7 @@ SERVER_NAME = "letterblack-birdeye"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
 MCP_PATH = "/mcp"
+_AUTHENTICATED_PRINCIPAL: ContextVar[dict[str, Any] | None] = ContextVar("birdeye_authenticated_principal", default=None)
 
 
 def _is_loopback(host: str) -> bool:
@@ -72,13 +74,12 @@ def _invoke_tool(
     arguments: dict[str, Any],
     principal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if name in loops._LOOP_NAMES and name.startswith("loop_"):
-        raw = loops.invoke(name, arguments)
-        receipt = _agreement_enforcement_receipt(name, arguments, principal, "ALLOW" if raw.get("ok") is not False else "DENY")
-        wrapped = bird._add_contract_receipt(raw)
-        wrapped["agreement_receipt"] = receipt
-        return wrapped
-    schema_errors = bird.validate_tool_arguments(name, arguments)
+    is_loop = name in loops._LOOP_NAMES and name.startswith("loop_")
+    if is_loop:
+        definition = next(item for item in loops._LOOP_TOOLS if item["name"] == name)
+        schema_errors = bird._validate_json_schema(arguments, definition["inputSchema"])
+    else:
+        schema_errors = bird.validate_tool_arguments(name, arguments)
     if schema_errors:
         receipt = _agreement_enforcement_receipt(name, arguments, principal, "DENY", "; ".join(schema_errors))
         wrapped = bird._add_contract_receipt({
@@ -89,9 +90,12 @@ def _invoke_tool(
         })
         wrapped["agreement_receipt"] = receipt
         return wrapped
-    raw = bird.invoke(name, arguments)
-    decision = "ALLOW" if raw.get("ok") is not False else "DENY"
-    receipt = _agreement_enforcement_receipt(name, arguments, principal, decision, raw.get("error"))
+    raw = loops.invoke(name, arguments) if is_loop else bird.invoke(name, arguments)
+    authority = raw.get("authority") or {}
+    layers = raw.get("lifecycle_layers") or {}
+    denied = authority.get("decision") == "DENY" or layers.get("authorization") == "DENY"
+    decision = "DENY" if denied else "ALLOW"
+    receipt = _agreement_enforcement_receipt(name, arguments, principal, decision, authority.get("reason") if denied else None)
     wrapped = bird._add_contract_receipt(raw)
     wrapped["agreement_receipt"] = receipt
     return wrapped
@@ -170,9 +174,7 @@ def build_app():
     async def on_call_tool(ctx, params):
         name = str(params.name)
         arguments = dict(params.arguments or {})
-        principal = None
-        if ctx is not None:
-            principal = getattr(ctx, "birdeye_principal", None)
+        principal = _AUTHENTICATED_PRINCIPAL.get()
         result = await asyncio.to_thread(_invoke_tool, name, arguments, principal)
         image_data = result.get("_image_base64") if isinstance(result, dict) else None
         if image_data:
@@ -309,7 +311,11 @@ def build_app():
                     return
                 scope = dict(scope)
                 scope["birdeye_principal"] = principal
-                await self.app(scope, receive, send)
+                token = _AUTHENTICATED_PRINCIPAL.set(principal)
+                try:
+                    await self.app(scope, receive, send)
+                finally:
+                    _AUTHENTICATED_PRINCIPAL.reset(token)
                 return
 
             if mode == "enforced":

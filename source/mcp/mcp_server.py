@@ -184,12 +184,12 @@ def refresh_live_runtime(
 BIRDEYE_MCP_INSTRUCTIONS = (
     "BirdEye is an independent local MCP gateway for workspace evidence, capabilities, governed execution, and user-configured Memory, Skills, and knowledge roots. Reused LBE functionality is embedded as BirdEye-owned capability; BirdEye does not require the separate original LBE or Brew product at runtime.\n"
     "At task entry, recover the original user objective, acceptance requirements, applicable active rules, relevant prior decisions, corrections, already verified progress and known failures from existing evidence. Discover actual available capabilities and resolve target identity before consequential decisions. Retrieve progressively; do not require exhaustive lookup or a fixed preflight. Distinguish requirements, constraints, assumptions and implementation choices. Trace causes, dependencies and consequences before selecting a repair.\n"
-    "At task entry, understand the user's objective and discover BirdEye's available tools. The agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output does not authorize an operation or prove task completion.\n"
+    "At task entry, understand the user's objective and discover BirdEye's available tools. The agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output neither allows an operation nor proves task completion.\n"
     "Use the appropriate BirdEye tool for local files, repositories, workspaces, history, and commands instead of asking the user to provide information BirdEye can access. Supply the resolved registered workspace ID, an allowed local absolute path, or explicitly configured machine-qualified target as appropriate; never guess a workspace, impose unnecessary registration, or switch machines after a remote failure.\n"
-    "Honor the active BirdEye policy, target ownership, workspace scope, permission, and genuine authorization boundaries. Tool availability and workspace registration alone do not grant permission. Request approval only where the actual policy or missing authorization requires it; do not create approval, ledger, or preflight prerequisites that the active contract does not require.\n"
+    "Policy is enforced by the tool itself: authorization means only the decision field returned by the tool (ALLOW or DENY with a reason). ALLOW means proceed. DENY ends that route - read its reason and adapt to the next available route that fits. Do not guess permission or treat a missing DENY as a block; stop only when every suitable route returns a real DENY with a receipt. Tool availability and workspace registration alone do not grant permission; do not create approval, ledger, or preflight prerequisites that the active contract does not require.\n"
     "Use evidence proportionate to the task. Prefer current source and fresh runtime observations over historical memory or stale indexes. Select and run relevant checks; independently verify the actual effect and report remaining uncertainty. Exit code 0, a receipt, or an inspection PASS alone does not establish completion.\n"
-    "Use the existing task ledger and receipts for multi-step outcome-bearing tasks: retain the original objective, stable task_id and required effects; reuse the ID across execution and recovery. An unbound command is execution tracking only, never a user-outcome acceptance. A partial result, failure or missing verification is a reason to continue applicable authorized work, not a reason to end the user task. Recover using current evidence and alternative authorized routes, verify the actual requested effects, and only then claim completion. If stopping is genuinely necessary, distinguish the exact external boundary from recoverable work; preserve the remaining objective for continuation. No ledger or preflight prerequisite is imposed on ordinary operations. For publishing, honor the applicable publication gate.\n"
-    "Do not substitute a plan, audit, proposed steps, successful dispatch or status update for requested implementation. A missing capability or failed lookup is not proof that the task is impossible. Recover the existing task ID and verified state after interruption; investigate the actual failure, choose another authorized route where appropriate, and continue independent work. Before stopping, compare the observed result with the original objective and check that no relevant recoverable authorized work remains. Respect genuine denials; never bypass permission, fabricate evidence or self-approve a required owner decision. For task-specific publication readiness supply evidence.task_id to publication_gate; workspace or global readiness is not task acceptance.\n"
+    "Use the existing task ledger and receipts for multi-step outcome-bearing tasks: retain the original objective, stable task_id and required effects; reuse the ID across execution and recovery. An unbound command is execution tracking only, never a user-outcome acceptance. A partial result, failure or missing verification is a reason to continue applicable work, not a reason to end the user task. Recover using current evidence and the next available route that fits, verify the actual requested effects, and only then claim completion. If stopping is genuinely necessary, distinguish the exact external boundary from recoverable work; preserve the remaining objective for continuation. No ledger or preflight prerequisite is imposed on ordinary operations. For publishing, honor the applicable publication gate.\n"
+    "Do not substitute a plan, audit, proposed steps, successful dispatch or status update for requested implementation. A missing capability or failed lookup is not proof that the task is impossible. Recover the existing task ID and verified state after interruption; investigate the actual failure, adapt to another available route that fits, and continue independent work. Before stopping, compare the observed result with the original objective and check that no relevant recoverable work remains. Respect genuine denials; never bypass permission, fabricate evidence or self-approve a required owner decision. For task-specific publication readiness supply evidence.task_id to publication_gate; workspace or global readiness is not task acceptance.\n"
     "Use Memory or resolve/fetch a skill when relevant to the task. Respect an existing skill lock when one applies. Recover from failures using observed evidence and avoid repeating an unchanged failed approach. Keep changes scoped, preserve unrelated work, and leave the workspace coherent."
 )
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
@@ -506,7 +506,7 @@ _LBE_SCHEMA = {
     "description": (
         "Optional BirdEye-native inspection and intelligence capabilities adapted "
         "from LBE. Agents choose when these operations are useful; none is a "
-        "universal execution prerequisite or authorization grant. Capabilities "
+        "universal execution prerequisite or permission grant. Capabilities "
         "lists operations; status, context, profile, evidence and guard inspect "
         "BirdEye workspaces; memory searches historical evidence only; audit composes read-only status, capabilities, and optional workspace profile and lifecycle context."
     ),
@@ -2962,14 +2962,14 @@ def _continuation_next_action(
         )
 
     if execution_failed:
-        return "Recover or reconcile the failed operation using evidence; continue independent authorized work."
+        return "Recover or reconcile the failed operation using evidence; continue independent work using a suitable route."
     if digest.get("open_owed_count"):
-        return "Resolve outstanding obligations with requirement-bound evidence; continue independent authorized work."
+        return "Resolve outstanding obligations with requirement-bound evidence; continue independent work using a suitable route."
     if tracking:
         return "Verify the original user outcome separately; this is execution tracking only."
     if accepted:
         return "Deliver verified outcome."
-    return "Continue authorized work or verify remaining requirements before stopping."
+    return "Continue remaining work using a suitable route or verify remaining requirements before stopping."
 
 
 def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -3164,7 +3164,9 @@ def birdeye_status() -> dict[str, Any]:
         )
         domain_states = {
             domain: (
-                "ready"
+                "degraded"
+                if eyes.get("ok") is False or (entry.get("lag") or 0) > 0 or entry.get("status") == "DEGRADED"
+                else "ready"
                 if entry.get("local_projection_enabled") and entry.get("schema_valid")
                 else "error"
                 if entry.get("local_projection_enabled") and not entry.get("schema_valid")
@@ -3175,6 +3177,7 @@ def birdeye_status() -> dict[str, Any]:
             for domain, entry in domains.items()
             if isinstance(entry, dict)
         }
+        ok = ok and eyes.get("ok") is not False and "degraded" not in domain_states.values()
         return {
             "ok": ok,
             "status": "WORKING" if ok else "NOT WORKING",
