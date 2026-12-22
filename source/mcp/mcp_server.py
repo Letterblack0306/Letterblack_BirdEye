@@ -665,11 +665,11 @@ _DESKTOP_ACTION_SCHEMA = {
 
 _BROWSER_ACTION_SCHEMA = {
     "name": "browser_action",
-    "description": "Control Chrome on a registered Windows workspace via the shared BirdEye Desktop/Puppeteer runtime. Use describe or tabs first; mutations require index, expected_url, and selector.",
+    "description": "Control Chrome on a registered Windows workspace via the shared BirdEye Puppeteer runtime. Use status or tabs first; mutations require index, expected_url, and selector.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"]},
+            "action": {"type": "string", "enum": ["status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"]},
             "workspace": {"type": "string", "minLength": 1},
             "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
             "index": {"type": "integer", "minimum": 0},
@@ -2873,6 +2873,17 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 argv = [sys.executable, "-m", "source.adapters.desktop_remote",
                         json.dumps(params,ensure_ascii=True),str(capture_path or "")]
             is_read = action in ("capture", "cursor", "status")
+            target_ws_id = str(params.get("workspace") or params.get("client_id") or "").strip().lower()
+            target_read_only = False
+            if not is_read and target_ws_id:
+                try:
+                    _cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+                    for _r in _cfg.get("roots", []) if isinstance(_cfg, dict) else []:
+                        if isinstance(_r, dict) and str(_r.get("id") or "").strip().lower() == target_ws_id:
+                            target_read_only = str(_r.get("permission") or "read_only").strip().lower() != "write_allowed"
+                            break
+                except (OSError, ValueError):
+                    pass
             req_args = {k: v for k, v in params.items() if k != "request_id"}
             try:
                 gate, receipt = governed_tool_invoke(
@@ -2889,6 +2900,8 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                     workspace_root=BIRDEYE_DIR,
                     operation_id=params.get("request_id"),
                     approval_granted=False,
+                    explicitly_forbidden=target_read_only,
+                    forbidden_rule="target-workspace-read-only" if target_read_only else None,
                 )
             except Exception:
                 if capture_path is not None:
@@ -2958,6 +2971,17 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 str(capture_path or ""),
             ]
             is_read = action in _BROWSER_READ_ACTIONS
+            target_ws_id = str(params.get("workspace") or params.get("client_id") or "").strip().lower()
+            target_read_only = False
+            if not is_read and target_ws_id:
+                try:
+                    _cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+                    for _r in _cfg.get("roots", []) if isinstance(_cfg, dict) else []:
+                        if isinstance(_r, dict) and str(_r.get("id") or "").strip().lower() == target_ws_id:
+                            target_read_only = str(_r.get("permission") or "read_only").strip().lower() != "write_allowed"
+                            break
+                except (OSError, ValueError):
+                    pass
             req_args = {k: v for k, v in params.items() if k != "request_id"}
             try:
                 gate, receipt = governed_tool_invoke(
@@ -2974,6 +2998,8 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                     workspace_root=BIRDEYE_DIR,
                     operation_id=params.get("request_id"),
                     approval_granted=False,
+                    explicitly_forbidden=target_read_only,
+                    forbidden_rule="target-workspace-read-only" if target_read_only else None,
                 )
             except Exception:
                 if capture_path is not None:

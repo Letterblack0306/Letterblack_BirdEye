@@ -47,7 +47,7 @@ def _ensure_smb_root(_root):
 def _resolve_windows_runtime(_birdeye_root):
     import tarfile
     _ensure_smb_root(_birdeye_root)
-    _cache_base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "BirdEye" / "runtime-cache"
+    _cache_base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "BirdEye" / "runtime"
     if _birdeye_root:
         try:
             _src_dir = Path(_birdeye_root) / "tools" / "windows-runtime"
@@ -67,7 +67,14 @@ def _resolve_windows_runtime(_birdeye_root):
                             _dest = (_cache_base / _m.name).resolve()
                             if not str(_dest).startswith(str(_base_resolved)):
                                 raise ValueError("Unsafe tar member path")
-                        _tf.extractall(_cache_base)
+                            if _m.isdir():
+                                _dest.mkdir(parents=True, exist_ok=True)
+                            elif _m.isfile():
+                                _dest.parent.mkdir(parents=True, exist_ok=True)
+                                _src = _tf.extractfile(_m)
+                                if _src is not None:
+                                    with _src:
+                                        _dest.write_bytes(_src.read())
                     _stamp.write_text(_expected + "\n", encoding="utf-8")
         except OSError:
             pass

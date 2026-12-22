@@ -1,4 +1,9 @@
-"""Run the shared BirdEye browser adapter (Desktop.exe web + Puppeteer) on a registered Windows host."""
+"""Run the shared BirdEye browser adapter (Puppeteer CDP) on a registered Windows host.
+
+Decoupled from the Desktop tray listener so browser status/tabs/automation never
+block on a 5-second Desktop pipe timeout. Performs a fast (<0.5s) loopback CDP
+health probe before invoking Node/Puppeteer.
+"""
 from __future__ import annotations
 
 import base64
@@ -10,51 +15,66 @@ from source.adapters.machine_ssh_target import _route, run_ssh_program
 from source.adapters.windows_runtime_sync import REMOTE_RESOLVE_SNIPPET
 
 ROOT = Path(__file__).resolve().parents[2]
-ACTIONS = ("describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press")
-READ_ACTIONS = frozenset({"describe", "tabs", "snapshot", "screenshot"})
+ACTIONS = ("status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press")
+READ_ACTIONS = frozenset({"status", "describe", "tabs", "snapshot", "screenshot"})
 
 REMOTE = REMOTE_RESOLVE_SNIPPET + r'''
-import base64, hashlib, json, os, subprocess, tempfile
+import base64, hashlib, json, os, shutil, socket, subprocess, tempfile, urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
-exe, bridge_root = _resolve_windows_runtime(birdeye_root)
-if exe is None:
-    return {"ok": False, "error": "Desktop/Browser adapter is not installed on this target"}
+_exe, bridge_root = _resolve_windows_runtime(birdeye_root)
+if bridge_root is None:
+    return {"ok": False, "state": "NOT_INSTALLED", "host": socket.gethostname(), "error": "Browser runtime is not installed on this target"}
 
-env = dict(os.environ)
-if bridge_root is not None:
-    env["BIRDEYE_BROWSER_ROOT"] = str(bridge_root)
-if endpoint:
-    env["BROWSER_CDP_URL"] = str(endpoint)
+script = bridge_root / "src" / "browser.mjs"
+node = shutil.which("node") or shutil.which("node.exe")
+if not node:
+    return {"ok": False, "state": "NODE_MISSING", "host": socket.gethostname(), "error": "Node.js executable is unavailable on this target"}
 
-def run_exe(*args, timeout=30):
-    proc = subprocess.run(
-        [str(exe), *map(str, args)],
-        capture_output=True,
-        timeout=timeout,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        shell=False,
-        env=env,
-    )
-    out = (proc.stdout or b"").decode("utf-8-sig", errors="replace").strip()
-    err = (proc.stderr or b"").decode("utf-8-sig", errors="replace").strip()
-    return proc.returncode, out, err
+cdp_url = str(endpoint or os.environ.get("BROWSER_CDP_URL") or "http://127.0.0.1:9222").rstrip("/")
+parsed_ep = urlparse(cdp_url)
+if parsed_ep.scheme != "http" or parsed_ep.hostname not in ("127.0.0.1", "localhost", "::1"):
+    return {"ok": False, "state": "INVALID_ENDPOINT", "error": "Only local loopback HTTP CDP endpoints are permitted"}
+
+def _probe_cdp():
+    try:
+        with urllib.request.urlopen(cdp_url + "/json/version", timeout=0.6) as resp:
+            return True, json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return False, None
 
 try:
-    if action != "describe":
-        rc, out, err = run_exe("describe", timeout=15)
-        if rc != 0 or not out:
-            return {"ok": False, "error": err or out or "Desktop listener unavailable"}
-        state = json.loads(out)
-        if not state.get("ok"):
-            return {"ok": False, "error": state.get("error", "Desktop listener unavailable")}
-        info = state.get("result") or {}
-        if info.get("locked"):
-            return {"ok": False, "error": "Desktop session locked or disconnected", "host": info.get("host")}
-        if not info.get("active"):
-            return {"ok": False, "error": "Desktop paused", "host": info.get("host"), "session": info.get("session")}
+    if action == "describe":
+        return {
+            "ok": True,
+            "state": "READY",
+            "host": socket.gethostname(),
+            "platform": "win32",
+            "actions": ["status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"],
+            "endpoint": cdp_url,
+            "bridge_root": str(bridge_root),
+        }
 
-    cmd = ["web", action]
+    cdp_ok, cdp_info = _probe_cdp()
+    if action == "status":
+        return {
+            "ok": True,
+            "state": "READY" if cdp_ok else "NOT_RUNNING",
+            "cdp_connected": cdp_ok,
+            "endpoint": cdp_url,
+            "browser": (cdp_info or {}).get("Browser"),
+            "host": socket.gethostname(),
+            "message": "Automation Chrome connected." if cdp_ok else f"No automation Chrome listening on {cdp_url}.",
+        }
+
+    if not cdp_ok:
+        msg = f"No automation Chrome listening on {cdp_url}."
+        if action == "tabs":
+            return {"ok": True, "state": "NOT_RUNNING", "cdp_connected": False, "endpoint": cdp_url, "tabs": [], "host": socket.gethostname(), "message": msg}
+        return {"ok": False, "state": "NOT_RUNNING", "cdp_connected": False, "endpoint": cdp_url, "host": socket.gethostname(), "error": msg}
+
+    cmd = [node, str(script), action, "--endpoint", cdp_url]
     if index is not None:
         cmd.extend(["--index", str(index)])
     if url:
@@ -69,8 +89,6 @@ try:
         cmd.extend(["--key", str(key)])
     if max_chars is not None:
         cmd.extend(["--max-chars", str(max_chars)])
-    if endpoint:
-        cmd.extend(["--endpoint", str(endpoint)])
 
     temp_shot = None
     if action == "screenshot":
@@ -79,28 +97,24 @@ try:
         cmd.extend(["--output", temp_shot])
 
     try:
-        rc, out, err = run_exe(*cmd, timeout=30)
-        if rc != 0:
-            if action == "tabs" and not endpoint and not env.get("BROWSER_CDP_URL"):
-                nrc, nout, nerr = run_exe("browser", timeout=15)
-                if nrc == 0 and nout:
-                    native = json.loads(nout)
-                    if native.get("ok"):
-                        return {
-                            "ok": True,
-                            "route": "Windows UI Automation",
-                            "cdp": False,
-                            "windows": native.get("result"),
-                            "cdp_error": err or out,
-                        }
-            return {"ok": False, "error": err or out or f"Browser command failed (exit {rc})"}
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=30,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            shell=False,
+        )
+        out = (proc.stdout or b"").decode("utf-8-sig", errors="replace").strip()
+        err = (proc.stderr or b"").decode("utf-8-sig", errors="replace").strip()
+        if proc.returncode != 0:
+            return {"ok": False, "state": "ERROR", "host": socket.gethostname(), "error": err or out or f"Browser command failed (exit {proc.returncode})"}
         parsed = json.loads(out) if out else {}
         if action == "screenshot" and temp_shot and Path(temp_shot).is_file():
             raw = Path(temp_shot).read_bytes()
             parsed["png"] = base64.b64encode(raw).decode("ascii")
             parsed["sha256"] = hashlib.sha256(raw).hexdigest()
             parsed["bytes"] = len(raw)
-        return {"ok": True, "result": parsed}
+        return {"ok": True, "state": "READY", "cdp_connected": True, "host": socket.gethostname(), "result": parsed}
     finally:
         if temp_shot:
             try:
@@ -108,7 +122,7 @@ try:
             except OSError:
                 pass
 except Exception as exc:
-    return {"ok": False, "error": str(exc)}
+    return {"ok": False, "state": "ERROR", "host": socket.gethostname(), "error": str(exc)}
 '''
 
 
