@@ -132,6 +132,10 @@ class Desktop : Form {
         if(args.Length==1)args=new[]{"web","describe"};
         return Bridge(args);
       }
+      if(args.Length>=2 && args[0]=="--render-preview"){
+        BirdEyeWindowHost.RenderPreviewToPng(args[1],Path.Combine(Application.StartupPath,"mark.png"),Environment.MachineName);
+        return 0;
+      }
       if(args.Length>0 && args[0]!="panel" && args[0]!="preview" && args[0]!="--open" && args[0]!="--paused"){
         var result=Request(args);
         WriteResult(result);return result.StartsWith("{\"ok\":true")?0:1;
@@ -158,7 +162,7 @@ class Desktop : Form {
       using(var server=new DesktopServer()){
         panel.Shown+=delegate{
           new Thread(()=>panel.Serve(server.Stream)){IsBackground=true}.Start();
-          panel.BeginInvoke(new Action(()=>{panel.RefreshState();if(openDashboard)panel.OpenControlCenter();}));
+          panel.BeginInvoke(new Action(()=>{panel.RefreshState();if(openDashboard)panel.OpenWpfDashboard();}));
         };
         Application.Run(panel);
       }
@@ -285,6 +289,7 @@ class Desktop : Form {
   Indicator indicator=new Indicator();
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   Form controlCard;
+  BirdEyeWindowHost wpfHost=new BirdEyeWindowHost();
   Button toggle;
   Label statusLabel;
   NotifyIcon tray;
@@ -335,7 +340,8 @@ class Desktop : Form {
     toggle=new Button{Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat,BackColor=Hex("20252E"),ForeColor=Hex("E8EDF2"),Text="Pause",Font=new Font("Segoe UI",12,FontStyle.Bold,GraphicsUnit.Pixel),TabStop=false};
     toggle.FlatAppearance.BorderSize=0;toggle.Click+=delegate{TogglePause();};controlCard.Controls.Add(toggle);
     var menu=new ContextMenuStrip();
-    var openItem=menu.Items.Add("Open BirdEye Control Center");openItem.Click+=delegate{OpenControlCenter();};
+    var openItem=menu.Items.Add("Open BirdEye");openItem.Click+=delegate{OpenWpfDashboard();};
+    var ccItem=menu.Items.Add("Open Web Control Center");ccItem.Click+=delegate{OpenControlCenter();};
     menu.Items.Add(new ToolStripSeparator());
     var pauseItem=menu.Items.Add("Pause / Resume");pauseItem.Click+=delegate{TogglePause();};
     var roItem=new ToolStripMenuItem("Read-Only Mode"){Checked=readOnlyMode,CheckOnClick=true};
@@ -353,7 +359,7 @@ class Desktop : Form {
     menu.Items.Add(new ToolStripSeparator());
     var exitItem=menu.Items.Add("Quit BirdEye");exitItem.Click+=delegate{Close();};
     tray=new NotifyIcon{Icon=Icon.FromHandle(new Bitmap(mark.Image,32,32).GetHicon()),Visible=true,Text="BirdEye ready",ContextMenuStrip=menu};
-    tray.DoubleClick+=delegate{OpenControlCenter();};
+    tray.DoubleClick+=delegate{OpenWpfDashboard();};
     FormClosed+=delegate{indicator.Dispose();controlCard.Dispose();tray.Dispose();};
     var timer=new System.Windows.Forms.Timer{Interval=50};
     timer.Tick+=delegate{
@@ -688,6 +694,28 @@ class Desktop : Form {
       Process.Start(new ProcessStartInfo(chrome,String.Format("--remote-debugging-port=9222 --user-data-dir={0} --window-position={1},{2} --window-size={3},{4} --no-first-run --no-default-browser-check about:blank",Quote(profile),ab.X,ab.Y,w,h)){UseShellExecute=false});
       return String.Format("Automation Chrome opened on Agent Display #{0} ({1}x{2}) at 127.0.0.1:9222.",ResolveDisplayIndex(-1),w,h);
     }catch(Exception ex){return "Chrome launch failed: "+ex.Message;}
+  }
+  void OpenWpfDashboard(){
+    wpfHost.ShowOrActivate(
+      Environment.MachineName,
+      Path.Combine(Application.StartupPath,"mark.png"),
+      IsAdmin(),
+      ()=>paused,
+      ()=>readOnlyMode,
+      ()=>isolateToAgentDisplay,
+      ()=>agentDisplay,
+      ()=>{TogglePause();},
+      v=>{readOnlyMode=v;SaveSettings();},
+      v=>{isolateToAgentDisplay=v;SaveSettings();},
+      v=>{agentDisplay=v;SaveSettings();},
+      ()=>IsAutoStartEnabled(),
+      v=>{SetAutoStart(v);},
+      ()=>ReconnectDriveO(),
+      ()=>StartAutomationChrome(),
+      ()=>OpenControlCenter(),
+      ()=>{try{Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--open"){Verb="runas",UseShellExecute=true});Close();}catch{}},
+      ()=>{Close();}
+    );
   }
   void OpenControlCenter(){
     string url="https://agent.letterblack.net/control";
