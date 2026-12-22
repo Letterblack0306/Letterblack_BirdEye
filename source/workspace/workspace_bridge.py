@@ -674,64 +674,55 @@ def _command_allowed(argv: tuple[str, ...], workspace_path: Path) -> tuple[bool,
 
 
 def _is_read_only_command(argv: tuple[str, ...]) -> bool:
-    """Return True for safe read-only inspection commands that perform no mutation."""
+    """Allow only known safe forms. Anything unrecognised requires modify."""
     if not argv:
         return False
-    executable = Path(argv[0]).name.lower()
-    stem = Path(argv[0]).stem.lower()
-    if stem in {
-        "hostname", "whoami", "where", "pwd", "which",
-        "ls", "dir", "cat", "head", "tail", "wc", "stat", "file",
-        "rg", "grep", "findstr", "type",
+
+    name = argv[0].lower()
+    args = argv[1:]
+
+    if name in {"hostname", "hostname.exe", "whoami", "whoami.exe", "pwd"}:
+        return not args
+
+    if name in {"where", "where.exe", "which"}:
+        return len(args) == 1 and not args[0].startswith(("-", "/"))
+
+    if name in {
+        "python", "python.exe", "python3",
+        "node", "node.exe", "node.cmd",
+        "npm", "npm.cmd", "npm.exe",
     }:
-        return True
-    if stem == "sed":
-        flags = [arg for arg in argv[1:] if arg.startswith("-")]
-        has_in_place = any(
-            arg == "-i" or arg.startswith("-i") or arg == "--in-place" or arg.startswith("--in-place=")
-            for arg in flags
-        )
-        return not has_in_place and any(arg in {"-n", "--quiet", "--silent"} for arg in flags)
-    if stem == "git" and len(argv) > 1:
-        idx = 1
-        while idx < len(argv) and argv[idx].startswith("-"):
-            opt = argv[idx]
-            idx += 2 if opt in {"-C", "-c", "--git-dir", "--work-tree"} else 1
-        if idx >= len(argv):
-            return False
-        sub = argv[idx].lower()
-        rest = argv[idx + 1:]
-        if sub in {"status", "diff", "log", "show", "rev-parse", "ls-files", "grep"}:
-            return True
-        if sub == "branch":
-            mutating_branch_flags = {"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"}
-            return not any(arg in mutating_branch_flags for arg in rest)
-        if sub == "worktree":
-            return bool(rest) and rest[0].lower() == "list"
+        return args == ("--version",)
+
+    if name not in {"git", "git.exe"}:
         return False
-    if executable in {"python", "python.exe", "python3"}:
-        # -B is an interpreter-level switch that prevents bytecode writes. It
-        # may precede the inspection mode and must not turn a harmless probe
-        # into a workspace mutation classification.
-        python_args = list(argv[1:])
-        while python_args and python_args[0] == "-B":
-            python_args.pop(0)
-        if len(python_args) == 1 and python_args[0] == "--version":
-            return True
-        if len(python_args) > 1 and python_args[0] == "-m" and python_args[1].lower() in {"pytest", "unittest"}:
-            return True
-        if len(python_args) >= 2 and python_args[0] == "-c":
-            code = python_args[1].lower()
-            mutating_tokens = (
-                "write_text", "write_bytes", ".write(", "open(", "unlink(", "rmdir(",
-                "mkdir(", "makedirs(", "rename(", "replace(", "chmod(", "chown(",
-                "remove(", "rmtree", "shutil.", "subprocess.", "os.system", "os.popen",
-                "os.remove", "os.unlink", "os.rmdir", "os.mkdir", "os.makedirs", "os.replace",
-            )
-            if not any(tok in code for tok in mutating_tokens):
-                return True
-    if executable in {"node", "node.exe", "node.cmd", "npm", "npm.cmd", "npm.exe"}:
-        return len(argv) == 2 and argv[1] == "--version"
+
+    # Reject -c / --config-env on git (config injection)
+    if any(a == "-c" or a == "--config-env" or a.startswith("--config-env=") for a in args):
+        return False
+
+    sub = args[0].lower() if args else ""
+    rest = args[1:]
+
+    if sub == "worktree":
+        return rest in (("list",), ("list", "--porcelain"))
+
+    if sub == "rev-parse":
+        return rest in (("HEAD",), ("--show-toplevel",), ("--abbrev-ref", "HEAD"))
+
+    if sub == "grep":
+        flags, operands = rest[:-1], rest[-1:]
+        return bool(operands) and not operands[0].startswith("-") and set(flags) <= {"-n", "-i", "-l"}
+
+    if sub == "branch":
+        list_flags = {"--list", "--all", "-a", "--remotes", "-r", "-v", "-vv", "--show-current"}
+        return set(rest) <= list_flags
+
+    if sub in {"status", "diff", "log", "show", "ls-files"}:
+        if any(a == "--output" or a.startswith("--output=") for a in rest):
+            return False
+        return True
+
     return False
 
 
