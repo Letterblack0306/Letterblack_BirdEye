@@ -25,26 +25,54 @@ AREAS = {
     "lbe_system": "Embedded BirdEye governance",
     "bridge": "Machine bridge",
     "browser_relay": "Browser extension and relay",
+    "Skills": "Shared agent skills",
     "Plan": "Historical planning references",
     "docs": "Operating documentation",
     "tools": "Maintenance and smoke checks",
     "tests": "BirdEye regressions",
     ".vscode": "MAIN developer launch settings",
 }
-TOP = {"agent.py", "http_mcp_server.py", "verify.py", "README.md", "AGENTS.md",
-       ".gitignore", ".env.example", "pytest.ini"}
-CONFIG = {"config.json", "eye_workspace.json", "eye_memory.json", "eye_skills.json",
-          "governance.json", "managed_child_ports.json", "auth.json"}
-LOCAL = {"state", "eye_Databa", "systems", ".venv", ".pytest_cache", ".git", ".skills",
-         "archive", "authority", "lbe_system/source/state",
-         "lbe_system/source/lbe_guard_inspector.egg-info", "lbe_system/source/build",
-         "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/node_modules",
-         "lbe_system/source/Design_User/Letterblack LBE \u2014 Terminal Interface.zip",
-         "lbe_system/source/Design_User/Letterblack LBE \u2014 Terminal Interface (1).zip",
-         "bridge/bridge.config.json", "browser_relay/state.json", ".env"}
+TOP = {
+    "agent.py", "http_mcp_server.py", "verify.py", "README.md", "AGENTS.md",
+    ".gitignore", ".env.example", "pytest.ini",
+}
+CONFIG = {
+    "config.json", "eye_workspace.json", "eye_memory.json", "eye_skills.json",
+    "governance.json", "managed_child_ports.json", "auth.json",
+}
+LOCAL = {
+    "state", "user_data", "eye_Databa", "systems", ".venv", ".pytest_cache", ".git", ".skills",
+    "archive", "authority", "lbe_system/source/state",
+    "lbe_system/source/lbe_guard_inspector.egg-info", "lbe_system/source/build",
+    "lbe_system/source/lbe_guard_inspector/runtime/cline_worker/node_modules",
+    "tools/windows-runtime/Windows-Puppeteer-Command-Bridge/node_modules",
+    "tools/windows-runtime/runtime-bundle.tar",
+    "tools/windows-runtime/runtime-bundle.sha256",
+    "lbe_system/source/Design_User/Letterblack LBE \u2014 Terminal Interface.zip",
+    "lbe_system/source/Design_User/Letterblack LBE \u2014 Terminal Interface (1).zip",
+    "bridge/bridge.config.json", "browser_relay/state.json", ".env",
+}
+UNMANAGED_SIBLING_DIRS = {
+    ".previous-dfbbcb6",
+    "chat_&_Session",
+    "corrupt-ledger-backup-20261217",
+    "Skills",
+}
+# Reconcile top-level README.md with current/README.md before removing it.
+UNMANAGED_SIBLING_FILES = {
+    "README.md",
+}
 
 
-def dependencies(path):
+def _sha256_file(path: Path, chunk_size: int = 65536) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def dependencies(path: Path) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8-sig"))
     names = set()
     for node in ast.walk(tree):
@@ -55,22 +83,27 @@ def dependencies(path):
     return sorted(names)
 
 
-def inventory(root, installed):
+def inventory(root: Path, installed: bool) -> dict:
     entries = {}
     prefix = "current/" if installed else ""
     if installed:
-        for p in root.parent.iterdir():
+        for p in sorted(root.parent.iterdir()):
             if p.name in {"current", "state", ".venv", INSTALLED}:
                 continue
-            if p.is_symlink() or not p.is_dir() or p.name not in {".previous-dfbbcb6", "chat_&_Session", "corrupt-ledger-backup-20261217"}:
-                raise ValueError(f"Unassigned installation path: {p.name}")
-            # Other physical sibling directories explicitly allowlisted outside the release.
-            # Report them without traversing, registering or indexing them.
-            print(f"Unmanaged sibling directory excluded: {p.name!r}", file=sys.stderr)
+            if p.is_symlink():
+                raise ValueError(f"Unexpected link in installation root: {p.name}")
+            if p.is_dir() and p.name in UNMANAGED_SIBLING_DIRS:
+                print(f"Unmanaged sibling directory excluded: {p.name!r}", file=sys.stderr)
+                continue
+            if p.is_file() and p.name in UNMANAGED_SIBLING_FILES:
+                print(f"Unmanaged sibling file excluded: {p.name!r}", file=sys.stderr)
+                continue
+            raise ValueError(f"Unassigned installation path: {p.name}")
         for name in ("state", ".venv", "current"):
             if not (root.parent / name).is_dir():
                 raise ValueError(f"Missing installation directory: {name}")
-    def walk(directory):
+
+    def walk(directory: Path) -> None:
         for p in sorted(directory.iterdir()):
             rel = p.relative_to(root).as_posix()
             if rel in LOCAL or p.name == "__pycache__" or p.suffix == ".pyc":
@@ -86,8 +119,10 @@ def inventory(root, installed):
                 raise ValueError(f"Unassigned source component: {rel}")
             if installed and parts[0] == ".vscode":
                 raise ValueError("Editor settings belong on MAIN")
-            area = next((a for a in sorted(AREAS, key=len, reverse=True)
-                         if rel == a or rel.startswith(a + "/")), "root")
+            area = next(
+                (a for a in sorted(AREAS, key=len, reverse=True) if rel == a or rel.startswith(a + "/")),
+                "root",
+            )
             entry = {"type": "directory" if p.is_dir() else "file", "owner": area}
             entries[prefix + rel] = entry
             if p.is_dir():
@@ -99,27 +134,40 @@ def inventory(root, installed):
                     raise ValueError(f"Invalid host configuration: {rel}")
                 entry["verification"] = "local JSON object"
             else:
-                entry["sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+                entry["sha256"] = _sha256_file(p)
                 if p.suffix == ".py" and (parts[0] == "source" or area == "root"):
                     entry["imports"] = dependencies(p)
+
     walk(root)
     for rel in TOP | {a for a in AREAS if not a.startswith(".")} | {"config/" + n for n in CONFIG - {"auth.json"}}:
         if prefix + rel not in entries:
             raise ValueError(f"Missing required path: {rel}")
-    shared = {k[len(prefix):]: v["sha256"] for k, v in entries.items()
-              if "sha256" in v and not k[len(prefix):].startswith(".vscode/")}
+    shared = {
+        k[len(prefix):]: v["sha256"]
+        for k, v in entries.items()
+        if "sha256" in v and not k[len(prefix):].startswith(".vscode/")
+    }
     digest = hashlib.sha256(json.dumps(shared, sort_keys=True).encode()).hexdigest()
-    return {"source_sha256": digest, "version": 1, "product": "BirdEye V1.2",
-            "profile": "installation" if installed else "workspace",
-            "entrypoint": LAUNCH, "working_directory": "current" if installed else ".",
-            "purpose_by_owner": {"root": "Launch, verify and orient", **{
-                k: v for k, v in AREAS.items() if not installed or k != ".vscode"}},
-            "local_only": sorted(prefix + n for n in LOCAL) +
-                          ([".venv", "state", ".previous-dfbbcb6", "corrupt-ledger-backup-20261217"] if installed else []),
-            "entries": entries}
+    local_only = sorted(prefix + n for n in LOCAL) + (
+        [".venv", "state", *sorted(UNMANAGED_SIBLING_DIRS - {"chat_&_Session"})] if installed else []
+    )
+    return {
+        "source_sha256": digest,
+        "version": 1,
+        "product": "BirdEye V1.2",
+        "profile": "installation" if installed else "workspace",
+        "entrypoint": LAUNCH,
+        "working_directory": "current" if installed else ".",
+        "purpose_by_owner": {
+            "root": "Launch, verify and orient",
+            **{k: v for k, v in AREAS.items() if not installed or k != ".vscode"},
+        },
+        "local_only": local_only,
+        "entries": entries,
+    }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true", help="record an intentional layout or source change")
     parser.add_argument("--installed", action="store_true", help="verify the installed current/ tree")
@@ -129,9 +177,11 @@ def main():
     actual = inventory(ROOT, installed)
     if args.refresh:
         temp = target.with_suffix(".json.tmp")
-        with temp.open("x", encoding="utf-8", newline="\n") as out:
+        with temp.open("w", encoding="utf-8", newline="\n") as out:
             json.dump(actual, out, indent=2, ensure_ascii=False, sort_keys=True)
             out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
         os.replace(temp, target)
     saved = json.loads(target.read_text(encoding="utf-8"))
     if saved != actual:
@@ -142,7 +192,7 @@ def main():
         raise ValueError("Manifest drift. Review changes before refreshing.")
     print("Shared source SHA-256:", actual["source_sha256"])
     files = sum(e["type"] == "file" for e in actual["entries"].values())
-    print(f"{target.name} OK: {files} files, {len(actual['entries'])-files} directories")
+    print(f"{target.name} OK: {files} files, {len(actual['entries']) - files} directories")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,8 @@ def _load_config() -> tuple[Path, dict[str, Any]]:
     cfg_path = Path(
         os.environ.get("LOCAL_MINI_BRIDGE_CONFIG", str(DEFAULT_CONFIG))
     ).expanduser().resolve()
-    return cfg_path, json.loads(cfg_path.read_text(encoding="utf-8"))
+    # utf-8-sig handles UTF-8 BOM emitted by Windows PowerShell 5.1 Set-Content.
+    return cfg_path, json.loads(cfg_path.read_text(encoding="utf-8-sig"))
 
 
 def _sha256_file(path: Path) -> str:
@@ -70,6 +71,9 @@ def _args_hash(args: Any) -> str:
 
 async def run() -> None:
     cfg_path, cfg = _load_config()
+    python_exe = str(cfg.get("python") or "").strip()
+    if not python_exe:
+        raise SystemExit("bridge_config.json 'python' path is required")
     server = Path(cfg["server"]).expanduser().resolve()
     if not server.is_file():
         raise SystemExit(f"server not found: {server}")
@@ -94,15 +98,10 @@ async def run() -> None:
     log_dir = cfg_path.parent / "logs"
 
     child_env = dict(os.environ)
-    child_env["MINI_MCP_READ_ROOTS"] = ";".join(
-        cfg.get("read_roots", ["*"])
-    )
-    child_env["MINI_MCP_WRITE_ROOTS"] = ";".join(
-        cfg.get("write_roots", [])
-    )
-    child_env["MINI_MCP_EXEC_ALLOW"] = ";".join(
-        cfg.get("exec_allow", [])
-    )
+    # Fail closed when read_roots is omitted instead of exposing "*".
+    child_env["MINI_MCP_READ_ROOTS"] = ";".join(cfg.get("read_roots", []))
+    child_env["MINI_MCP_WRITE_ROOTS"] = ";".join(cfg.get("write_roots", []))
+    child_env["MINI_MCP_EXEC_ALLOW"] = ";".join(cfg.get("exec_allow", []))
 
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -112,7 +111,7 @@ async def run() -> None:
     import uvicorn
 
     params = StdioServerParameters(
-        command=cfg["python"],
+        command=python_exe,
         args=[str(server)],
         env=child_env,
     )
@@ -229,10 +228,25 @@ async def run() -> None:
                         return await self.inner(scope, receive, send)
                     if scope["type"] != "http":
                         return await self.inner(scope, receive, send)
-                    headers = dict(scope.get("headers") or [])
-                    raw = headers.get(
-                        b"authorization", b""
-                    ).decode("latin-1")
+                    auth_headers = [
+                        value.decode("latin-1")
+                        for key, value in (scope.get("headers") or [])
+                        if key.lower() == b"authorization"
+                    ]
+                    if len(auth_headers) > 1:
+                        _audit(
+                            log_dir,
+                            {
+                                "event": "auth_rejected",
+                                "path": scope.get("path", ""),
+                                "reason": "duplicate_authorization_header",
+                            },
+                        )
+                        return await JSONResponse(
+                            {"error": "invalid_request", "message": "Duplicate Authorization headers"},
+                            status_code=400,
+                        )(scope, receive, send)
+                    raw = auth_headers[0] if auth_headers else ""
                     if not secrets.compare_digest(
                         raw, f"Bearer {self.expected_token}"
                     ):

@@ -22,7 +22,17 @@ except ImportError:  # pragma: no cover - fallback is exercised only without PyY
     yaml = None
 
 ROOT = Path(__file__).resolve().parent
-STATE_DIR = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(ROOT / "state")))
+
+
+def _resolve_state_dir() -> Path:
+    raw = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT")
+    if raw and raw.strip():
+        return Path(raw.strip()).expanduser()
+    return ROOT / "state"
+
+
+# Reconcile any live DBs in current/state/ before cutting over to BIRDEYE_STATE_ROOT.
+STATE_DIR = _resolve_state_dir()
 CONFIG_PATH = ROOT / "config" / "config.json"
 GOVERNANCE_PATH = ROOT / "config" / "governance.json"
 DATABASE_PATH = STATE_DIR / "workspace.db"
@@ -36,6 +46,8 @@ def configured_path(value: str) -> Path:
     if not path.is_absolute():
         path = ROOT / path
     return path.resolve()
+
+
 LEGACY_RETIREMENT_PATH = STATE_DIR / "eyes_legacy_retired.json"
 
 STATE_FILE_SCHEMA_VERSION = 1
@@ -48,6 +60,7 @@ def legacy_storage_retired() -> bool:
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         return False
     return isinstance(value, dict) and value.get("retired") is True
+
 
 _AUTHORIZED_TRACE_TOP_FIELDS: frozenset[str] = frozenset({
     "run_id",
@@ -104,7 +117,6 @@ _AUTHORIZED_PROGRESS_FIELDS: frozenset[str] = frozenset({
 
 
 _ALLOWED_ROOT_CLASSES: frozenset[str] = frozenset({"workspace", "reference", "knowledge", "memory", "skills"})
-
 
 
 class GovernanceError(RuntimeError):
@@ -240,11 +252,7 @@ def reference_metadata(path: Path, content: str) -> tuple[str, dict[str, Any]]:
 
 
 def _fallback_yaml_mapping(content: str) -> dict[str, Any] | None:
-    """Parse the small, scalar-and-block mapping subset used by bundled records.
-
-    This is deliberately non-general: it never constructs Python objects or
-    interprets YAML tags, and exists only when PyYAML is unavailable.
-    """
+    """Parse the small, scalar-and-block mapping subset used by bundled records."""
     lines = [line.rstrip() for line in content.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     result: dict[str, Any] = {}
     index = 0
@@ -528,7 +536,12 @@ def iter_files(ctx: Context, root: KnowledgeRoot) -> Iterable[tuple[Path, str]]:
                     virtual = f"{root.name}/{relative}"
                 except (OSError, PermissionError, ValueError, GovernanceError):
                     continue
-                if matches_any(virtual, forbidden) or matches_any(relative, forbidden) or matches_any(relative, list(root.exclusions)) or matches_any(relative, [f"{item}/**" for item in root.exclusions]):
+                if (
+                    matches_any(virtual, forbidden)
+                    or matches_any(relative, forbidden)
+                    or matches_any(relative, list(root.exclusions))
+                    or matches_any(relative, [f"{item}/**" for item in root.exclusions])
+                ):
                     continue
                 if not path_allowed(relative, allowed):
                     continue
@@ -542,10 +555,10 @@ def open_database() -> sqlite3.Connection:
         raise GovernanceError("execution clients cannot initialize local workspace.db")
     if legacy_storage_retired():
         raise GovernanceError(
-            "legacy state\\workspace.db is retired; use the EYES query projection"
+            "legacy state/workspace.db is retired; use the EYES query projection"
         )
     from source.adapters.machine_ssh_target import validate_persistent_storage_path
-    raw_state = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(STATE_DIR)))
+    raw_state = _resolve_state_dir()
     cfg_for_check: Path | None = CONFIG_PATH
     try:
         resolved_candidate = raw_state.expanduser().resolve()
@@ -858,7 +871,6 @@ def update_run(
     )
 
 
-
 def index_file_event(
     ctx: Context,
     root: KnowledgeRoot,
@@ -868,12 +880,7 @@ def index_file_event(
     run_id: str,
     deleted: bool = False,
 ) -> dict[str, Any]:
-    """Incrementally update a single file row in the live SQLite index.
-
-    The live filesystem watcher calls this so workspace.db stays current
-    without a full re-scan. It reuses the same files table and write path as
-    trace_workspace -- there is no second index and no second write authority.
-    """
+    """Incrementally update a single file row in the live SQLite index."""
     if deleted:
         connection = open_database()
         try:
@@ -907,7 +914,7 @@ def index_file_event(
                 file_content = raw_data.decode("utf-8")
             except UnicodeDecodeError:
                 file_content = None
-            file_hash = sha256_file(physical_path)
+            file_hash = hashlib.sha256(raw_data).hexdigest()
             status = "hashed"
         except (OSError, PermissionError) as exc:
             status = "unreadable"
@@ -934,7 +941,7 @@ def index_file_event(
                 last_seen_run=excluded.last_seen_run
             """,
             (
-            root.name, virtual, str(physical_path), size, modified_ns, file_hash, file_content,
+                root.name, virtual, str(physical_path), size, modified_ns, file_hash, file_content,
                 status, error, now, now, run_id,
             ),
         )
@@ -973,6 +980,7 @@ def reconcile_roots(
         checkpoint_every=checkpoint_every,
     )
 
+
 def trace_workspace(
     ctx: Context,
     *,
@@ -980,9 +988,6 @@ def trace_workspace(
     progress_every: int | None = None,
     checkpoint_every: int | None = None,
 ) -> dict[str, Any]:
-    # One canonical workspace.db writer per process/machine. The lock spans
-    # scanning and final reconciliation; competing jobs never touch SQLite.
-    import contextlib
     if os.name == "nt":
         import msvcrt
     else:
@@ -1005,7 +1010,8 @@ def trace_workspace(
         try:
             return _trace_workspace_unlocked(
                 ctx, resume=resume,
-                progress_every=progress_every, checkpoint_every=checkpoint_every)
+                progress_every=progress_every, checkpoint_every=checkpoint_every,
+            )
         finally:
             lock.seek(0)
             if os.name == "nt":
@@ -1113,7 +1119,7 @@ def _trace_workspace_unlocked(
                             file_content = raw_data.decode("utf-8")
                         except UnicodeDecodeError:
                             file_content = None
-                        file_hash = sha256_file(path)
+                        file_hash = hashlib.sha256(raw_data).hexdigest()
                         status = "hashed"
                         stats.files_hashed += 1
                         stats.bytes_hashed += size
@@ -1264,43 +1270,40 @@ def inspect_file(ctx: Context, value: str, start_line: int | None = None, end_li
         if line is not None and (isinstance(line, bool) or not isinstance(line, int)):
             raise ValueError(f"{name} must be an integer or null")
     candidate_abs = Path(value).expanduser()
+    forbidden = list(ctx.governance.get("forbidden_globs", []))
+    allowed = list(ctx.governance.get("allowed_read_paths", ["."]))
     if candidate_abs.is_absolute():
         path = candidate_abs.resolve()
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"File does not exist: {value}")
+        # Fail closed: absolute paths must fall inside an enabled configured root (C3).
         matched_root = next(
-            (r for r in ctx.roots if path.is_relative_to(r.path)),
+            (r for r in ctx.roots if r.enabled and path.is_relative_to(r.path)),
             None,
         )
-        forbidden = list(ctx.governance.get("forbidden_globs", []))
-        if matched_root is not None:
-            root = matched_root
-            virtual = virtual_path(root, path)
-            relative = virtual.split("/", 1)[1]
-            if matches_any(virtual, forbidden) or matches_any(relative, forbidden):
-                raise GovernanceError(f"Read blocked by forbidden pattern: {virtual}")
-            if not path_allowed(relative, list(ctx.governance.get("allowed_read_paths", ["."]))):
-                raise GovernanceError(f"Read path not allowlisted: {virtual}")
-            root_label = root.name
-        else:
-            posix = path.as_posix()
-            if matches_any(posix, forbidden) or matches_any(path.name, forbidden):
-                raise GovernanceError(f"Read blocked by forbidden pattern: {posix}")
-            virtual = str(path)
-            root_label = "local"
+        if matched_root is None:
+            raise GovernanceError(f"Path is outside enabled configured roots: {path}")
+        root = matched_root
     else:
         root, path = split_virtual_path(ctx, value)
+        if not root.enabled:
+            raise GovernanceError(f"Root is disabled: {root.name}")
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"File does not exist: {value}")
-        virtual = virtual_path(root, path)
-        relative = virtual.split("/", 1)[1]
-        forbidden = list(ctx.governance.get("forbidden_globs", []))
-        if matches_any(virtual, forbidden) or matches_any(relative, forbidden):
-            raise GovernanceError(f"Read blocked by forbidden pattern: {virtual}")
-        if not path_allowed(relative, list(ctx.governance.get("allowed_read_paths", ["."]))):
-            raise GovernanceError(f"Read path not allowlisted: {virtual}")
-        root_label = root.name
+
+    virtual = virtual_path(root, path)
+    relative = virtual.split("/", 1)[1] if "/" in virtual else ""
+    if matches_any(virtual, forbidden) or matches_any(relative, forbidden):
+        raise GovernanceError(f"Read blocked by forbidden pattern: {virtual}")
+    if not path_allowed(relative, allowed):
+        raise GovernanceError(f"Read path not allowlisted: {virtual}")
+    root_label = root.name
+
+    # Check size before reading into memory to prevent OOM on large files (C10).
     max_bytes = int(ctx.config.get("max_file_bytes", 5_000_000))
+    file_size = path.stat().st_size
+    if file_size > max_bytes:
+        raise GovernanceError(f"File exceeds max_file_bytes: {virtual}")
     data = path.read_bytes()
     if len(data) > max_bytes:
         raise GovernanceError(f"File exceeds max_file_bytes: {virtual}")
@@ -1308,17 +1311,14 @@ def inspect_file(ctx: Context, value: str, start_line: int | None = None, end_li
         content = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise GovernanceError(f"Only UTF-8 text files are supported: {virtual}") from exc
-    # Compute SHA-256 of full file (preserved even when slicing)
+    # Compute SHA-256 of full file (preserved even when slicing).
     full_sha256 = hashlib.sha256(data).hexdigest()
-    # Apply line range slicing if requested (1-based inclusive)
     returned_range: tuple[int, int] | None = None
     if start_line is not None or end_line is not None:
         lines = content.splitlines(keepends=True)
         total_lines = len(lines)
-        # Convert 1-based to 0-based indices
         start_idx = (start_line - 1) if start_line is not None else 0
         end_idx = end_line if end_line is not None else total_lines
-        # Validate range
         if start_line is not None and start_line < 1:
             raise ValueError("start_line must be >= 1")
         if end_line is not None and end_line < 1:
@@ -1327,12 +1327,10 @@ def inspect_file(ctx: Context, value: str, start_line: int | None = None, end_li
             raise ValueError(f"start_line ({start_line}) cannot exceed end_line ({end_line})")
         if start_idx >= total_lines and total_lines > 0:
             raise ValueError(f"start_line ({start_line}) exceeds file length ({total_lines} lines)")
-        # Clamp to valid range
         start_idx = max(0, min(start_idx, total_lines))
         end_idx = max(start_idx, min(end_idx, total_lines))
-        sliced = "".join(lines[start_idx:end_idx])
-        content = sliced
-        returned_range = (start_idx + 1, end_idx)  # Convert back to 1-based for response
+        content = "".join(lines[start_idx:end_idx])
+        returned_range = (start_idx + 1, end_idx)
     result = {
         "ok": True,
         "root": root_label,
@@ -1348,50 +1346,47 @@ def inspect_file(ctx: Context, value: str, start_line: int | None = None, end_li
     return result
 
 
-def _classify_source(path: str) -> tuple[str, int]:
-    """Return (classification, penalty_score) for retrieval-time noise deprioritization.
+def _extract_snippet(content: str, query_lower: str, terms: list[str]) -> tuple[str, int | None]:
+    if not content:
+        return "", None
+    lines = content.splitlines()
+    best_index = 0
+    best_score = -1
+    for index, line in enumerate(lines):
+        lower = line.lower()
+        line_score = (200 if query_lower in lower else 0) + sum(
+            20 for term in terms if term in lower
+        )
+        if line_score > best_score:
+            best_score = line_score
+            best_index = index
+    snippet = "\n".join(lines[max(0, best_index - 2):min(len(lines), best_index + 3)])[:1200]
+    return snippet, best_index + 1
 
-    Penalty is subtracted from the match score so authoritative source files
-    outrank generated artifacts and dependency metadata.  Hidden configuration
-    files (``.gitignore``, ``.github/``, ``.vscode/``, ``.npmrc``, etc.) are
-    NOT penalized — only VCS internals are."""
+
+def _classify_source(path: str) -> tuple[str, int]:
+    """Return (classification, penalty_score) for retrieval-time noise deprioritization."""
     normalized = "/" + path.lower().replace("\\", "/").strip("/") + "/"
 
-    # VCS internals — preserve .gitignore, .github/, .gitattributes
     if "/.git/" in normalized:
         return ("vcs_internal", 800)
-
-    # Vendor / dependency trees
     if "/node_modules/" in normalized:
         return ("vendor", 700)
-
-    # Package lockfiles
     for lock in ("/package-lock.json", "/yarn.lock", "/poetry.lock", "/pnpm-lock.yaml"):
         if lock in normalized or normalized.endswith(lock.strip("/") + "/"):
             return ("lockfile", 650)
-
-    # Build / dist / generated output
     for noise_dir in ("/dist/", "/build/", "/out/", "/.next/", "/.nuxt/"):
         if noise_dir in normalized:
             return ("generated", 500)
-
-    # Release proofs and internal state
     if "/release/" in normalized or "/release-public/" in normalized or "/release-exec/" in normalized:
         return ("release_proof", 550)
-
-    # Archives
     for ext in (".zip", ".tar.gz", ".7z", ".rar", ".zxp"):
         if normalized.rstrip("/").endswith(ext):
             return ("archive", 700)
-
-    # Backups
     if "/backup/" in normalized or "/backups/" in normalized or ".bak" in normalized:
         return ("backup", 700)
-
-    # Temporary worktrees
     if "/worktree/" in normalized or "/_worktree/" in normalized:
         return ("worktree", 600)
-
     return ("source", 0)
 
 
@@ -1480,9 +1475,9 @@ def search_workspace(
         raise GovernanceError("Search query cannot be empty")
     max_results = max(1, min(int(max_results), 200))
     default_extensions = [
-        ".js",".jsx",".mjs",".cjs",".ts",".tsx",".py",".ps1",".json",".jsonl",
-        ".md",".html",".htm",".xml",".css",".txt",".yml",".yaml",".toml",
-        ".ini",".bat",".cmd",".sh",
+        ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".ps1", ".json", ".jsonl",
+        ".md", ".html", ".htm", ".xml", ".css", ".txt", ".yml", ".yaml", ".toml",
+        ".ini", ".bat", ".cmd", ".sh",
     ]
     allowed_extensions = {
         item.lower() if item.startswith(".") else "." + item.lower()
@@ -1501,9 +1496,9 @@ def search_workspace(
         raise GovernanceError(f"Unknown roots: {sorted(selected_roots - known_roots)}")
 
     stop_words = {
-        "a","an","and","are","as","at","be","by","for","from","has","have",
-        "in","is","it","of","on","or","return","returns","that","the","this",
-        "to","was","were","with","after","before",
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+        "in", "is", "it", "of", "on", "or", "return", "returns", "that", "the", "this",
+        "to", "was", "were", "with", "after", "before",
     }
     query_lower = query.lower()
     raw_terms = re.findall(r"[a-z0-9_.$/-]+", query_lower)
@@ -1527,7 +1522,8 @@ def search_workspace(
 
         scanned = skipped = serial = files_considered = 0
         candidates: list[tuple[int, int, dict[str, Any]]] = []
-        snippet_contents: dict[tuple[str, str], str] = {}
+        # Store only compact (snippet, line_number) instead of full file bodies (H6).
+        snippet_cache: dict[tuple[str, str], tuple[str, int | None]] = {}
 
         def consider_candidate(
             *,
@@ -1556,10 +1552,10 @@ def search_workspace(
             score += filename_matches * 60 + content_matches * 35
             if terms and matched == len(terms):
                 score += 120
-            for marker in ("/src/","/source/","/client/","/host/","/jsx/","/scripts/","/tests/","/tools/"):
+            for marker in ("/src/", "/source/", "/client/", "/host/", "/jsx/", "/scripts/", "/tests/", "/tools/"):
                 if marker in virtual_lower:
                     score += 12
-            for marker in ("/dist/","/build/","/vendor/","/backup","/archive/","/old/","/node_modules/","/.cep-dev/"):
+            for marker in ("/dist/", "/build/", "/vendor/", "/backup", "/archive/", "/old/", "/node_modules/", "/.cep-dev/"):
                 if marker in virtual_lower:
                     score -= 25
 
@@ -1603,11 +1599,11 @@ def search_workspace(
             limit = max_results * 4
             if len(candidates) < limit:
                 heapq.heappush(candidates, entry)
-                snippet_contents[(root_name, virtual)] = content
+                snippet_cache[(root_name, virtual)] = _extract_snippet(content, query_lower, terms)
             elif penalized_score > candidates[0][0]:
                 evicted = heapq.heapreplace(candidates, entry)
-                snippet_contents.pop((evicted[2]["root"], evicted[2]["path"]), None)
-                snippet_contents[(root_name, virtual)] = content
+                snippet_cache.pop((evicted[2]["root"], evicted[2]["path"]), None)
+                snippet_cache[(root_name, virtual)] = _extract_snippet(content, query_lower, terms)
 
         indexed_roots_with_rows: set[str] = set()
         if db_available and connection is not None and selected_roots:
@@ -1697,7 +1693,6 @@ def search_workspace(
                     observed_at=observed_at,
                 )
 
-        # Unindexed or index-excluded roots must never block workspace search.
         live_searched_used: list[str] = []
         for root_name in live_search_roots:
             root_obj = root_by_name.get(root_name)
@@ -1759,26 +1754,8 @@ def search_workspace(
             if len(results) >= max_results:
                 break
 
-        # Build snippets only for ranked, deduplicated results.
         for item in results:
-            content = snippet_contents.get((item["root"], item["path"]), "")
-            snippet = ""
-            line_number = None
-            if content:
-                lines = content.splitlines()
-                best_index = 0
-                best_score = -1
-                for index, line in enumerate(lines):
-                    lower = line.lower()
-                    line_score = (200 if query_lower in lower else 0) + sum(
-                        20 for term in terms if term in lower
-                    )
-                    if line_score > best_score:
-                        best_score = line_score
-                        best_index = index
-                snippet = "\n".join(lines[max(0,best_index-2):min(len(lines),best_index+3)])[:1200]
-                line_number = best_index + 1
-
+            snippet, line_number = snippet_cache.get((item["root"], item["path"]), ("", None))
             item["snippet"] = snippet
             item["line"] = line_number
 
@@ -1792,7 +1769,6 @@ def search_workspace(
             outcome = "no_matches"
             message = "No content matched the query."
 
-        # Compute classification statistics for transparency
         class_counts: dict[str, int] = {}
         for candidate in ordered:
             cls = candidate.get("source_class", "source")
@@ -1862,13 +1838,9 @@ def search_workspace(
 
 
 def database_status(*, include_totals: bool = True) -> dict[str, Any]:
-    # A status read must never compete for the single-writer SQLite lock.
-    # open_database() executes schema DDL and registry UPSERTs; using it here
-    # used to block live MCP root/status calls behind an active index trace.
     if legacy_storage_retired():
-        raise GovernanceError("legacy state\\workspace.db is retired; use the EYES query projection")
+        raise GovernanceError("legacy state/workspace.db is retired; use the EYES query projection")
     if not DATABASE_PATH.is_file():
-        # Read-only status must never initialize a local workspace.db on execution clients.
         connection = None
     else:
         connection = sqlite3.connect(str(DATABASE_PATH), timeout=2.0)
@@ -1923,9 +1895,6 @@ def database_status(*, include_totals: bool = True) -> dict[str, Any]:
                     """,
                     (root.name,),
                 ).fetchone()
-                # A concurrent run can fail before an earlier run completes.
-                # The effective root state is the most recently FINISHED observation,
-                # not merely the last run to start.
                 latest = connection.execute(
                     "SELECT * FROM root_runs WHERE root=? "
                     "ORDER BY COALESCE(completed_at, started_at) DESC, started_at DESC LIMIT 1",
@@ -2362,6 +2331,7 @@ def main() -> None:
     p.add_argument("--roots")
     p.add_argument("--path-prefix")
     p.add_argument("--verify-freshness", action="store_true")
+
     def run_search(a: argparse.Namespace) -> None:
         extensions = [x.strip() for x in a.extensions.split(",") if x.strip()] if a.extensions else None
         roots = [x.strip() for x in a.roots.split(",") if x.strip()] if a.roots else None
@@ -2370,6 +2340,7 @@ def main() -> None:
             extensions=extensions, roots=roots,
             path_prefix=a.path_prefix, verify_freshness=a.verify_freshness,
         ), indent=2, ensure_ascii=False))
+
     p.set_defaults(func=run_search)
 
     _register_config_parser(sub)

@@ -32,6 +32,8 @@ mcp = _Server(SERVER_NAME)
 _JOBS: dict[str, dict[str, Any]] = {}
 _JOBS_LOCK = threading.Lock()
 _MAX_OUTPUT = 200_000
+_MAX_LINES_FILE_BYTES = 10_000_000
+_MAX_FINISHED_JOBS = 100
 
 
 def _split_roots(name: str, fallback: str = "") -> list[Path]:
@@ -61,7 +63,8 @@ def _split_roots(name: str, fallback: str = "") -> list[Path]:
 
 
 def _read_roots() -> list[Path]:
-    return _split_roots("MINI_MCP_READ_ROOTS", os.environ.get("MINI_MCP_ROOTS", "*"))
+    # Fail closed to empty list when neither env var is configured (M10).
+    return _split_roots("MINI_MCP_READ_ROOTS", os.environ.get("MINI_MCP_ROOTS", ""))
 
 
 def _write_roots() -> list[Path]:
@@ -80,7 +83,10 @@ def _inside(path: Path, roots: list[Path]) -> Path:
 
 
 def _read_allowed(path: str | os.PathLike[str]) -> Path:
-    return _inside(Path(path), _read_roots())
+    roots = _read_roots()
+    if not roots:
+        raise PermissionError("No MINI_MCP_READ_ROOTS configured")
+    return _inside(Path(path), roots)
 
 
 def _write_allowed(path: str | os.PathLike[str]) -> Path:
@@ -130,7 +136,7 @@ def _atomic_write(path: Path, text: str) -> None:
 def _canonical_command_hash(executable: str, args: list[str], cwd: str | None) -> str:
     payload = json.dumps(
         {"executable": executable, "args": args, "cwd": cwd},
-        sort_keys=True, separators=(",", ":")
+        sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
@@ -153,6 +159,31 @@ def _resolve_executable(executable: str) -> str:
         if candidates.isdisjoint(allowed):
             raise PermissionError(f"Executable not allowed: {resolved}")
     return resolved
+
+
+def _close_job_handles(item: dict[str, Any]) -> None:
+    for key in ("stdout_handle", "stderr_handle"):
+        handle = item.get(key)
+        if handle is not None and not handle.closed:
+            try:
+                handle.close()
+            except OSError:
+                pass
+
+
+def _prune_finished_jobs_locked() -> None:
+    finished = [
+        job_id
+        for job_id, item in _JOBS.items()
+        if item["proc"].poll() is not None
+    ]
+    overflow = len(finished) - _MAX_FINISHED_JOBS
+    if overflow <= 0:
+        return
+    for job_id in finished[:overflow]:
+        item = _JOBS.pop(job_id, None)
+        if item is not None:
+            _close_job_handles(item)
 
 
 @mcp.tool()
@@ -264,8 +295,11 @@ def read_text(path: str, max_chars: int = 200_000) -> dict[str, Any]:
     if not p.is_file():
         return _result(False, error=f"Not a file: {p}")
     max_chars = max(1, min(int(max_chars), 2_000_000))
-    data = p.read_text(encoding="utf-8", errors="replace")
-    return _result(True, path=str(p), text=data[:max_chars], truncated=len(data) > max_chars)
+    # Bounded read avoids loading arbitrarily large files into memory (C10).
+    with p.open("r", encoding="utf-8", errors="replace") as fh:
+        data = fh.read(max_chars + 1)
+    truncated = len(data) > max_chars
+    return _result(True, path=str(p), text=data[:max_chars], truncated=truncated)
 
 
 @mcp.tool()
@@ -273,10 +307,18 @@ def read_lines(path: str, start_line: int = 1, end_line: int = 200) -> dict[str,
     p = _read_allowed(path)
     if not p.is_file():
         return _result(False, error=f"Not a file: {p}")
+    if p.stat().st_size > _MAX_LINES_FILE_BYTES:
+        return _result(False, error=f"File exceeds read_lines size limit ({_MAX_LINES_FILE_BYTES} bytes): {p}")
     start = max(1, int(start_line))
     end = max(start, min(int(end_line), start + 5000))
-    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-    selected = lines[start - 1:end]
+    selected: list[str] = []
+    with p.open("r", encoding="utf-8", errors="replace") as fh:
+        for line_no, line in enumerate(fh, 1):
+            if line_no < start:
+                continue
+            if line_no > end:
+                break
+            selected.append(line.rstrip("\r\n"))
     return _result(True, path=str(p), start_line=start, end_line=start + len(selected) - 1, lines=selected)
 
 
@@ -439,6 +481,7 @@ def run_process(
 @mcp.tool()
 def process_start(executable: str, args: list[str] | None = None, cwd: str | None = None) -> dict[str, Any]:
     args = args or []
+    out = err = None
     try:
         job_id = f"bird-job-{uuid.uuid4().hex[:12]}"
         job_dir = Path(tempfile.gettempdir()) / "birdeye-local-mini-jobs" / job_id
@@ -448,15 +491,27 @@ def process_start(executable: str, args: list[str] | None = None, cwd: str | Non
         err = err_path.open("w", encoding="utf-8")
         proc, resolved, workdir = _spawn(executable, args, cwd, out, err)
         with _JOBS_LOCK:
+            _prune_finished_jobs_locked()
             _JOBS[job_id] = {
-                "proc": proc, "stdout_handle": out, "stderr_handle": err,
-                "stdout_path": out_path, "stderr_path": err_path,
-                "executable": resolved, "args": args, "cwd": workdir,
+                "proc": proc,
+                "stdout_handle": out,
+                "stderr_handle": err,
+                "stdout_path": out_path,
+                "stderr_path": err_path,
+                "executable": resolved,
+                "args": args,
+                "cwd": workdir,
                 "started_at": datetime.now(timezone.utc).isoformat(),
                 "command_sha256": _canonical_command_hash(resolved, args, workdir),
             }
         return _result(True, job_id=job_id, pid=proc.pid, executable=resolved, args=args, cwd=workdir)
     except Exception as exc:
+        for handle in (out, err):
+            if handle is not None and not handle.closed:
+                try:
+                    handle.close()
+                except OSError:
+                    pass
         return _result(False, error=repr(exc))
 
 
@@ -484,10 +539,12 @@ def process_output(job_id: str, max_chars: int = 100_000) -> dict[str, Any]:
     try:
         item = _job(job_id)
         for key in ("stdout_handle", "stderr_handle"):
-            try:
-                item[key].flush()
-            except Exception:
-                pass
+            handle = item.get(key)
+            if handle is not None and not handle.closed:
+                try:
+                    handle.flush()
+                except OSError:
+                    pass
         limit = max(1, min(int(max_chars), _MAX_OUTPUT))
         stdout = item["stdout_path"].read_text(encoding="utf-8", errors="replace")
         stderr = item["stderr_path"].read_text(encoding="utf-8", errors="replace")
@@ -508,6 +565,9 @@ def process_stop(job_id: str) -> dict[str, Any]:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+        _close_job_handles(item)
+        with _JOBS_LOCK:
+            _prune_finished_jobs_locked()
         return _result(True, job_id=job_id, exit_code=proc.returncode, stopped=True)
     except Exception as exc:
         return _result(False, error=str(exc))

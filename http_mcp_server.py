@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
-import hmac
+import hashlib
 import json
 import os
 import socket
@@ -19,7 +19,66 @@ SERVER_NAME = "letterblack-birdeye"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
 MCP_PATH = "/mcp"
-_AUTHENTICATED_PRINCIPAL: ContextVar[dict[str, Any] | None] = ContextVar("birdeye_authenticated_principal", default=None)
+_AUTHENTICATED_PRINCIPAL: ContextVar[dict[str, Any] | None] = ContextVar(
+    "birdeye_authenticated_principal",
+    default=None,
+)
+
+# Single source of truth for both MCP ToolAnnotations and mcp:read / mcp:write scope checks.
+_READ_ONLY_TOOLS = frozenset({
+    "birdeye_roots",
+    "birdeye_status",
+    "birdeye_search",
+    "birdeye_inspect",
+    "birdeye_verify_hash",
+    "local_projects",
+    "loop_get",
+    "loop_list",
+    "linear_status",
+    "linear_search_issues",
+    "linear_get_issue",
+    "linear_list_projects",
+    "workspace_identity",
+    "revision_status",
+    "workspace_command_history",
+    "ledger_status",
+    "llm_status",
+    "llm_models",
+    "memory_search",
+    "memory_recall",
+    "memory_related",
+    "memory_message",
+    "memory_sources",
+    "memory_conversation",
+    "memory_timeline",
+    "lbe",
+    # Retired aliases; remove once dropped from bird._TOOL_DEFINITIONS.
+    "knowledge_read",
+    "knowledge_route",
+})
+
+_BOUNDED_WRITE_TOOLS = frozenset({
+    "ledger_record",
+    "ledger_owed",
+    "ledger_complete",
+    "publication_gate",
+    "eyes_rebuild",
+    "eyes_retirement",
+    "loop_register",
+    "loop_remove",
+    "loop_update",
+    "skills",
+})
+
+# External API tools always advertise openWorldHint=True even when read-only.
+_EXTERNAL_TOOLS = frozenset({
+    "linear_status",
+    "linear_search_issues",
+    "linear_get_issue",
+    "linear_list_projects",
+    "linear_create_issue",
+    "linear_update_issue",
+})
 
 
 def _is_loopback(host: str) -> bool:
@@ -45,6 +104,32 @@ def _tool_definitions() -> list[dict[str, Any]]:
     ]
 
 
+def _principal_id(principal: dict[str, Any] | None) -> str | None:
+    if not isinstance(principal, dict):
+        return None
+    value = str(
+        principal.get("user_id")
+        or principal.get("username")
+        or principal.get("client_id")
+        or ""
+    ).strip()
+    return value or None
+
+
+def _check_tool_scope(name: str, principal: dict[str, Any] | None) -> str | None:
+    """Return a denial reason if the authenticated principal lacks required role/scope."""
+    if not isinstance(principal, dict) or name in _READ_ONLY_TOOLS:
+        return None
+    role = str(principal.get("role") or "").strip().lower()
+    raw_scopes = principal.get("scopes") or ()
+    scopes = {str(item).strip() for item in raw_scopes if str(item).strip()}
+    if role == "readonly":
+        return f"Role 'readonly' cannot invoke write-capable tool '{name}'"
+    if scopes and "mcp:write" not in scopes:
+        return f"Scope 'mcp:write' required for tool '{name}'"
+    return None
+
+
 def _agreement_enforcement_receipt(
     name: str,
     arguments: dict[str, Any],
@@ -52,16 +137,18 @@ def _agreement_enforcement_receipt(
     decision: str,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    import hashlib
-    payload_canonical = json.dumps({"tool": name, "arguments": arguments}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    payload_canonical = json.dumps(
+        {"tool": name, "arguments": arguments},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
     agreement_digest = hashlib.sha256(payload_canonical).hexdigest()
-    principal_id = None
-    if isinstance(principal, dict):
-        principal_id = str(principal.get("user_id") or principal.get("username") or principal.get("client_id") or "")
-    receipt = {
+    pid = _principal_id(principal)
+    receipt: dict[str, Any] = {
         "decision": decision,
-        "principal_bound": bool(principal_id),
-        "principal": principal_id or None,
+        "principal_bound": bool(pid),
+        "principal": pid,
         "agreement_digest": agreement_digest,
     }
     if reason:
@@ -80,16 +167,31 @@ def _invoke_tool(
         schema_errors = bird._validate_json_schema(arguments, definition["inputSchema"])
     else:
         schema_errors = bird.validate_tool_arguments(name, arguments)
+
     if schema_errors:
-        receipt = _agreement_enforcement_receipt(name, arguments, principal, "DENY", "; ".join(schema_errors))
+        message = "; ".join(schema_errors)
+        receipt = _agreement_enforcement_receipt(name, arguments, principal, "DENY", message)
         wrapped = bird._add_contract_receipt({
             "ok": False,
             "error": "InvalidToolArguments",
-            "message": "; ".join(schema_errors),
+            "message": message,
             "warnings": schema_errors,
         })
         wrapped["agreement_receipt"] = receipt
         return wrapped
+
+    scope_denial = _check_tool_scope(name, principal)
+    if scope_denial:
+        receipt = _agreement_enforcement_receipt(name, arguments, principal, "DENY", scope_denial)
+        wrapped = bird._add_contract_receipt({
+            "ok": False,
+            "error": "Forbidden",
+            "message": scope_denial,
+            "authority": {"decision": "DENY", "reason": scope_denial},
+        })
+        wrapped["agreement_receipt"] = receipt
+        return wrapped
+
     raw = loops.invoke(name, arguments) if is_loop else bird.invoke(name, arguments)
     raw_authority = raw.get("authority")
     authority = raw_authority if isinstance(raw_authority, dict) else {}
@@ -97,7 +199,13 @@ def _invoke_tool(
     layers = raw_layers if isinstance(raw_layers, dict) else {}
     denied = authority.get("decision") == "DENY" or layers.get("authorization") == "DENY"
     decision = "DENY" if denied else "ALLOW"
-    receipt = _agreement_enforcement_receipt(name, arguments, principal, decision, authority.get("reason") if denied else None)
+    receipt = _agreement_enforcement_receipt(
+        name,
+        arguments,
+        principal,
+        decision,
+        authority.get("reason") if denied else None,
+    )
     wrapped = bird._add_contract_receipt(raw)
     wrapped["agreement_receipt"] = receipt
     return wrapped
@@ -131,26 +239,15 @@ def _close_legacy_memory_service() -> None:
         bird._memory_service = None
 
 
-def _tool_annotations(name):
-    """Presentation hints only. Authorization remains in the existing dispatcher."""
+def _tool_annotations(name: str):
+    """Presentation hints only. Authorization remains in _check_tool_scope and dispatcher."""
     from mcp.types import ToolAnnotations
 
-    # Mixed operations and tools that can rebuild indexes stay write-capable.
-    read_only = name in {
-        "birdeye_roots", "birdeye_status", "birdeye_verify_hash",
-        "knowledge_read", "knowledge_route", "local_projects", "loop_get", "loop_list",
-        "linear_status", "linear_search_issues", "linear_get_issue", "linear_list_projects",
-        "workspace_identity", "revision_status", "workspace_command_history", "ledger_status",
-        "llm_status", "llm_models", "lbe",
-    }
-    bounded = read_only or name in {
-        "ledger_record", "ledger_owed", "ledger_complete", "publication_gate", "eyes_rebuild", "eyes_retirement",
-        "loop_register", "loop_remove", "loop_update", "linear_create_issue", "linear_update_issue",
-        "memory_search", "memory_recall", "memory_related", "memory_message", "memory_sources",
-        "memory_conversation", "memory_timeline", "skills", "lbe", "birdeye_search", "birdeye_inspect",
-    }
+    read_only = name in _READ_ONLY_TOOLS
+    bounded = (read_only or name in _BOUNDED_WRITE_TOOLS) and name not in _EXTERNAL_TOOLS
     return ToolAnnotations.model_validate({
-        "readOnlyHint": read_only, "destructiveHint": not read_only,
+        "readOnlyHint": read_only,
+        "destructiveHint": not read_only,
         "openWorldHint": not bounded,
     })
 
@@ -195,7 +292,6 @@ def build_app():
         instructions=bird.BIRDEYE_MCP_INSTRUCTIONS,
     )
     if hasattr(server, "list_tools"):
-        # Use the stable SDK transport while keeping BirdEye schemas and dispatch.
         from contextlib import asynccontextmanager
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
         from starlette.applications import Starlette
@@ -207,7 +303,10 @@ def build_app():
 
         @server.call_tool()
         async def call_tool(name, arguments):
-            return await on_call_tool(None, types.CallToolRequestParams(name=name, arguments=arguments))
+            return await on_call_tool(
+                None,
+                types.CallToolRequestParams(name=name, arguments=arguments),
+            )
 
         manager = StreamableHTTPSessionManager(server, json_response=True, stateless=True)
 
@@ -220,13 +319,18 @@ def build_app():
             async with manager.run():
                 yield
 
-        app = Starlette(routes=[Route(MCP_PATH, Endpoint(), methods=["GET", "POST", "DELETE"])], lifespan=lifespan)
-
+        app = Starlette(
+            routes=[Route(MCP_PATH, Endpoint(), methods=["GET", "POST", "DELETE"])],
+            lifespan=lifespan,
+        )
     else:
-        # The installed Windows SDK uses constructor callbacks.
+        # Windows SDK compatibility (constructor callbacks).
         server = Server(
-            SERVER_NAME, version="1.0", instructions=bird.BIRDEYE_MCP_INSTRUCTIONS,
-            on_list_tools=on_list_tools, on_call_tool=on_call_tool,
+            SERVER_NAME,
+            version="1.0",
+            instructions=bird.BIRDEYE_MCP_INSTRUCTIONS,
+            on_list_tools=on_list_tools,
+            on_call_tool=on_call_tool,
         )
         app = server.streamable_http_app(streamable_http_path=MCP_PATH)
 
@@ -264,13 +368,22 @@ def build_app():
     except Exception as exc:
         print(f"[birdeye-http] OAuth routes unavailable: {exc}", file=sys.stderr, flush=True)
 
+    # /v1/*, /v1beta/*, and /apps/* intentionally go through BirdEyeAuthMiddleware (C2).
     _PUBLIC_EXACT = {
-        "/health", "/", "/api/ping", "/v1", "/v1beta",
-        "/authorize", "/token", "/register", "/revoke",
-        "/control.css", "/control.js",
+        "/health",
+        "/",
+        "/api/ping",
+        "/authorize",
+        "/token",
+        "/register",
+        "/revoke",
+        "/control.css",
+        "/control.js",
     }
     _PUBLIC_PREFIXES = (
-        "/apps/", "/v1/", "/v1beta/", "/.well-known/", "/oauth/", "/control/",
+        "/.well-known/",
+        "/oauth/",
+        "/control/",
     )
 
     class BirdEyeAuthMiddleware:
@@ -292,8 +405,20 @@ def build_app():
             settings = self.store.get_settings()
             mode = "enforced" if env_token else str(settings.get("enforcement_mode") or "optional")
 
-            headers = dict(scope.get("headers") or [])
-            raw_auth = headers.get(b"authorization", b"").decode("latin-1").strip()
+            auth_headers = [
+                value.decode("latin-1").strip()
+                for key, value in (scope.get("headers") or [])
+                if key.lower() == b"authorization"
+            ]
+            if len(auth_headers) > 1:
+                await JSONResponse(
+                    {"error": "invalid_request", "message": "Duplicate Authorization headers"},
+                    status_code=400,
+                    headers={"Cache-Control": "no-store"},
+                )(scope, receive, send)
+                return
+
+            raw_auth = auth_headers[0] if auth_headers else ""
             bearer = raw_auth[7:].strip() if raw_auth.lower().startswith("bearer ") else ""
 
             if bearer:
@@ -320,7 +445,12 @@ def build_app():
                     _AUTHENTICATED_PRINCIPAL.reset(principal_ctx)
                 return
 
-            if mode == "enforced":
+            client = scope.get("client")
+            client_host = str(client[0]) if client else ""
+            requires_auth = mode == "enforced" or (
+                mode == "loopback-only" and not _is_loopback(client_host)
+            )
+            if requires_auth:
                 issuer = str(settings.get("issuer_url") or "").rstrip("/")
                 www_auth = (
                     f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"'
@@ -363,17 +493,20 @@ async def run() -> None:
         if os.name == "nt":
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         else:
-            # On POSIX permit immediate restart after closed loopback sessions.
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             listener.bind((host, port))
         except OSError as exc:
-            raise RuntimeError(f"Cannot bind {host}:{port}. Check the existing listener "
-                               f"or set BIRDEYE_HTTP_PORT=0 for automatic allocation. {exc}") from exc
+            raise RuntimeError(
+                f"Cannot bind {host}:{port}. Check the existing listener "
+                f"or set BIRDEYE_HTTP_PORT=0 for automatic allocation. {exc}"
+            ) from exc
         port = listener.getsockname()[1]
         os.environ["BIRDEYE_HTTP_PORT"] = str(port)
         if not process_lease.acquire():
-            raise RuntimeError("Another BirdEye process owns this checkout. Use its existing endpoint.")
+            raise RuntimeError(
+                "Another BirdEye process owns this checkout. Use its existing endpoint."
+            )
         reconciled = bird.reconcile_registered_indexes()
         removed = sum(reconciled["eyes"].get("pruned", {}).values())
         print(
@@ -439,7 +572,11 @@ async def run() -> None:
             if gateway is not None:
                 gateway.start()
             if gateway is not None and not await gateway.wait_ready():
-                print("[birdeye-http] FreeLLMAPI did not become ready", file=sys.stderr, flush=True)
+                print(
+                    "[birdeye-http] FreeLLMAPI did not become ready",
+                    file=sys.stderr,
+                    flush=True,
+                )
         except (OSError, RuntimeError) as exc:
             print(f"[birdeye-http] FreeLLMAPI unavailable: {exc}", file=sys.stderr, flush=True)
 
@@ -447,12 +584,14 @@ async def run() -> None:
         address = "[::1]" if host == "::1" else host
         url = f"http://{address}:{port}{MCP_PATH}"
         temp = endpoint.with_suffix(".tmp")
-        temp.write_text(json.dumps({"pid": os.getpid(), "url": url, "port": port}), encoding="utf-8")
+        temp.write_text(
+            json.dumps({"pid": os.getpid(), "url": url, "port": port}),
+            encoding="utf-8",
+        )
         os.replace(temp, endpoint)
         published = True
         print(
-            f"[birdeye-http] listening {url} "
-            f"tools={len(_tool_names())}",
+            f"[birdeye-http] listening {url} tools={len(_tool_names())}",
             file=sys.stderr,
             flush=True,
         )

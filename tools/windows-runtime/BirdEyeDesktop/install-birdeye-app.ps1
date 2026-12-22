@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Clean user-mode Windows App installer for BirdEye (lives on O: drive; reusable on MAIN & MINI).
   Installs BirdEye into %LOCALAPPDATA%\Programs\BirdEye, registers a Start Menu shortcut
