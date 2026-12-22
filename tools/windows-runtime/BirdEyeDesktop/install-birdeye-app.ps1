@@ -36,7 +36,7 @@ $shortcutPath = Join-Path $programs 'BirdEye.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $exePath
-$shortcut.Arguments = '--open'
+$shortcut.Arguments = 'panel'
 $shortcut.WorkingDirectory = $desktopDst
 $shortcut.Description = 'BirdEye Control — Desktop, Browser & Oracle Health'
 $shortcut.Save()

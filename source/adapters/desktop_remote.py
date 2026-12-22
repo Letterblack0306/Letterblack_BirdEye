@@ -81,9 +81,9 @@ def execute(params, output=None):
     action = params["action"]
     mode = "full" if params.get("force_full") else params.get("mode", "full")
     width = params.get("max_width", 1280)
-    display = params.get("display", 0)
-    if not 64 <= width <= 1920 or display < 0:
-        raise ValueError("Width must be 64..1920 and display nonnegative")
+    display = params.get("display", -1)
+    if not 64 <= width <= 1920 or display < -1:
+        raise ValueError("Width must be 64..1920 and display >= -1")
     birdeye_root = str(route[1].get("birdeye_root") or "") if isinstance(route[1], dict) else ""
     fields = (action, display, width, mode, params.get("x"), params.get("y"), params.get("button", "left"), params.get("text"), birdeye_root)
     body = "action,display,width,mode,x,y,button,text,birdeye_root = " + ascii(fields) + "\n" + REMOTE
