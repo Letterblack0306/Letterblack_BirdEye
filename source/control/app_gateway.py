@@ -288,6 +288,8 @@ def register_routes(app: Any) -> None:
     control_center_modules.register_module_routes(app)
     from source.control.control_center_api import snapshot, skill_query, history, config, workspace, workspace_search, receipt, storage, git_history, git_commit, github_work, registry, upload_file, session_status, login, logout
     app.router.add_route("/", dashboard, methods=["GET"])
+    app.router.add_route("/apps", dashboard, methods=["GET"])
+    app.router.add_route("/apps/", dashboard, methods=["GET"])
     from starlette.responses import FileResponse
     app.router.add_route("/apps/birdeye-control/", lambda request: HTMLResponse((Path(__file__).resolve().parents[2].joinpath("ui/control_center.html")).read_text(encoding="utf-8")), methods=["GET"])
     app.router.add_route("/apps/birdeye-control", lambda request: HTMLResponse((Path(__file__).resolve().parents[2].joinpath("ui/control_center.html")).read_text(encoding="utf-8")), methods=["GET"])
