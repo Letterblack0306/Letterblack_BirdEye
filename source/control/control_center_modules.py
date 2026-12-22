@@ -7,6 +7,7 @@ state/workspace_journal.jsonl, state/config_changes.jsonl). No duplicate
 configuration store or simulated control is introduced.
 """
 from __future__ import annotations
+import logging
 
 import asyncio
 import hashlib
@@ -1285,8 +1286,9 @@ def _session_actor(request) -> str:
         principal = api._request_principal(request)
         if principal and principal.get("username"):
             return str(principal["username"])
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to resolve request principal for audit actor: %s", exc)
+        return "unknown"
     return "owner"
 
 

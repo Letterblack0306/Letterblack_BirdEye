@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 
 import asyncio
 import hashlib
@@ -51,8 +52,8 @@ def _configured_public_origins() -> set[str]:
         issuer = str(auth_manager.get_auth_store().get_settings().get("issuer_url") or "").strip().rstrip("/")
         if issuer.startswith(("http://", "https://")):
             origins.add(issuer.lower())
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to load auth issuer_url origin: %s", exc)
     return origins
 
 
@@ -128,8 +129,8 @@ async def session_status(request):
     try:
         from source.control import auth_manager
         mode = str(auth_manager.get_auth_store().get_settings().get("enforcement_mode") or "optional")
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to load auth enforcement_mode; defaulting to optional: %s", exc)
     auth_required = proxied or env_token or not bool(request.client and _is_loopback_host(request.client.host))
     return response({
         "ok": True, "authenticated": principal is not None, "auth_required": auth_required,
@@ -176,8 +177,8 @@ async def logout(request):
         try:
             from source.control import auth_manager
             await asyncio.to_thread(auth_manager.get_auth_store().revoke_browser_session, cookie_tok)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Failed to revoke browser session during logout: %s", exc)
     resp = response({"ok": True, "authenticated": False})
     resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return resp

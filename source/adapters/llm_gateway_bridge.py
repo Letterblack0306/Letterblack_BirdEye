@@ -188,10 +188,14 @@ def _unified_key() -> str:
     db_file = RUNTIME / "server" / "data" / "freeapi.db"
     if not db_file.is_file():
         raise RuntimeError("FreeLLMAPI database is missing")
-    with sqlite3.connect(str(db_file)) as db:
+    db = sqlite3.connect(str(db_file), timeout=10)
+    try:
+        db.execute("PRAGMA busy_timeout=5000")
         row = db.execute(
             "SELECT value FROM settings WHERE key = ?", ("unified_api_key",)
         ).fetchone()
+    finally:
+        db.close()
     if not row or not isinstance(row[0], str) or not row[0]:
         raise RuntimeError("FreeLLMAPI unified key is unavailable")
     return row[0]

@@ -34,7 +34,7 @@
           const cur = nextStatus || st;
           statusHost.replaceChildren(row(
             "Linear gateway connection",
-            "Scope: " + (cur.connection_scope || "owner") + " · Auth: " + (cur.authentication || "Windows DPAPI") + " · Policy: " + (lin.policy_path || ""),
+            "Scope: " + (cur.connection_scope || "owner") + " · Auth: " + (cur.authentication || "unconfigured") + " · Policy: " + (lin.policy_path || ""),
             cur.credential_usable ? "CONNECTED" : (cur.credential_stored ? "KEY UNREADABLE" : "NOT CONFIGURED"),
             cur.credential_usable ? "good" : "warn", "shield"
           ));
@@ -44,7 +44,8 @@
 
         const keyForm = el("form", "config-form");
         const keyIn = el("input", "field"); keyIn.type = "password"; keyIn.autocomplete = "off";
-        keyIn.placeholder = st.credential_stored ? "Configured in Windows DPAPI · paste new key to replace" : "Paste Linear API key (stored encrypted via Windows DPAPI)";
+        const authLabel = st.authentication && st.authentication !== "unconfigured" ? st.authentication : "local encrypted credential store";
+        keyIn.placeholder = st.credential_stored ? ("Configured via " + authLabel + " · paste new key to replace") : ("Paste Linear API key (stored via " + authLabel + ")");
         const keyActions = el("div", "form-actions");
         const keySaveBtn = el("button", "primary-button", "Save API key"); keySaveBtn.type = "submit";
         const keyClearBtn = el("button", "secondary-button", "Clear key"); keyClearBtn.type = "button";
@@ -56,13 +57,13 @@
           ev.preventDefault();
           const val = keyIn.value.trim();
           if (!val) { keyStatus.textContent = "Enter a Linear API key"; return; }
-          keySaveBtn.disabled = true; keyStatus.textContent = "Encrypting with Windows DPAPI…"; error("");
+          keySaveBtn.disabled = true; keyStatus.textContent = "Saving credential…"; error("");
           try {
             const res = await shell.api.post("/control/api/integrations", { action: "set_linear_key", api_key: val });
             keyIn.value = "";
             if (res.status) renderLinearStatus(res.status);
             keyClearBtn.disabled = !(res.status && res.status.credential_stored);
-            keyStatus.textContent = res.ok ? "DPAPI key saved & verified" : (res.error || "Key could not be verified");
+            keyStatus.textContent = res.ok ? (((res.status && res.status.authentication) || "Credential") + " saved & verified") : (res.error || "Key could not be verified");
             showToast(keyStatus.textContent);
           } catch (e) { keyStatus.textContent = e.message; error(e.message); }
           finally { keySaveBtn.disabled = false; }
