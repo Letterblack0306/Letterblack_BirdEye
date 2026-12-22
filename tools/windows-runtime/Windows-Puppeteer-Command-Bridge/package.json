@@ -9,7 +9,6 @@
   },
   "scripts": {
     "browser": "node src/browser.mjs",
-    "run": "node src/run-command.mjs",
     "test": "node --test src/browser.test.mjs"
   },
   "dependencies": {

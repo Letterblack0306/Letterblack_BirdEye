@@ -82,7 +82,7 @@ class Desktop : Form {
       Path.GetFullPath(Path.Combine(Application.StartupPath,"..",folder)),
       File.Exists(location)?File.ReadAllText(location).Trim():null,
       Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BirdEye",folder)};
-    var script=roots.Where(s=>!String.IsNullOrEmpty(s)).Select(s=>Path.Combine(s,"src",args[0]=="web"?"browser.mjs":"run-command.mjs")).FirstOrDefault(File.Exists);
+    var script=roots.Where(s=>!String.IsNullOrEmpty(s)).Select(s=>Path.Combine(s,"src","browser.mjs")).FirstOrDefault(File.Exists);
     if(script==null)throw new Exception("Set BIRDEYE_BROWSER_ROOT to the installed bridge folder");
     var node=Environment.GetEnvironmentVariable("PATH").Split(';').Where(Path.IsPathRooted).Select(s=>Path.Combine(s,"node.exe")).FirstOrDefault(File.Exists);
     if(node==null)throw new Exception("Node executable unavailable");
@@ -103,10 +103,6 @@ class Desktop : Form {
         var output=child.StandardOutput.ReadToEndAsync();var error=child.StandardError.ReadToEndAsync();
         var clock=Stopwatch.StartNew();
         long bound=120000;
-        if(args[0]=="run"){
-          int at=Array.IndexOf(args,"--timeout-ms");int requested;
-          bound=at>=0 && at+1<args.Length && Int32.TryParse(args[at+1],out requested)?Math.Max(1000,Math.Min(1800000,requested))+15000:135000;
-        }
         while(!child.WaitForExit(100)){
           if(clock.ElapsedMilliseconds>=bound)throw new TimeoutException("Tool operation exceeded its execution limit");
           if(observed)BridgeRequest("bridge-check",owner);
@@ -127,7 +123,6 @@ class Desktop : Form {
   [STAThread] static int Main(string[] args){
     try {
       try{if(!SetProcessDpiAwarenessContext(new IntPtr(-4)))SetProcessDPIAware();}catch(EntryPointNotFoundException){SetProcessDPIAware();}
-      if(args.Length>0 && args[0]=="run")return Bridge(args);
       if(args.Length>0 && args[0]=="web"){
         if(args.Length==1)args=new[]{"web","describe"};
         return Bridge(args);

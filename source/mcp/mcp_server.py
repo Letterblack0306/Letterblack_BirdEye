@@ -3312,7 +3312,7 @@ def birdeye_roots() -> dict[str, Any]:
 def birdeye_status() -> dict[str, Any]:
     try:
         from source.indexing.eye_query import health
-        from agent import legacy_storage_retired
+        from agent import DATABASE_PATH, legacy_storage_retired
         eyes = health()
         if _DIAGNOSTICS_VIEW.get():
             legacy_enabled = legacy_storage_retired()
@@ -3320,7 +3320,7 @@ def birdeye_status() -> dict[str, Any]:
                 "ok": True,
                 "eyes": eyes,
                 "legacy_retirement_switch": legacy_enabled,
-                "legacy_workspace_db": str(BIRDEYE_DIR / "state" / "workspace.db"),
+                "legacy_workspace_db": str(DATABASE_PATH),
                 "legacy_authority": "retired" if legacy_enabled else "compatibility-only",
             }
         domains = eyes.get("domains") or {}

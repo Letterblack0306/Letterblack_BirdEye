@@ -1,7 +1,8 @@
-import json, tkinter as tk
+import json, os, tkinter as tk
 from pathlib import Path
 from datetime import datetime, timezone
-JOURNAL=Path(__file__).resolve().parents[2]/'state'/'workspace_journal.jsonl'
+_STATE_ROOT=Path(os.environ.get('BIRDEYE_LOCAL_STATE_ROOT') or os.environ.get('BIRDEYE_STATE_ROOT') or str(Path(__file__).resolve().parents[2]/'state'))
+JOURNAL=_STATE_ROOT/'workspace_journal.jsonl'
 w=tk.Tk(); w.title('BirdEye Activity Monitor'); w.geometry('390x175-20+40'); w.overrideredirect(True); w.attributes('-topmost',True); w.attributes('-alpha',0.62); w.configure(bg='#161b22')
 def label(t,size,color): 
  x=tk.Label(w,text=t,font=('Segoe UI',size),fg=color,bg='#161b22',justify='left',wraplength=360);x.pack(anchor='w',padx=14,pady=6);return x

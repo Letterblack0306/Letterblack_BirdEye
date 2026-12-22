@@ -31,7 +31,6 @@ def _resolve_state_dir() -> Path:
     return ROOT / "state"
 
 
-# Reconcile any live DBs in current/state/ before cutting over to BIRDEYE_STATE_ROOT.
 STATE_DIR = _resolve_state_dir()
 CONFIG_PATH = ROOT / "config" / "config.json"
 GOVERNANCE_PATH = ROOT / "config" / "governance.json"
