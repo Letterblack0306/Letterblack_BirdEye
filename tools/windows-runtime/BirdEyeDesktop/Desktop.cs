@@ -12,6 +12,7 @@ using System.Windows.Forms;
 using System.Windows.Automation;
 using System.Linq;
 using System.Collections.Generic;
+using System.Net;
 using System.Web.Script.Serialization;
 using System.Reflection;
 using System.Text;
@@ -131,7 +132,7 @@ class Desktop : Form {
         if(args.Length==1)args=new[]{"web","describe"};
         return Bridge(args);
       }
-      if(args.Length>0 && args[0]!="panel" && args[0]!="preview"){
+      if(args.Length>0 && args[0]!="panel" && args[0]!="preview" && args[0]!="--open" && args[0]!="--paused"){
         var result=Request(args);
         WriteResult(result);return result.StartsWith("{\"ok\":true")?0:1;
       }
@@ -139,6 +140,7 @@ class Desktop : Form {
       Application.EnableVisualStyles();
       var panel=new Desktop();
       if(args.Contains("--paused"))panel.paused=true;
+      bool openDashboard=args.Contains("--open");
       if(args.Length>0 && args[0]=="preview"){
         panel.Show();Application.DoEvents();
         using(var sheet=new Bitmap(80*6,80)){
@@ -154,7 +156,10 @@ class Desktop : Form {
         return 0;
       }
       using(var server=new DesktopServer()){
-        panel.Shown+=delegate{new Thread(()=>panel.Serve(server.Stream)){IsBackground=true}.Start();panel.BeginInvoke(new Action(()=>panel.RefreshState()));};
+        panel.Shown+=delegate{
+          new Thread(()=>panel.Serve(server.Stream)){IsBackground=true}.Start();
+          panel.BeginInvoke(new Action(()=>{panel.RefreshState();if(openDashboard)panel.OpenDashboard();}));
+        };
         Application.Run(panel);
       }
       return 0;
@@ -280,10 +285,11 @@ class Desktop : Form {
   Indicator indicator=new Indicator();
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   Form controlCard;
+  Form dashboard;
   Button toggle;
   Label statusLabel;
   NotifyIcon tray;
-  bool paused,desktopBusy;
+  bool paused,readOnlyMode,desktopBusy;
   volatile bool locked;
   int bridgeOwner;
   long bridgeHeartbeat,bridgeOwnerChecked;
@@ -327,11 +333,13 @@ class Desktop : Form {
     toggle=new Button{Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat,BackColor=Hex("20252E"),ForeColor=Hex("E8EDF2"),Text="Pause",Font=new Font("Segoe UI",12,FontStyle.Bold,GraphicsUnit.Pixel),TabStop=false};
     toggle.FlatAppearance.BorderSize=0;toggle.Click+=delegate{TogglePause();};controlCard.Controls.Add(toggle);
     var menu=new ContextMenuStrip();
+    var openItem=menu.Items.Add("Open BirdEye Control...");openItem.Click+=delegate{OpenDashboard();};
     var pauseItem=menu.Items.Add("Pause / Resume");pauseItem.Click+=delegate{TogglePause();};
+    menu.Items.Add(new ToolStripSeparator());
     var exitItem=menu.Items.Add("Stop BirdEye");exitItem.Click+=delegate{Close();};
     tray=new NotifyIcon{Icon=Icon.FromHandle(new Bitmap(mark.Image,32,32).GetHicon()),Visible=true,Text="BirdEye ready",ContextMenuStrip=menu};
-    tray.DoubleClick+=delegate{TogglePause();};
-    FormClosed+=delegate{indicator.Dispose();controlCard.Dispose();tray.Dispose();};
+    tray.DoubleClick+=delegate{OpenDashboard();};
+    FormClosed+=delegate{if(dashboard!=null && !dashboard.IsDisposed)dashboard.Dispose();indicator.Dispose();controlCard.Dispose();tray.Dispose();};
     var timer=new System.Windows.Forms.Timer{Interval=50};
     timer.Tick+=delegate{
       if(Busy && GetAsyncKeyState(27)<0){paused=true;if(bridgeOwner!=0)bridgeCancelled=true;}
@@ -487,12 +495,14 @@ class Desktop : Form {
     if(Busy)throw new Exception("Another operation is active");
     if(m.Name!="check" && locked)throw new Exception("Desktop session locked or disconnected");
     if(m.Name!="check" && paused)throw new Exception("Desktop manually paused; resume locally in the tray");
+    if(readOnlyMode && new[]{"motion","move","click","button","scroll","drag","keys","type"}.Contains(m.Name))
+      throw new Exception("Desktop is in Read-Only mode");
     if(m.Name=="check" && ActiveNow)throw new Exception("Pause before checking");
     desktopBusy=true;operation="Desktop: "+m.Name;RefreshState();
     try{return m.Invoke(this,p.Select((v,i)=>Convert.ChangeType(a[i+1],v.ParameterType)).ToArray());}
     finally{desktopBusy=false;operation="";RefreshState();}
   }
-  [Action] public object describe(){return new{host=Environment.MachineName,session,active=ActiveNow,paused,locked,busy=Busy,operation=Busy?operation:null,cardVisible=Visible,controlVisible=controlCard.Visible,indicatorVisible=indicator.Visible,actions=actions.Select(m=>m.Name+" "+String.Join(" ",m.GetParameters().Select(p=>p.Name))).ToArray()};}
+  [Action] public object describe(){return new{host=Environment.MachineName,session,active=ActiveNow,paused,readOnly=readOnlyMode,locked,busy=Busy,operation=Busy?operation:null,cardVisible=Visible,controlVisible=controlCard.Visible,indicatorVisible=indicator.Visible,actions=actions.Select(m=>m.Name+" "+String.Join(" ",m.GetParameters().Select(p=>p.Name))).ToArray()};}
   [Action] public object windows(){return AutomationElement.RootElement.FindAll(TreeScope.Children,Condition.TrueCondition).Cast<AutomationElement>().Select(e=>new{title=e.Current.Name,id=e.Current.NativeWindowHandle}).ToArray();}
   [Action] public object displays(){return Screen.AllScreens.Select(s=>new{s.DeviceName,s.Primary,s.Bounds}).ToArray();}
   [Action] public object cursor(){return Cursor.Position;}
@@ -557,6 +567,179 @@ class Desktop : Form {
       SendKeys.SendWait(String.Concat(elements.GetTextElement().Select(c=>"+^%~(){}[]".Contains(c)?"{"+c+"}":c.ToString())));
     }
     return focus();
+  }
+  static bool IsAdmin(){
+    try{return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);}
+    catch{return false;}
+  }
+  static bool IsAutoStartEnabled(){
+    try{using(var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run",false)){return k!=null && k.GetValue("BirdEye")!=null;}}
+    catch{return false;}
+  }
+  static void SetAutoStart(bool enable){
+    using(var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run",true)){
+      if(k==null)return;
+      if(enable)k.SetValue("BirdEye","\""+Application.ExecutablePath+"\" panel");
+      else k.DeleteValue("BirdEye",false);
+    }
+  }
+  static string CheckHttpHealth(string url){
+    try{
+      var req=(HttpWebRequest)WebRequest.Create(url);req.Timeout=1800;req.ReadWriteTimeout=1800;
+      using(var resp=(HttpWebResponse)req.GetResponse()){return resp.StatusCode==HttpStatusCode.OK?"ONLINE":"HTTP "+(int)resp.StatusCode;}
+    }catch{return "OFFLINE";}
+  }
+  static string CheckSshd(){
+    try{using(var sc=new System.ServiceProcess.ServiceController("sshd")){return sc.Status.ToString().ToUpperInvariant();}}
+    catch{return "NOT INSTALLED";}
+  }
+  static string CheckDriveO(){
+    try{return Directory.Exists(@"O:\current")?"CONNECTED":Directory.Exists(@"O:\")?"MOUNTED (EMPTY)":"DISCONNECTED";}
+    catch{return "DISCONNECTED";}
+  }
+  static string ReconnectDriveO(){
+    try{
+      string userArg="",passArg="";
+      var credFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".ssh","birdeye_smb_password.txt");
+      if(File.Exists(credFile)){
+        var lines=File.ReadAllLines(credFile);
+        if(lines.Length>=2){userArg=lines[0].Trim();passArg=lines[1].Trim();}
+      }
+      string netArgs=@"use O: \\10.78.0.1\Birdeye_MCP /persistent:yes";
+      if(!String.IsNullOrEmpty(userArg) && !String.IsNullOrEmpty(passArg))
+        netArgs=String.Format(@"use O: \\10.78.0.1\Birdeye_MCP {0} /user:{1} /persistent:yes",Quote(passArg),Quote(userArg));
+      var p=Process.Start(new ProcessStartInfo("net.exe",netArgs){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true});
+      p.WaitForExit(10000);
+      return p.ExitCode==0?"O: drive reconnected.":("Reconnect failed: "+p.StandardError.ReadToEnd().Trim());
+    }catch(Exception ex){return "Reconnect error: "+ex.Message;}
+  }
+  static string StartAutomationChrome(){
+    try{
+      var candidates=new[]{
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Google\Chrome\Application\chrome.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Google\Chrome\Application\chrome.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Google\Chrome\Application\chrome.exe")
+      };
+      var chrome=candidates.FirstOrDefault(File.Exists);
+      if(chrome==null)return "Google Chrome not found.";
+      var profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BirdEye","chrome-automation");
+      Directory.CreateDirectory(profile);
+      Process.Start(new ProcessStartInfo(chrome,String.Format("--remote-debugging-port=9222 --user-data-dir={0} --no-first-run --no-default-browser-check about:blank",Quote(profile))){UseShellExecute=false});
+      return "Automation Chrome started on 127.0.0.1:9222.";
+    }catch(Exception ex){return "Chrome launch failed: "+ex.Message;}
+  }
+  static string CreateStartMenuShortcut(){
+    try{
+      var programs=Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+      var lnk=Path.Combine(programs,"BirdEye.lnk");
+      var ps=String.Format("$s=(New-Object -ComObject WScript.Shell).CreateShortcut({0});$s.TargetPath={1};$s.Arguments='--open';$s.WorkingDirectory={2};$s.Description='BirdEye Control';$s.Save()",
+        Quote(lnk),Quote(Application.ExecutablePath),Quote(Application.StartupPath));
+      var p=Process.Start(new ProcessStartInfo("powershell.exe","-NoProfile -Command "+Quote(ps)){UseShellExecute=false,CreateNoWindow=true});
+      p.WaitForExit(8000);
+      return File.Exists(lnk)?"Start Menu shortcut created.":"Shortcut creation failed.";
+    }catch(Exception ex){return "Shortcut error: "+ex.Message;}
+  }
+  void OpenDashboard(){
+    if(dashboard!=null && !dashboard.IsDisposed){
+      if(!dashboard.Visible)dashboard.Show();
+      dashboard.WindowState=FormWindowState.Normal;dashboard.Activate();return;
+    }
+    var f=new Form{
+      Text="BirdEye Control — "+Environment.MachineName,
+      Size=new Size(500,560),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,
+      StartPosition=FormStartPosition.CenterScreen,BackColor=Hex("0F1218"),ForeColor=Hex("E8EDF2"),
+      Font=new Font("Segoe UI",9.5f)
+    };
+    try{f.Icon=tray.Icon;}catch{}
+    f.FormClosing+=delegate(object s,FormClosingEventArgs e){if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;f.Hide();}};
+
+    var header=new Label{Text="BirdEye  ·  "+Environment.MachineName,Font=new Font("Segoe UI",14,FontStyle.Bold),Location=new Point(18,14),AutoSize=true};
+    bool admin=IsAdmin();
+    var roleBadge=new Label{Text=admin?"ADMINISTRATOR":"STANDARD USER",BackColor=Hex(admin?"1E3A2F":"1F2937"),ForeColor=Hex(admin?"4ADE80":"93C5FD"),Location=new Point(352,18),Size=new Size(120,24),TextAlign=ContentAlignment.MiddleCenter,Font=new Font("Segoe UI",8,FontStyle.Bold)};
+    f.Controls.Add(header);f.Controls.Add(roleBadge);
+
+    Func<string,int,int,Panel> makeCard=(title,top,h)=>{
+      var p=new Panel{Location=new Point(16,top),Size=new Size(452,h),BackColor=Hex("171C26")};
+      p.Controls.Add(new Label{Text=title,Font=new Font("Segoe UI",9,FontStyle.Bold),ForeColor=Hex("94A3B8"),Location=new Point(12,8),AutoSize=true});
+      f.Controls.Add(p);return p;
+    };
+    Func<string,int,int,int,Button> makeBtn=(text,x,y,w)=>{
+      var b=new Button{Text=text,Location=new Point(x,y),Size=new Size(w,28),FlatStyle=FlatStyle.Flat,BackColor=Hex("253042"),ForeColor=Hex("E8EDF2"),Cursor=Cursors.Hand};
+      b.FlatAppearance.BorderColor=Hex("334155");return b;
+    };
+
+    var msgLbl=new Label{Text="",Location=new Point(18,488),Size=new Size(450,22),ForeColor=Hex("93C5FD"),AutoEllipsis=true};
+    f.Controls.Add(msgLbl);
+
+    // Card 1: Connections & Drive O:
+    var c1=makeCard("CONNECTIONS & STORAGE",52,124);
+    var mcpLbl=new Label{Text="Oracle MCP: checking...",Location=new Point(14,34),Size=new Size(260,20)};
+    var sshLbl=new Label{Text="SSH Service: checking...",Location=new Point(14,60),Size=new Size(260,20)};
+    var driveLbl=new Label{Text="O: Drive: checking...",Location=new Point(14,86),Size=new Size(260,20)};
+    var btnReconnectO=makeBtn("Reconnect O:",310,82,128);
+    var btnRestartSsh=makeBtn("Restart SSH (Admin)",310,50,128);
+    btnReconnectO.Click+=delegate{msgLbl.Text="Reconnecting O: drive...";new Thread(()=>{var r=ReconnectDriveO();try{f.BeginInvoke(new Action(()=>{msgLbl.Text=r;driveLbl.Text="O: Drive: "+CheckDriveO();}));}catch{}}){IsBackground=true}.Start();};
+    btnRestartSsh.Click+=delegate{try{Process.Start(new ProcessStartInfo("powershell.exe","-NoProfile -Command \"Restart-Service sshd\""){Verb="runas",UseShellExecute=true});msgLbl.Text="Requested SSH restart (Admin).";}catch(Exception ex){msgLbl.Text=ex.Message;}};
+    c1.Controls.AddRange(new Control[]{mcpLbl,sshLbl,driveLbl,btnReconnectO,btnRestartSsh});
+
+    // Card 2: Desktop Control & Displays
+    var c2=makeCard("DESKTOP CONTROL & DISPLAYS",186,120);
+    var deskLbl=new Label{Text="Desktop: Ready",Location=new Point(14,34),Size=new Size(260,20)};
+    var dispLbl=new Label{Text="Displays: "+Screen.AllScreens.Length+" connected",Location=new Point(14,60),Size=new Size(420,20),ForeColor=Hex("CBD5E1")};
+    var chkRo=new CheckBox{Text="Read-Only Mode (block remote clicks/typing)",Location=new Point(14,86),Size=new Size(290,22),Checked=readOnlyMode,ForeColor=Hex("E8EDF2")};
+    var btnPause=makeBtn(paused?"Resume Desktop":"Pause Desktop",310,30,128);
+    chkRo.CheckedChanged+=delegate{readOnlyMode=chkRo.Checked;msgLbl.Text=readOnlyMode?"Desktop set to Read-Only mode.":"Desktop mutations enabled.";};
+    btnPause.Click+=delegate{TogglePause();btnPause.Text=paused?"Resume Desktop":"Pause Desktop";deskLbl.Text="Desktop: "+(paused?"PAUSED":readOnlyMode?"READ-ONLY":"READY");};
+    c2.Controls.AddRange(new Control[]{deskLbl,dispLbl,chkRo,btnPause});
+
+    // Card 3: Browser Automation
+    var c3=makeCard("BROWSER AUTOMATION (CDP 127.0.0.1:9222)",316,90);
+    var brLbl=new Label{Text="Automation Chrome: checking...",Location=new Point(14,34),Size=new Size(280,20)};
+    var btnChrome=makeBtn("Start Automation Chrome",14,56,196);
+    var btnRuntimeDir=makeBtn("Open Runtime Folder",224,56,160);
+    btnChrome.Click+=delegate{msgLbl.Text=StartAutomationChrome();};
+    btnRuntimeDir.Click+=delegate{try{Process.Start("explorer.exe",Application.StartupPath);}catch{}};
+    c3.Controls.AddRange(new Control[]{brLbl,btnChrome,btnRuntimeDir});
+
+    // Card 4: App & Installer
+    var c4=makeCard("APP & INSTALLER",416,66);
+    var chkAuto=new CheckBox{Text="Start with Windows",Location=new Point(14,34),Size=new Size(155,22),Checked=IsAutoStartEnabled(),ForeColor=Hex("E8EDF2")};
+    var btnShortcut=makeBtn("Start Menu Shortcut",174,30,136);
+    var btnAdmin=makeBtn("Relaunch Admin",318,30,120);
+    btnAdmin.Enabled=!admin;
+    chkAuto.CheckedChanged+=delegate{SetAutoStart(chkAuto.Checked);msgLbl.Text=chkAuto.Checked?"Auto-start enabled (HKCU Run).":"Auto-start disabled.";};
+    btnShortcut.Click+=delegate{msgLbl.Text=CreateStartMenuShortcut();};
+    btnAdmin.Click+=delegate{try{Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--open"){Verb="runas",UseShellExecute=true});Close();}catch(Exception ex){msgLbl.Text=ex.Message;}};
+    c4.Controls.AddRange(new Control[]{chkAuto,btnShortcut,btnAdmin});
+
+    // Footer buttons
+    var btnRefresh=makeBtn("Refresh Status",16,512,130);
+    var btnQuit=makeBtn("Quit BirdEye",338,512,130);
+    btnQuit.BackColor=Hex("7F1D1D");
+    f.Controls.Add(btnRefresh);f.Controls.Add(btnQuit);
+
+    Action refreshAll=()=>{
+      deskLbl.Text="Desktop: "+(locked?"LOCKED":paused?"PAUSED":readOnlyMode?"READ-ONLY":"READY");
+      btnPause.Text=paused?"Resume Desktop":"Pause Desktop";
+      dispLbl.Text="Displays: "+String.Join(", ",Screen.AllScreens.Select((s,i)=>String.Format("#{0} {1}x{2}{3}",i,s.Bounds.Width,s.Bounds.Height,s.Primary?"*":"")));
+      sshLbl.Text="SSH Service (sshd): "+CheckSshd();
+      driveLbl.Text="O: Drive: "+CheckDriveO();
+      new Thread(()=>{
+        var mcp=CheckHttpHealth("https://agent.letterblack.net/health");
+        if(mcp=="OFFLINE")mcp=CheckHttpHealth("http://10.78.0.1:8766/health");
+        var cdp=CheckHttpHealth("http://127.0.0.1:9222/json/version");
+        try{f.BeginInvoke(new Action(()=>{
+          mcpLbl.Text="Oracle MCP: "+mcp;
+          brLbl.Text="Automation Chrome: "+(cdp=="ONLINE"?"CONNECTED (9222)":"NOT RUNNING");
+        }));}catch{}
+      }){IsBackground=true}.Start();
+    };
+    btnRefresh.Click+=delegate{msgLbl.Text="Refreshing...";refreshAll();};
+    btnQuit.Click+=delegate{f.Dispose();Close();};
+
+    dashboard=f;
+    f.Show();
+    refreshAll();
   }
   [Action] public object check(){
     using(var f=new Form{Text="BirdEye local check",Size=new Size(340,160),StartPosition=FormStartPosition.CenterParent,BackColor=Hex("1E2028"),TopMost=true}){
