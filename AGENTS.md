@@ -176,3 +176,16 @@ Report:
 - Independent evidence of actual effects.
     
 - Remaining unresolved requirements and genuine external prerequisites.
+
+## 8. Proven-working commit and push rule
+
+Only features or fixes that are **proven working** may be committed and pushed automatically.
+
+A change is eligible for automatic commit and push only when **all** of the following are verified:
+
+1. **Passing verification tests:** Relevant automated tests (positive, negative, and regression) were executed and passed with zero failures.
+2. **Verified runtime effect:** Actual runtime behaviour was verified against the intended outcome (including live service health when runtime code changed).
+3. **Scoped files only:** Only files belonging to the proven feature or fix are staged; unrelated dirty files are never swept into the commit.
+4. **Clean security/hygiene gate:** The `.git/hooks/pre-push` secret check passes without bypass (never use `--no-verify`, never commit secrets, tokens, or runtime state, and never force-push).
+
+Use `tools/proven_publish.py` to automate committing and pushing proven-working changes with these gates enforced mechanically. If any gate fails (failing test, unverified runtime behaviour, secret-scanner block, or missing push credentials), stop before pushing and report the exact failing gate.
