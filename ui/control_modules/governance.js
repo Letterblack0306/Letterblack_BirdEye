@@ -29,14 +29,30 @@
 
         // 1. Authority
         authPanel.body.replaceChildren();
+        const modeLabel = auth.mode || "unknown";
+        const hostLabel = auth.host ? (" · host: " + auth.host) : "";
+        const enfMode = String(auth.enforcement_mode || "optional");
         authPanel.body.append(
-          row("Execution authority mode", "Active mode: " + auth.mode, "LOCAL MCP", "good", "shield")
+          row(
+            "Execution authority mode",
+            "Runtime mode: " + modeLabel + hostLabel + " · Auth enforcement: " + enfMode,
+            enfMode.toUpperCase(),
+            enfMode === "enforced" ? "good" : "neutral",
+            "shield"
+          )
         );
         if (!(auth.registered_workspaces || []).length) {
           authPanel.body.append(row("Source roots", "Add local roots from Configuration when ready.", "UNCONFIGURED", "neutral", "folder"));
         }
         for (const ws of auth.registered_workspaces || []) {
-          authPanel.body.append(row(ws.id, ws.class + " · " + ws.path, ws.enabled ? "REGISTERED" : "DISABLED", ws.enabled ? "good" : "neutral", "folder"));
+          const meta = [ws.class, ws.path, ws.machine ? ("machine: " + ws.machine) : "", ws.permission || ""].filter(Boolean).join(" · ");
+          authPanel.body.append(row(
+            ws.id,
+            meta,
+            ws.enabled ? "SAVED · ENABLED" : "SAVED · DISABLED",
+            "neutral",
+            "folder"
+          ));
         }
 
         // 2. Policy editor

@@ -6,7 +6,7 @@
 
   shell.registerModule({
     id: "tunnels",
-    name: "GPT Tunnels",
+    name: "Tunnels & Access",
     eyebrow: "TUNNELS & ACCESS",
     subtitle: "Inspect registered SSH/tunnel destinations, verify identity, manage the opt-in access lease, and configure local MCP client routing.",
     desc: "Tunnels, identity & lease",
@@ -63,6 +63,7 @@
           // 2. Client MCP binding
           clientPanel.body.replaceChildren();
           const binding = data.client_binding || {};
+          const defaultMcpUrl = data.default_mcp_url || (window.location.origin + "/mcp");
           clientPanel.body.append(row(
             "Local MCP client config",
             (binding.path || "") + " · current: " + (binding.birdeye_url || "unset"),
@@ -70,15 +71,15 @@
           ));
           const bindForm = el("form", "config-form");
           const urlIn = el("input", "field"); urlIn.type = "text"; urlIn.required = true;
-          urlIn.value = binding.birdeye_url || "http://127.0.0.1:8766/mcp";
-          urlIn.placeholder = "http://127.0.0.1:8766/mcp";
+          urlIn.value = binding.birdeye_url || defaultMcpUrl;
+          urlIn.placeholder = defaultMcpUrl;
           const bindActions = el("div", "form-actions");
           const saveUrlBtn = el("button", "primary-button", "Save client endpoint"); saveUrlBtn.type = "submit";
-          const localBtn = el("button", "secondary-button", "Use local endpoint (8766)"); localBtn.type = "button";
+          const localBtn = el("button", "secondary-button", "Use active endpoint"); localBtn.type = "button";
           const bindStatus = el("span", "helper-text"); bindStatus.setAttribute("role", "status");
           append(bindActions, saveUrlBtn, localBtn, bindStatus);
           append(bindForm, fieldLabel("BirdEye MCP serverUrl", urlIn), bindActions);
-          localBtn.onclick = () => { urlIn.value = "http://127.0.0.1:8766/mcp"; };
+          localBtn.onclick = () => { urlIn.value = defaultMcpUrl; };
           bindForm.onsubmit = async (ev) => {
             ev.preventDefault(); saveUrlBtn.disabled = true; error("");
             try {
@@ -94,8 +95,9 @@
           // 3. SSH targets + Local Mini bridge
           targetsPanel.body.replaceChildren();
           const bridge = data.local_mini_bridge || {};
+          const bridgeUrl = data.local_mini_bridge_url || "configured local bridge";
           targetsPanel.body.append(row(
-            "Local Remote Bridge (127.0.0.1:8765)",
+            "Local Remote Bridge (" + bridgeUrl.replace(/^https?:\/\//, "").replace(/\/health$/, "") + ")",
             bridge.ok ? "Responding locally" : ("Not responding (" + (bridge.reason || "offline") + ")"),
             bridge.ok ? "ONLINE" : "OFFLINE", bridge.ok ? "good" : "neutral", "connections"
           ));
@@ -106,15 +108,20 @@
             for (const t of targets) {
               const line = row(
                 t.id + " (" + t.user + "@" + t.host + ":" + t.port + ")",
-                "Expected host: " + (t.expected_hostname || "UNSET") + " · Workspace: " + (t.workspace || "") + " · Key: " + (t.identity_exists ? "present" : "missing"),
-                t.identity_exists ? "READY" : "KEY MISSING", t.identity_exists ? "good" : "warn", "connections"
+                "Expected host: " + (t.expected_hostname || "UNSET") + " · Workspace: " + (t.workspace || "") + " · Key: " + (t.identity_exists ? "present (unprobed)" : "missing"),
+                t.identity_exists ? "UNPROBED" : "KEY MISSING", t.identity_exists ? "neutral" : "warn", "connections"
               );
               const probeBtn = el("button", "secondary-button", "Probe TCP"); probeBtn.type = "button";
               probeBtn.onclick = async () => {
                 probeBtn.disabled = true;
                 try {
                   const p = await shell.api.post("/control/api/tunnels", { action: "probe_target", id: t.id });
-                  showToast(p.reachable ? (t.id + " reachable (" + p.latency_ms + " ms)") : (t.id + " unreachable: " + p.error));
+                  const badge = line.querySelector(".pill, [class*='pill']");
+                  if (badge) {
+                    badge.textContent = p.reachable ? ("TCP OK · " + p.latency_ms + " ms") : "UNREACHABLE";
+                    badge.className = "pill " + (p.reachable ? "good" : "warn");
+                  }
+                  showToast(p.reachable ? (t.id + " TCP reachable (" + p.latency_ms + " ms)") : (t.id + " unreachable: " + p.error));
                 } catch (e) { error(e.message); }
                 finally { probeBtn.disabled = false; }
               };
@@ -124,7 +131,9 @@
           }
           const manageBtn = el("button", "secondary-button", "Manage SSH connections"); manageBtn.type = "button";
           manageBtn.onclick = () => shell.state.selectView("connections");
-          targetsPanel.body.append(el("div", "form-actions")).lastChild.append(manageBtn);
+          const manageActions = el("div", "form-actions");
+          manageActions.append(manageBtn);
+          targetsPanel.body.append(manageActions);
         } catch (e) {
           if (!shell.state.isStale(token)) empty(leasePanel.body, "Tunnel state unavailable", e.message);
         }

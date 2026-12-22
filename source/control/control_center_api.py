@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse
 from source.mcp import mcp_server as bird
 
 ROOT = Path(__file__).resolve().parents[2]
-STATE = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(ROOT / "state")))
+STATE = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT") or str(ROOT / "state"))
 RECEIPT_ID = re.compile(r"^bird-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$")
 NO_CACHE = {"Cache-Control": "no-store"}
 

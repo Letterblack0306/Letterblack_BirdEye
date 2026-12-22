@@ -102,7 +102,7 @@ def _builtin_modules() -> list[dict[str, Any]]:
             "order": 30, "script": "access.js", "builtin": False,
         },
         {
-            "id": "tunnels", "name": "GPT Tunnels", "eyebrow": "TUNNELS & ACCESS",
+            "id": "tunnels", "name": "Tunnels & Access", "eyebrow": "TUNNELS & ACCESS",
             "subtitle": "Registered tunnel/SSH targets, destination identity, access lease, and client routing.",
             "desc": "Tunnels, identity & lease", "glyph": "connections", "group": "operations",
             "order": 40, "script": "tunnels.js", "builtin": False,
@@ -306,6 +306,7 @@ def _read_tunnels_state() -> dict[str, Any]:
         if not isinstance(t, dict):
             continue
         identity_path = str(t.get("identity_file") or "")
+        expanded_identity = Path(identity_path).expanduser() if identity_path else None
         targets.append({
             "id": t.get("id"),
             "host": t.get("host"),
@@ -315,15 +316,29 @@ def _read_tunnels_state() -> dict[str, Any]:
             "workspace": t.get("default_workspace"),
             "transport": t.get("transport", "lan-ssh"),
             "identity_configured": bool(identity_path),
-            "identity_exists": Path(identity_path).is_file() if identity_path else False,
+            "identity_exists": expanded_identity.is_file() if expanded_identity is not None else False,
         })
+    http_host = os.environ.get("BIRDEYE_HTTP_HOST", "127.0.0.1")
+    http_port = os.environ.get("BIRDEYE_HTTP_PORT", "8766")
+    default_mcp_url = f"http://{http_host}:{http_port}/mcp"
+    endpoint_file = api.STATE / "http_endpoint.json"
+    if endpoint_file.is_file():
+        try:
+            ep = json.loads(endpoint_file.read_text(encoding="utf-8-sig"))
+            if isinstance(ep, dict) and isinstance(ep.get("url"), str) and ep["url"].strip():
+                default_mcp_url = ep["url"].strip()
+        except (OSError, ValueError):
+            pass
+    bridge_url = os.environ.get("BIRDEYE_REMOTE_BRIDGE_URL", "http://127.0.0.1:8765/health")
     return {
         "ok": True,
         "revision": api.root_revision(cfg_raw),
         "access_lease": _read_access_lease(),
         "ssh_targets": targets,
         "client_binding": _read_client_mcp_binding(),
-        "local_mini_bridge": api.service_probe("http://127.0.0.1:8765/health"),
+        "default_mcp_url": default_mcp_url,
+        "local_mini_bridge_url": bridge_url,
+        "local_mini_bridge": api.service_probe(bridge_url),
         "remote_transport_script": str(api.ROOT / "source/adapters/remote_transport.py"),
         "observed_at": api.utc_now(),
     }
@@ -763,15 +778,31 @@ def _read_governance_state() -> dict[str, Any]:
     raw = gov_path.read_bytes()
     gov = json.loads(raw)
     cfg = api.read_config()
+    try:
+        from source.control import auth_manager as _am
+        auth_settings = _am.get_auth_store().get_settings()
+        enforcement_mode = "enforced" if os.environ.get("BIRDEYE_HTTP_TOKEN") else str(auth_settings.get("enforcement_mode", "optional"))
+    except Exception:
+        enforcement_mode = "enforced" if os.environ.get("BIRDEYE_HTTP_TOKEN") else "optional"
     return {
         "ok": True,
         "revision": api.root_revision(raw),
         "governance_path": str(gov_path),
         "governance": gov,
         "authority": {
-            "mode": "bird-eye-local",
+            "mode": "oracle-gateway" if (os.environ.get("BIRDEYE_STATE_ROOT") or api.ROOT.name == "current") else "local-gateway",
+            "host": socket.gethostname(),
+            "enforcement_mode": enforcement_mode,
             "registered_workspaces": [
-                {"id": r.get("id"), "class": r.get("class"), "enabled": r.get("enabled", True), "path": r.get("path")}
+                {
+                    "id": r.get("id"),
+                    "class": r.get("class"),
+                    "enabled": r.get("enabled", True),
+                    "path": r.get("path"),
+                    "machine": r.get("machine"),
+                    "permission": r.get("permission"),
+                    "config_state": "enabled" if r.get("enabled", True) else "disabled",
+                }
                 for r in cfg.get("roots", [])
             ],
         },
