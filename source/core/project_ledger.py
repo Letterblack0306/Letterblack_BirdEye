@@ -868,7 +868,10 @@ class ProjectLedger:
                 if ids:
                     open_count = db.execute(
                         "SELECT count(*) FROM owed_items o JOIN tasks t ON o.task_id=t.task_id "
-                        "WHERE o.status='open' AND lower(trim(coalesce(t.workspace,'')))=?", (target_norm,)
+                        "WHERE o.status='open' AND lower(trim(coalesce(t.workspace,'')))=? "
+                        "AND NOT (coalesce(json_extract(t.evidence_json, '$.auto_initiated'), 0)=1 "
+                        "AND coalesce(json_extract(t.evidence_json, '$.task_mode'), '')='execution_tracking')",
+                        (target_norm,),
                     ).fetchone()[0]
                     failed = db.execute(
                         "SELECT 1 FROM publication_receipts WHERE status='failed' AND "
@@ -876,7 +879,12 @@ class ProjectLedger:
                         (target_norm,),
                     ).fetchone()
                 else:
-                    open_count = db.execute("SELECT count(*) FROM owed_items WHERE status='open'").fetchone()[0]
+                    open_count = db.execute(
+                        "SELECT count(*) FROM owed_items o LEFT JOIN tasks t ON o.task_id=t.task_id "
+                        "WHERE o.status='open' "
+                        "AND NOT (coalesce(json_extract(t.evidence_json, '$.auto_initiated'), 0)=1 "
+                        "AND coalesce(json_extract(t.evidence_json, '$.task_mode'), '')='execution_tracking')"
+                    ).fetchone()[0]
                     failed = db.execute(
                         "SELECT 1 FROM publication_receipts WHERE status='failed' AND "
                         "coalesce(publication_scope,'legacy')!='task' LIMIT 1"
@@ -1113,27 +1121,6 @@ class ProjectLedger:
 
         investigative_step = isinstance(requirement_evaluation, dict) and requirement_evaluation.get("investigative_step") is True
         effective_req_status = None if requirement_status == "NOT_APPLICABLE" else requirement_status
-        if (
-            is_auto_tracking
-            and prev_status != "completed"
-            and not timed_out
-            and exit_code == 0
-            and evaluation_status != "FAIL"
-            and overall_evidence in {"PROVEN", "REVIEW", None}
-            and effective_req_status in (None, "WORKING")
-        ):
-            with self._lock, self._connect() as db:
-                open_owed = db.execute(
-                    "SELECT COUNT(*) FROM owed_items WHERE task_id=? AND status != 'resolved'",
-                    (bound_task_id,),
-                ).fetchone()[0]
-                if open_owed == 0:
-                    db.execute(
-                        "UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?",
-                        (utc_now(), bound_task_id),
-                    )
-                    db.commit()
-
         failed_execution = (
             bool(timed_out)
             or (exit_code is not None and exit_code != 0)
@@ -1341,18 +1328,55 @@ class ProjectLedger:
         if (
             is_auto_tracking
             and prev_status != "completed"
-            and verified_execution
-            and effective_req_status is None
             and not failed_execution
+            and overall_evidence in {"PROVEN", "REVIEW", None}
+            and effective_req_status in (None, "WORKING")
         ):
+            completed_event: dict[str, Any] | None = None
             with self._lock, self._connect() as db:
                 open_owed = db.execute(
-                    "SELECT COUNT(*) AS c FROM owed_items WHERE task_id=? AND status='open'",
+                    "SELECT COUNT(*) AS c FROM owed_items WHERE task_id=? AND status!='resolved'",
                     (bound_task_id,),
                 ).fetchone()["c"]
                 if open_owed == 0:
-                    db.execute("UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?", (utc_now(), bound_task_id))
+                    done_at = utc_now()
+                    comp_payload = {
+                        "task_id": bound_task_id,
+                        "workspace": workspace,
+                        "completion_scope": "execution_tracking",
+                        "acceptance_status": "NOT_APPLICABLE",
+                        "summary": None,
+                        "auto_completed": True,
+                        "execution_ids": [execution_id],
+                        "receipt_sha256s": [receipt_sha256] if receipt_sha256 else [],
+                        "latest_execution_id": execution_id,
+                        "latest_receipt_sha256": receipt_sha256,
+                        "evidence": {},
+                    }
+                    comp_sha = _canonical_sha256(comp_payload)
+                    completed_event = {
+                        "event_id": str(uuid.uuid4()),
+                        "task_id": bound_task_id,
+                        "kind": "task.completed",
+                        "payload": comp_payload,
+                        "payload_sha256": comp_sha,
+                        "created_at": done_at,
+                    }
+                    db.execute("UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?", (done_at, bound_task_id))
+                    db.execute(
+                        "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
+                        (
+                            completed_event["event_id"],
+                            bound_task_id,
+                            completed_event["kind"],
+                            json.dumps(comp_payload, sort_keys=True),
+                            comp_sha,
+                            done_at,
+                        ),
+                    )
                     db.commit()
+            if completed_event is not None:
+                self._append_event(completed_event)
         return {"ok": True, "task_id": bound_task_id, "execution_id": execution_id, "event_id": event["event_id"]}
 
     @staticmethod
@@ -1725,6 +1749,15 @@ class ProjectLedger:
             "payload_sha256": payload_sha,
             "created_at": now,
         }
+        pub_target = str(target or task["workspace"] or cleaned)
+        pub_evidence = {
+            "task_id": cleaned,
+            "completion_event_id": event["event_id"],
+            "completion_sha256": payload_sha,
+            "latest_execution_id": latest.get("execution_id"),
+            "latest_receipt_sha256": latest.get("receipt_sha256"),
+        }
+        pub_evidence_sha = _canonical_sha256(pub_evidence)
         with self._lock, self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             current_task = db.execute("SELECT * FROM tasks WHERE task_id=?", (cleaned,)).fetchone()
@@ -1738,27 +1771,40 @@ class ProjectLedger:
                 or latest_event["event_id"] != event_rows[-1]["event_id"]
                 or not current_record or not latest_record or latest_record["event_id"] != current_record["event_id"]
                 or db.execute("SELECT 1 FROM owed_items WHERE task_id=? AND status='open' LIMIT 1", (cleaned,)).fetchone()):
+                db.rollback()
                 return {"ok": False, "status": "UNVERIFIED", "error": "task_changed_during_completion", "task_id": cleaned}
             db.execute("UPDATE tasks SET status='completed', updated_at=? WHERE task_id=?", (now, cleaned))
             db.execute(
                 "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
                 (event["event_id"], cleaned, event["kind"], json.dumps(payload, sort_keys=True), payload_sha, now),
             )
+            decision = self._task_publication_state(db, cleaned)
+            receipt_id, observed_at = str(uuid.uuid4()), utc_now()
+            pub_status = "ready" if decision["ready"] else "blocked"
+            publication = {
+                "ok": True,
+                "target": pub_target,
+                **decision,
+                "status": pub_status,
+                "publication_id": receipt_id,
+                "evidence_sha256": pub_evidence_sha,
+                "observed_at": observed_at,
+            }
+            if not decision["ready"]:
+                db.rollback()
+                return {"ok": False, "task_id": cleaned, "status": "UNVERIFIED",
+                        "acceptance_status": "UNVERIFIED", "error": "completion_evidence_changed",
+                        "event": event, "publication": publication}
+            db.execute(
+                """INSERT INTO publication_receipts
+                   (publication_id,target,status,evidence_sha256,reason,observed_at,task_id,
+                    publication_scope,completion_scope,acceptance_status,completion_event_id,
+                    latest_execution_id,latest_receipt_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (receipt_id, pub_target, pub_status, pub_evidence_sha, decision["reason"], observed_at,
+                 *(decision[k] for k in ("task_id","publication_scope","completion_scope",
+                     "acceptance_status","completion_event_id","latest_execution_id","latest_receipt_sha256"))),
+            )
         self._append_event(event)
-        publication = self.publication_gate(
-            target=str(target or task["workspace"] or cleaned),
-            evidence={
-                "task_id": cleaned,
-                "completion_event_id": event["event_id"],
-                "completion_sha256": payload_sha,
-                "latest_execution_id": latest.get("execution_id"),
-                "latest_receipt_sha256": latest.get("receipt_sha256"),
-            },
-        )
-        if not publication["ready"]:
-            return {"ok": False, "task_id": cleaned, "status": "UNVERIFIED",
-                    "acceptance_status": "UNVERIFIED", "error": "completion_evidence_changed",
-                    "event": event, "publication": publication}
         return {
             "ok": True,
             "task_id": cleaned,
