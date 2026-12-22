@@ -542,8 +542,8 @@ class GovernedToolOrchestrator:
             usage_snapshot = self.cumulative_mutation_usage(context=request.context)
 
         # Execute the tool handler outside self._lock so concurrent operations do not stall each other.
-        ledger_token = _ACTIVE_MUTATION_LEDGER.set(usage_snapshot)
-        db_token = _ACTIVE_MUTATION_DB.set(self._state_db)
+        ledger_ctx = _ACTIVE_MUTATION_LEDGER.set(usage_snapshot)
+        db_ctx = _ACTIVE_MUTATION_DB.set(self._state_db)
         try:
             result = registered.handler(request)
             if not isinstance(result, ToolExecutionResult):
@@ -558,8 +558,8 @@ class GovernedToolOrchestrator:
                 error_message=f"{type(exc).__name__}: {exc}",
             ))
         finally:
-            _ACTIVE_MUTATION_DB.reset(db_token)
-            _ACTIVE_MUTATION_LEDGER.reset(ledger_token)
+            _ACTIVE_MUTATION_DB.reset(db_ctx)
+            _ACTIVE_MUTATION_LEDGER.reset(ledger_ctx)
 
         return self._remember(ToolReceipt(
             operation_id=request.operation_id,

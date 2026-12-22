@@ -313,11 +313,11 @@ def build_app():
                     return
                 scope = dict(scope)
                 scope["birdeye_principal"] = principal
-                token = _AUTHENTICATED_PRINCIPAL.set(principal)
+                principal_ctx = _AUTHENTICATED_PRINCIPAL.set(principal)
                 try:
                     await self.app(scope, receive, send)
                 finally:
-                    _AUTHENTICATED_PRINCIPAL.reset(token)
+                    _AUTHENTICATED_PRINCIPAL.reset(principal_ctx)
                 return
 
             if mode == "enforced":
