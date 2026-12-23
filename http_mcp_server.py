@@ -275,7 +275,15 @@ def _tool_annotations(name: str):
 async def _client_info_middleware(ctx, call_next):
     """Log MCP initialize clientInfo and stash the client name per session."""
     if ctx.method == "initialize":
-        ci = (ctx.params or {}).get("clientInfo", {}) if isinstance(ctx.params, dict) else {}
+        ci = {}
+        if isinstance(ctx.params, dict):
+            ci = ctx.params.get("clientInfo", {}) or {}
+        elif hasattr(ctx.params, "clientInfo"):
+            ci = getattr(ctx.params, "clientInfo", {}) or {}
+        elif hasattr(ctx.params, "model_dump"):
+            ci = ctx.params.model_dump().get("clientInfo", {}) or {}
+        if not isinstance(ci, dict):
+            ci = {}
         name = str(ci.get("name", "unknown"))
         version = str(ci.get("version", "unknown"))
         print(
@@ -283,7 +291,11 @@ async def _client_info_middleware(ctx, call_next):
             file=sys.stderr,
             flush=True,
         )
-        sid = getattr(ctx.session, "_session_id", None) or str(id(ctx.session))
+        sid = getattr(ctx.session, "session_id", None)
+        if not sid and getattr(ctx, "request", None) and hasattr(ctx.request, "headers"):
+            sid = ctx.request.headers.get("mcp-session-id")
+        if not sid:
+            sid = str(id(ctx.session))
         _CLIENT_INFO_BY_SESSION[sid] = {"name": name, "version": version}
     return await call_next(ctx)
 
@@ -291,7 +303,11 @@ async def _client_info_middleware(ctx, call_next):
 async def on_list_tools(ctx, params):
     """List MCP tools, prepending ChatGPT-specific instructions for ChatGPT clients
     on workspace_run and workspace_run_sequence only."""
-    sid = getattr(ctx.session, "_session_id", None) or str(id(ctx.session))
+    sid = getattr(ctx.session, "session_id", None)
+    if not sid and getattr(ctx, "request", None) and hasattr(ctx.request, "headers"):
+        sid = ctx.request.headers.get("mcp-session-id")
+    if not sid:
+        sid = str(id(ctx.session))
     client = _CLIENT_INFO_BY_SESSION.get(sid, {})
     client_name = str(client.get("name", "")).lower()
     is_chatgpt = "chatgpt" in client_name or "openai" in client_name

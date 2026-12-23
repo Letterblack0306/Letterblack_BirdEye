@@ -119,7 +119,7 @@ def _call_on_list_tools(mod, client_name: str | None):
     mod._CLIENT_INFO_BY_SESSION[sid] = {"name": client_name or "unknown", "version": "1.0"}
 
     class FakeSession:
-        _session_id = sid
+        session_id = sid
 
     class FakeCtx:
         method = "initialize"
