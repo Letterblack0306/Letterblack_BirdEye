@@ -59,7 +59,7 @@
       },
       {
         "id": "oracle-gateway-project-ledger-jsonl",
-        "path": "/srv/Birdeye_MCP/state/project_ledger.jsonl",
+        "path": "/srv/Birdeye_MCP/state/archive_20261222/project_ledger.jsonl",
         "machine": "oracle",
         "agent": "birdeye",
         "source_category": "birdeye-operational",
@@ -68,7 +68,7 @@
       },
       {
         "id": "oracle-gateway-project-ledger",
-        "path": "/srv/Birdeye_MCP/state/project_ledger.sqlite3",
+        "path": "/srv/Birdeye_MCP/state/archive_20261222/project_ledger.sqlite3",
         "machine": "oracle",
         "agent": "birdeye",
         "source_category": "birdeye-operational",
