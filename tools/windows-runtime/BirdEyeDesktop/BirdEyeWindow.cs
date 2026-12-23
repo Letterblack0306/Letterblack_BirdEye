@@ -22,9 +22,9 @@ class BirdEyeWindowHost {
     try {
       var hwnd = new WindowInteropHelper(w).Handle;
       int dark = 1;
-      DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+      DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
       int corner = 2;
-      DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int)); // DWMWCP_ROUND
+      DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
     } catch { }
   }
 
@@ -32,7 +32,7 @@ class BirdEyeWindowHost {
 <Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
         Title='BirdEye'
-        Width='700' Height='720' MinWidth='640' MinHeight='680'
+        Width='740' Height='810' MinWidth='660' MinHeight='760'
         WindowStartupLocation='CenterScreen'
         Background='#0A0A0A' Foreground='#EDEDED'
         FontFamily='Segoe UI' FontSize='13'
@@ -130,6 +130,63 @@ class BirdEyeWindowHost {
       <Setter Property='BorderBrush' Value='#5C2D30'/>
     </Style>
 
+    <Style x:Key='TabBtn' TargetType='Button'>
+      <Setter Property='Background' Value='Transparent'/>
+      <Setter Property='Foreground' Value='#9E9E9E'/>
+      <Setter Property='BorderBrush' Value='Transparent'/>
+      <Setter Property='BorderThickness' Value='1'/>
+      <Setter Property='Padding' Value='14,7'/>
+      <Setter Property='FontSize' Value='12.5'/>
+      <Setter Property='FontWeight' Value='Medium'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}'
+                    BorderBrush='{TemplateBinding BorderBrush}'
+                    BorderThickness='{TemplateBinding BorderThickness}'
+                    CornerRadius='8' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#1E1E1E'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key='DarkPassword' TargetType='PasswordBox'>
+      <Setter Property='Background' Value='#1B1B1B'/>
+      <Setter Property='Foreground' Value='#EDEDED'/>
+      <Setter Property='CaretBrush' Value='#EDEDED'/>
+      <Setter Property='BorderBrush' Value='#3A3A3A'/>
+      <Setter Property='BorderThickness' Value='1'/>
+      <Setter Property='Height' Value='34'/>
+      <Setter Property='Padding' Value='10,6'/>
+      <Setter Property='VerticalContentAlignment' Value='Center'/>
+      <Setter Property='FontFamily' Value='Consolas'/>
+      <Setter Property='FontSize' Value='12.5'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='PasswordBox'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}'
+                    BorderBrush='{TemplateBinding BorderBrush}'
+                    BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8'>
+              <ScrollViewer x:Name='PART_ContentHost' Margin='2,0'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#7A7A7A'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key='PillToggle' TargetType='CheckBox'>
       <Setter Property='Cursor' Value='Hand'/>
       <Setter Property='VerticalAlignment' Value='Center'/>
@@ -154,6 +211,7 @@ class BirdEyeWindowHost {
         </Setter.Value>
       </Setter>
     </Style>
+
     <Style x:Key='DarkCombo' TargetType='ComboBox'>
       <Setter Property='Foreground' Value='#EDEDED'/>
       <Setter Property='Background' Value='#1B1B1B'/>
@@ -235,7 +293,7 @@ class BirdEyeWindowHost {
 
   <DockPanel LastChildFill='True'>
     <!-- Top Header Bar -->
-    <Border DockPanel.Dock='Top' Background='#121212' BorderBrush='#272727' BorderThickness='0,0,0,1' Padding='24,16'>
+    <Border DockPanel.Dock='Top' Background='#121212' BorderBrush='#272727' BorderThickness='0,0,0,1' Padding='24,14'>
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width='*'/>
@@ -247,14 +305,14 @@ class BirdEyeWindowHost {
           </Border>
           <StackPanel VerticalAlignment='Center'>
             <TextBlock x:Name='HeaderTitle' Text='BirdEye' FontSize='16' FontWeight='SemiBold' Foreground='#EDEDED'/>
-            <TextBlock x:Name='HeaderSub' Text='HOST WORKSPACE AGENT' FontFamily='Consolas' FontSize='10.5' Foreground='#8D8D8D'/>
+            <TextBlock x:Name='HeaderSub' Text='USER-CONTROLLED HOST AGENT' FontFamily='Consolas' FontSize='10.5' Foreground='#8D8D8D'/>
           </StackPanel>
         </StackPanel>
         <StackPanel Grid.Column='1' Orientation='Horizontal' VerticalAlignment='Center'>
-          <Border x:Name='StatePill' Background='#1D2A21' BorderBrush='#345341' BorderThickness='1' CornerRadius='7' Padding='10,4' Margin='0,0,8,0'>
+          <Border x:Name='ScopePill' Background='#252014' BorderBrush='#524322' BorderThickness='1' CornerRadius='7' Padding='10,4' Margin='0,0,8,0'>
             <StackPanel Orientation='Horizontal'>
-              <Ellipse x:Name='StateDot' Width='7' Height='7' Fill='#A7D4A5' Margin='0,0,7,0' VerticalAlignment='Center'/>
-              <TextBlock x:Name='StateText' Text='READY' FontFamily='Consolas' FontSize='11' FontWeight='SemiBold' Foreground='#A7D4A5' VerticalAlignment='Center'/>
+              <Ellipse x:Name='ScopeDot' Width='7' Height='7' Fill='#EFD39E' Margin='0,0,7,0' VerticalAlignment='Center'/>
+              <TextBlock x:Name='ScopeText' Text='WORKSPACE ONLY' FontFamily='Consolas' FontSize='11' FontWeight='SemiBold' Foreground='#EFD39E' VerticalAlignment='Center'/>
             </StackPanel>
           </Border>
           <Border x:Name='RolePill' Background='#1B1B1B' BorderBrush='#323232' BorderThickness='1' CornerRadius='7' Padding='10,4'>
@@ -262,6 +320,14 @@ class BirdEyeWindowHost {
           </Border>
         </StackPanel>
       </Grid>
+    </Border>
+
+    <!-- Navigation Tab Strip -->
+    <Border DockPanel.Dock='Top' Background='#0E0E0E' BorderBrush='#222222' BorderThickness='0,0,0,1' Padding='24,9'>
+      <StackPanel Orientation='Horizontal'>
+        <Button x:Name='TabAccess' Content='Access &amp; Drive' Style='{StaticResource TabBtn}' Margin='0,0,8,0'/>
+        <Button x:Name='TabRuntime' Content='Display &amp; Runtime' Style='{StaticResource TabBtn}'/>
+      </StackPanel>
     </Border>
 
     <!-- Footer Bar -->
@@ -279,152 +345,380 @@ class BirdEyeWindowHost {
       </Grid>
     </Border>
 
-    <!-- Scrollable Main Body -->
-    <ScrollViewer VerticalScrollBarVisibility='Auto' Padding='24,20'>
-      <StackPanel>
-        <!-- Row 1: 3-Column Connection Status Strip -->
-        <Grid Margin='0,0,0,14'>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width='*'/>
-            <ColumnDefinition Width='12'/>
-            <ColumnDefinition Width='*'/>
-            <ColumnDefinition Width='12'/>
-            <ColumnDefinition Width='*'/>
-          </Grid.ColumnDefinitions>
-
-          <Border Grid.Column='0' Style='{StaticResource Card}' Padding='15,13'>
+    <!-- Main Body -->
+    <ScrollViewer VerticalScrollBarVisibility='Auto' Padding='24,18'>
+      <Grid>
+        <!-- TAB 1: ACCESS & DRIVE -->
+        <StackPanel x:Name='PanelAccess'>
+          <!-- Card 1: SMB Key Login & Drive O: -->
+          <Border Style='{StaticResource Card}' Padding='16,13' Margin='0,0,0,11'>
             <StackPanel>
-              <TextBlock Text='ORACLE MCP' Style='{StaticResource Kicker}'/>
-              <TextBlock x:Name='McpVal' Text='Checking...' FontSize='15' FontWeight='SemiBold' Margin='0,6,0,2'/>
-              <TextBlock Text='agent.letterblack.net' FontFamily='Consolas' FontSize='10.5' Foreground='#7D7D7D'/>
+              <Grid Margin='0,0,0,10'>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='*'/>
+                  <ColumnDefinition Width='Auto'/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text='SYSTEM SMB LOGIN &amp; SHARED DRIVE O:' Style='{StaticResource Kicker}'/>
+                  <TextBlock Text='Sign in with this machine&#x27;s Oracle SMB key to mount \\10.78.0.1\Birdeye_MCP as O:.' FontSize='12' Foreground='#9E9E9E' Margin='0,3,0,0'/>
+                </StackPanel>
+                <Border x:Name='DriveBadge' Grid.Column='1' Background='#1B1B1B' BorderBrush='#323232' BorderThickness='1' CornerRadius='7' Padding='10,4' VerticalAlignment='Top'>
+                  <TextBlock x:Name='DriveBadgeText' Text='CHECKING' FontFamily='Consolas' FontSize='11' FontWeight='SemiBold' Foreground='#9E9E9E'/>
+                </Border>
+              </Grid>
+
+              <Grid Margin='0,0,0,10'>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='140'/>
+                  <ColumnDefinition Width='10'/>
+                  <ColumnDefinition Width='*'/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column='0'>
+                  <TextBlock Text='System Account' FontSize='11.5' Foreground='#BDBDBD' Margin='0,0,0,4'/>
+                  <ComboBox x:Name='CmbSmbUser' Style='{StaticResource DarkCombo}'>
+                    <ComboBoxItem Content='main'/>
+                    <ComboBoxItem Content='mini'/>
+                    <ComboBoxItem Content='birdeye'/>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Column='2'>
+                  <TextBlock Text='SMB Key / Password (stored via Windows DPAPI)' FontSize='11.5' Foreground='#BDBDBD' Margin='0,0,0,4'/>
+                  <PasswordBox x:Name='TxtSmbKey' Style='{StaticResource DarkPassword}'/>
+                </StackPanel>
+              </Grid>
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='Auto'/>
+                  <ColumnDefinition Width='8'/>
+                  <ColumnDefinition Width='Auto'/>
+                  <ColumnDefinition Width='*'/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name='BtnMountO' Grid.Column='0' Content='Sign In &amp; Mount O:' Style='{StaticResource BtnPrimary}'/>
+                <Button x:Name='BtnDisconnectO' Grid.Column='2' Content='Disconnect O:' Style='{StaticResource BtnSecondary}'/>
+                <TextBlock x:Name='SmbHint' Grid.Column='3' Text='Encrypted for current Windows user only.' FontFamily='Consolas' FontSize='10.5' Foreground='#7D7D7D' VerticalAlignment='Center' HorizontalAlignment='Right'/>
+              </Grid>
             </StackPanel>
           </Border>
 
-          <Border Grid.Column='2' Style='{StaticResource Card}' Padding='15,13'>
-            <Grid>
-              <Grid.RowDefinitions>
-                <RowDefinition Height='Auto'/>
-                <RowDefinition Height='Auto'/>
-                <RowDefinition Height='Auto'/>
-              </Grid.RowDefinitions>
-              <TextBlock Text='SSH SERVICE' Style='{StaticResource Kicker}'/>
-              <TextBlock x:Name='SshVal' Grid.Row='1' Text='Checking...' FontSize='15' FontWeight='SemiBold' Margin='0,6,0,4'/>
-              <Button x:Name='BtnSshRestart' Grid.Row='2' Content='Restart (Admin)' Style='{StaticResource BtnSecondary}' Padding='8,4' FontSize='11' HorizontalAlignment='Left'/>
-            </Grid>
+          <!-- Card 2: User-Controlled Workspace Paths -->
+          <Border Style='{StaticResource Card}' Padding='16,13' Margin='0,0,0,11'>
+            <StackPanel>
+              <Grid Margin='0,0,0,10'>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='*'/>
+                  <ColumnDefinition Width='Auto'/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin='0,0,12,0'>
+                  <TextBlock Text='APPROVED WORKSPACE PATHS' Style='{StaticResource Kicker}'/>
+                  <TextBlock Text='Agents can only access local folders you explicitly add below (unless System-Level Access is ON).' FontSize='12' Foreground='#9E9E9E' Margin='0,3,0,0'/>
+                </StackPanel>
+                <Button x:Name='BtnAddPath' Grid.Column='1' Content='+ Add Folder' Style='{StaticResource BtnPrimary}' VerticalAlignment='Center'/>
+              </Grid>
+
+              <Border Background='#101010' BorderBrush='#272727' BorderThickness='1' CornerRadius='8' Padding='10,8' MinHeight='86' MaxHeight='140'>
+                <ScrollViewer VerticalScrollBarVisibility='Auto'>
+                  <StackPanel x:Name='PathsList'/>
+                </ScrollViewer>
+              </Border>
+            </StackPanel>
           </Border>
 
-          <Border Grid.Column='4' Style='{StaticResource Card}' Padding='15,13'>
-            <Grid>
-              <Grid.RowDefinitions>
-                <RowDefinition Height='Auto'/>
-                <RowDefinition Height='Auto'/>
-                <RowDefinition Height='Auto'/>
-              </Grid.RowDefinitions>
-              <TextBlock Text='SHARED DRIVE O:' Style='{StaticResource Kicker}'/>
-              <TextBlock x:Name='DriveVal' Grid.Row='1' Text='Checking...' FontSize='15' FontWeight='SemiBold' Margin='0,6,0,4'/>
-              <Button x:Name='BtnReconnectO' Grid.Row='2' Content='Reconnect O:' Style='{StaticResource BtnSecondary}' Padding='8,4' FontSize='11' HorizontalAlignment='Left'/>
-            </Grid>
-          </Border>
-        </Grid>
+          <!-- Card 3: System-Level Access & Kill Switch -->
+          <Border Style='{StaticResource Card}' Padding='16,13'>
+            <StackPanel>
+              <TextBlock Text='SYSTEM ACCESS BOUNDARY' Style='{StaticResource Kicker}' Margin='0,0,0,8'/>
 
-        <!-- Row 2: Dedicated Agent Display & Desktop Control -->
-        <Border Style='{StaticResource Card}' Margin='0,0,0,14'>
-          <StackPanel>
-            <Grid Margin='0,0,0,14'>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width='*'/>
-                <ColumnDefinition Width='Auto'/>
-              </Grid.ColumnDefinitions>
+              <Grid Margin='0,0,0,10'>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='*'/>
+                  <ColumnDefinition Width='Auto'/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin='0,0,16,0'>
+                  <TextBlock Text='Allow System-Level Access' FontWeight='Medium' Foreground='#EDEDED'/>
+                  <TextBlock Text='OFF (Recommended): Workspace Only. Turn ON for full desktop, browser, and machine-wide access.' FontSize='11.5' Foreground='#8D8D8D' Margin='0,2,0,0'/>
+                </StackPanel>
+                <CheckBox x:Name='ChkSystemAccess' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+              </Grid>
+
+              <Border BorderBrush='#272727' BorderThickness='0,1,0,0' Padding='0,10,0,0'>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width='*'/>
+                    <ColumnDefinition Width='Auto'/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin='0,0,16,0'>
+                    <TextBlock Text='Immediate Agent Pause' FontWeight='Medium' Foreground='#EDEDED'/>
+                    <TextBlock Text='Blocks all remote workspace, desktop, and browser requests on this machine until resumed.' FontSize='11.5' Foreground='#8D8D8D' Margin='0,2,0,0'/>
+                  </StackPanel>
+                  <Button x:Name='BtnPauseMain' Grid.Column='1' Content='Pause Agents' Style='{StaticResource BtnDanger}' VerticalAlignment='Center'/>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- TAB 2: DISPLAY & RUNTIME -->
+        <StackPanel x:Name='PanelRuntime' Visibility='Collapsed'>
+          <!-- Row 1: 3-Column Connection Status Strip -->
+          <Grid Margin='0,0,0,14'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='12'/>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='12'/>
+              <ColumnDefinition Width='*'/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column='0' Style='{StaticResource Card}' Padding='15,13'>
               <StackPanel>
-                <TextBlock Text='AGENT WORKSPACE &amp; DISPLAY ISOLATION' Style='{StaticResource Kicker}'/>
-                <TextBlock Text='Agents operate on their dedicated display without interrupting your primary screen.' FontSize='12' Foreground='#9E9E9E' Margin='0,4,0,0'/>
+                <TextBlock Text='ORACLE MCP' Style='{StaticResource Kicker}'/>
+                <TextBlock x:Name='McpVal' Text='Checking...' FontSize='15' FontWeight='SemiBold' Margin='0,6,0,2'/>
+                <TextBlock Text='agent.letterblack.net' FontFamily='Consolas' FontSize='10.5' Foreground='#7D7D7D'/>
               </StackPanel>
-              <Button x:Name='BtnPause' Grid.Column='1' Content='Pause Agent' Style='{StaticResource BtnPrimary}' VerticalAlignment='Center'/>
-            </Grid>
+            </Border>
 
-            <Grid Margin='0,0,0,12'>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width='150'/>
-                <ColumnDefinition Width='*'/>
-              </Grid.ColumnDefinitions>
-              <TextBlock Text='Agent Display' VerticalAlignment='Center' Foreground='#CCCCCC' FontWeight='Medium'/>
-              <ComboBox x:Name='CmbDisplay' Grid.Column='1' Style='{StaticResource DarkCombo}'/>
-            </Grid>
-
-            <Border BorderBrush='#272727' BorderThickness='0,1,0,0' Padding='0,11,0,11'>
+            <Border Grid.Column='2' Style='{StaticResource Card}' Padding='15,13'>
               <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width='*'/>
-                  <ColumnDefinition Width='Auto'/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Margin='0,0,16,0'>
-                  <TextBlock Text='Lock Agent to Dedicated Display' FontWeight='Medium' Foreground='#EDEDED'/>
-                  <TextBlock Text='Blocks remote clicks and movement on your primary monitor.' FontSize='11.5' Foreground='#8D8D8D' Margin='0,2,0,0'/>
-                </StackPanel>
-                <CheckBox x:Name='ChkIsolate' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height='Auto'/>
+                  <RowDefinition Height='Auto'/>
+                  <RowDefinition Height='Auto'/>
+                </Grid.RowDefinitions>
+                <TextBlock Text='SSH SERVICE' Style='{StaticResource Kicker}'/>
+                <TextBlock x:Name='SshVal' Grid.Row='1' Text='Checking...' FontSize='15' FontWeight='SemiBold' Margin='0,6,0,4'/>
+                <Button x:Name='BtnSshRestart' Grid.Row='2' Content='Restart (Admin)' Style='{StaticResource BtnSecondary}' Padding='8,4' FontSize='11' HorizontalAlignment='Left'/>
               </Grid>
             </Border>
 
-            <Border BorderBrush='#272727' BorderThickness='0,1,0,0' Padding='0,11,0,0'>
+            <Border Grid.Column='4' Style='{StaticResource Card}' Padding='15,13'>
               <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width='*'/>
-                  <ColumnDefinition Width='Auto'/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Margin='0,0,16,0'>
-                  <TextBlock Text='Read-Only Desktop Mode' FontWeight='Medium' Foreground='#EDEDED'/>
-                  <TextBlock Text='Permits status, cursor, and screenshots while blocking input mutations.' FontSize='11.5' Foreground='#8D8D8D' Margin='0,2,0,0'/>
-                </StackPanel>
-                <CheckBox x:Name='ChkReadOnly' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height='Auto'/>
+                  <RowDefinition Height='Auto'/>
+                  <RowDefinition Height='Auto'/>
+                </Grid.RowDefinitions>
+                <TextBlock Text='SHARED DRIVE O:' Style='{StaticResource Kicker}'/>
+                <TextBlock x:Name='DriveVal' Grid.Row='1' Text='Checking...' FontSize='15' FontWeight='SemiBold' Margin='0,6,0,4'/>
+                <Button x:Name='BtnReconnectO' Grid.Row='2' Content='Reconnect O:' Style='{StaticResource BtnSecondary}' Padding='8,4' FontSize='11' HorizontalAlignment='Left'/>
               </Grid>
             </Border>
-          </StackPanel>
-        </Border>
+          </Grid>
 
-        <!-- Row 3: 2-Column Browser Automation + App & Permissions -->
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width='*'/>
-            <ColumnDefinition Width='12'/>
-            <ColumnDefinition Width='*'/>
-          </Grid.ColumnDefinitions>
-
-          <Border Grid.Column='0' Style='{StaticResource Card}'>
+          <!-- Row 2: Dedicated Agent Display & Desktop Control -->
+          <Border Style='{StaticResource Card}' Margin='0,0,0,14'>
             <StackPanel>
-              <TextBlock Text='BROWSER AUTOMATION' Style='{StaticResource Kicker}'/>
-              <TextBlock x:Name='ChromeVal' Text='Checking CDP 127.0.0.1:9222...' FontSize='13.5' FontWeight='Medium' Margin='0,8,0,4'/>
-              <TextBlock Text='Dedicated Chrome profile on the Agent Display.' FontSize='11.5' Foreground='#8D8D8D' TextWrapping='Wrap' Margin='0,0,0,12'/>
-              <Button x:Name='BtnLaunchChrome' Content='Launch on Agent Display' Style='{StaticResource BtnSecondary}' HorizontalAlignment='Left'/>
-            </StackPanel>
-          </Border>
+              <TextBlock Text='AGENT DISPLAY ISOLATION' Style='{StaticResource Kicker}'/>
+              <TextBlock Text='Agents operate on their dedicated display without interrupting your primary screen.' FontSize='12' Foreground='#9E9E9E' Margin='0,4,0,12'/>
 
-          <Border Grid.Column='2' Style='{StaticResource Card}'>
-            <StackPanel>
-              <TextBlock Text='APP &amp; PERMISSIONS' Style='{StaticResource Kicker}' Margin='0,0,0,10'/>
               <Grid Margin='0,0,0,12'>
                 <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='150'/>
                   <ColumnDefinition Width='*'/>
-                  <ColumnDefinition Width='Auto'/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text='Start with Windows' VerticalAlignment='Center' Foreground='#EDEDED'/>
-                <CheckBox x:Name='ChkAutoStart' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+                <TextBlock Text='Agent Display' VerticalAlignment='Center' Foreground='#CCCCCC' FontWeight='Medium'/>
+                <ComboBox x:Name='CmbDisplay' Grid.Column='1' Style='{StaticResource DarkCombo}'/>
               </Grid>
-              <StackPanel Orientation='Horizontal'>
-                <Button x:Name='BtnControlCenter' Content='Control Center' Style='{StaticResource BtnSecondary}' Margin='0,0,8,0'/>
-                <Button x:Name='BtnAdmin' Content='Run as Admin' Style='{StaticResource BtnSecondary}'/>
-              </StackPanel>
+
+              <Border BorderBrush='#272727' BorderThickness='0,1,0,0' Padding='0,11,0,11'>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width='*'/>
+                    <ColumnDefinition Width='Auto'/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin='0,0,16,0'>
+                    <TextBlock Text='Lock Agent to Dedicated Display' FontWeight='Medium' Foreground='#EDEDED'/>
+                    <TextBlock Text='Blocks remote clicks and movement on your primary monitor.' FontSize='11.5' Foreground='#8D8D8D' Margin='0,2,0,0'/>
+                  </StackPanel>
+                  <CheckBox x:Name='ChkIsolate' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+                </Grid>
+              </Border>
+
+              <Border BorderBrush='#272727' BorderThickness='0,1,0,0' Padding='0,11,0,0'>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width='*'/>
+                    <ColumnDefinition Width='Auto'/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin='0,0,16,0'>
+                    <TextBlock Text='Read-Only Desktop Mode' FontWeight='Medium' Foreground='#EDEDED'/>
+                    <TextBlock Text='Permits status, cursor, and screenshots while blocking input mutations.' FontSize='11.5' Foreground='#8D8D8D' Margin='0,2,0,0'/>
+                  </StackPanel>
+                  <CheckBox x:Name='ChkReadOnly' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+                </Grid>
+              </Border>
             </StackPanel>
           </Border>
-        </Grid>
-      </StackPanel>
+
+          <!-- Row 3: 2-Column Browser Automation + App & Permissions -->
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='12'/>
+              <ColumnDefinition Width='*'/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column='0' Style='{StaticResource Card}'>
+              <StackPanel>
+                <TextBlock Text='BROWSER AUTOMATION' Style='{StaticResource Kicker}'/>
+                <TextBlock x:Name='ChromeVal' Text='Checking CDP 127.0.0.1:9222...' FontSize='13.5' FontWeight='Medium' Margin='0,8,0,4'/>
+                <TextBlock Text='Dedicated Chrome profile on the Agent Display.' FontSize='11.5' Foreground='#8D8D8D' TextWrapping='Wrap' Margin='0,0,0,12'/>
+                <Button x:Name='BtnLaunchChrome' Content='Launch on Agent Display' Style='{StaticResource BtnSecondary}' HorizontalAlignment='Left'/>
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Column='2' Style='{StaticResource Card}'>
+              <StackPanel>
+                <TextBlock Text='APP &amp; PERMISSIONS' Style='{StaticResource Kicker}' Margin='0,0,0,10'/>
+                <Grid Margin='0,0,0,12'>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width='*'/>
+                    <ColumnDefinition Width='Auto'/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text='Start with Windows' VerticalAlignment='Center' Foreground='#EDEDED'/>
+                  <CheckBox x:Name='ChkAutoStart' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+                </Grid>
+                <StackPanel Orientation='Horizontal'>
+                  <Button x:Name='BtnControlCenter' Content='Control Center' Style='{StaticResource BtnSecondary}' Margin='0,0,8,0'/>
+                  <Button x:Name='BtnAdmin' Content='Run as Admin' Style='{StaticResource BtnSecondary}'/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </StackPanel>
+      </Grid>
     </ScrollViewer>
   </DockPanel>
 </Window>";
 
-  public static void RenderPreviewToPng(string outPath, string markPath, string host) {
+  static void StyleActiveTab(Button active, Button inactive) {
+    active.Background = new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x22));
+    active.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3D, 0x3D, 0x3D));
+    active.Foreground = new SolidColorBrush(Color.FromRgb(0xED, 0xED, 0xED));
+    inactive.Background = Brushes.Transparent;
+    inactive.BorderBrush = Brushes.Transparent;
+    inactive.Foreground = new SolidColorBrush(Color.FromRgb(0x9E, 0x9E, 0x9E));
+  }
+
+  static void RenderPathsList(StackPanel container, LocalPolicyData policy, Action onChanged, Action<string> setFooter) {
+    container.Children.Clear();
+    if (policy.allowed_paths == null || policy.allowed_paths.Count == 0) {
+      container.Children.Add(new TextBlock {
+        Text = "No workspace folders approved yet. Click '+ Add Folder' to grant BirdEye access to a specific folder.",
+        Foreground = new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88)),
+        FontSize = 12,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(4, 18, 4, 18),
+        HorizontalAlignment = HorizontalAlignment.Center
+      });
+      return;
+    }
+
+    foreach (var entry in policy.allowed_paths.ToList()) {
+      var rowBorder = new Border {
+        Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x18)),
+        BorderBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B)),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(7),
+        Padding = new Thickness(10, 7, 10, 7),
+        Margin = new Thickness(0, 0, 0, 6)
+      };
+      var g = new Grid();
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+      var pathText = new TextBlock {
+        Text = entry.path,
+        FontFamily = new FontFamily("Consolas"),
+        FontSize = 12,
+        Foreground = new SolidColorBrush(Color.FromRgb(0xE4, 0xE4, 0xE4)),
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        ToolTip = entry.path,
+        Margin = new Thickness(0, 0, 10, 0)
+      };
+      Grid.SetColumn(pathText, 0);
+
+      bool isWrite = String.Equals(entry.permission, "write_allowed", StringComparison.OrdinalIgnoreCase);
+      var permBtn = new Button {
+        Content = isWrite ? "WRITE-ALLOWED" : "READ-ONLY",
+        FontFamily = new FontFamily("Consolas"),
+        FontSize = 10.5,
+        FontWeight = FontWeights.SemiBold,
+        Padding = new Thickness(9, 4, 9, 4),
+        Margin = new Thickness(0, 0, 6, 0),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        Background = new SolidColorBrush(isWrite ? Color.FromRgb(0x1D, 0x2A, 0x21) : Color.FromRgb(0x25, 0x20, 0x14)),
+        BorderBrush = new SolidColorBrush(isWrite ? Color.FromRgb(0x34, 0x53, 0x41) : Color.FromRgb(0x52, 0x43, 0x22)),
+        Foreground = new SolidColorBrush(isWrite ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xEF, 0xD3, 0x9E)),
+        ToolTip = "Click to switch between Read-Only and Write-Allowed"
+      };
+      string capturedPath = entry.path;
+      permBtn.Click += delegate {
+        LocalAccessPolicy.TogglePathPermission(policy, capturedPath);
+        setFooter("Updated permission for " + capturedPath);
+        onChanged();
+      };
+      Grid.SetColumn(permBtn, 1);
+
+      var rmBtn = new Button {
+        Content = "Remove",
+        FontSize = 11,
+        Padding = new Thickness(9, 4, 9, 4),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x18, 0x19)),
+        BorderBrush = new SolidColorBrush(Color.FromRgb(0x5C, 0x2D, 0x30)),
+        Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9A, 0x91))
+      };
+      rmBtn.Click += delegate {
+        LocalAccessPolicy.RemovePath(policy, capturedPath);
+        setFooter("Removed workspace path: " + capturedPath);
+        onChanged();
+      };
+      Grid.SetColumn(rmBtn, 2);
+
+      g.Children.Add(pathText);
+      g.Children.Add(permBtn);
+      g.Children.Add(rmBtn);
+      rowBorder.Child = g;
+      container.Children.Add(rowBorder);
+    }
+  }
+
+  public static void RenderPreviewToPng(string outPath, string markPath, string host, int tabIndex = 0) {
     var w = (Window)XamlReader.Parse(XAML);
     w.WindowStyle = WindowStyle.SingleBorderWindow;
     ((TextBlock)w.FindName("HeaderTitle")).Text = "BirdEye  ·  " + host;
+    var tabAccess = (Button)w.FindName("TabAccess");
+    var tabRuntime = (Button)w.FindName("TabRuntime");
+    var panelAccess = (StackPanel)w.FindName("PanelAccess");
+    var panelRuntime = (StackPanel)w.FindName("PanelRuntime");
+    if (tabIndex == 1) {
+      StyleActiveTab(tabRuntime, tabAccess);
+      panelAccess.Visibility = Visibility.Collapsed;
+      panelRuntime.Visibility = Visibility.Visible;
+    } else {
+      StyleActiveTab(tabAccess, tabRuntime);
+      panelAccess.Visibility = Visibility.Visible;
+      panelRuntime.Visibility = Visibility.Collapsed;
+    }
+
+    ((TextBlock)w.FindName("DriveBadgeText")).Text = "MOUNTED (O:)";
+    ((TextBlock)w.FindName("DriveBadgeText")).Foreground = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
+    ((ComboBox)w.FindName("CmbSmbUser")).SelectedIndex = 0;
+    ((PasswordBox)w.FindName("TxtSmbKey")).Password = "••••••••••••";
+    var samplePolicy = new LocalPolicyData {
+      system_access = false,
+      paused = false,
+      allowed_paths = new System.Collections.Generic.List<AllowedWorkspaceEntry> {
+        new AllowedWorkspaceEntry { path = @"C:\Users\Letterblack\Projects\BirdEyeApp", permission = "write_allowed" },
+        new AllowedWorkspaceEntry { path = @"D:\Assets\BrandKit", permission = "read_only" }
+      }
+    };
+    RenderPathsList((StackPanel)w.FindName("PathsList"), samplePolicy, () => { }, _ => { });
+    ((CheckBox)w.FindName("ChkSystemAccess")).IsChecked = false;
+
     ((TextBlock)w.FindName("McpVal")).Text = "Online";
     ((TextBlock)w.FindName("McpVal")).Foreground = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
     ((TextBlock)w.FindName("SshVal")).Text = "Running";
@@ -496,21 +790,65 @@ class BirdEyeWindowHost {
       try { ((Image)w.FindName("BrandMark")).Source = new BitmapImage(new Uri(Path.GetFullPath(markPath))); } catch { }
     }
 
-    var stateText = (TextBlock)w.FindName("StateText");
-    var stateDot = (System.Windows.Shapes.Ellipse)w.FindName("StateDot");
+    var tabAccess = (Button)w.FindName("TabAccess");
+    var tabRuntime = (Button)w.FindName("TabRuntime");
+    var panelAccess = (StackPanel)w.FindName("PanelAccess");
+    var panelRuntime = (StackPanel)w.FindName("PanelRuntime");
+    StyleActiveTab(tabAccess, tabRuntime);
+
+    tabAccess.Click += delegate {
+      StyleActiveTab(tabAccess, tabRuntime);
+      panelAccess.Visibility = Visibility.Visible;
+      panelRuntime.Visibility = Visibility.Collapsed;
+    };
+    tabRuntime.Click += delegate {
+      StyleActiveTab(tabRuntime, tabAccess);
+      panelAccess.Visibility = Visibility.Collapsed;
+      panelRuntime.Visibility = Visibility.Visible;
+    };
+
+    var scopePill = (Border)w.FindName("ScopePill");
+    var scopeDot = (System.Windows.Shapes.Ellipse)w.FindName("ScopeDot");
+    var scopeText = (TextBlock)w.FindName("ScopeText");
+    var driveBadgeText = (TextBlock)w.FindName("DriveBadgeText");
+    var cmbSmbUser = (ComboBox)w.FindName("CmbSmbUser");
+    var txtSmbKey = (PasswordBox)w.FindName("TxtSmbKey");
+    var pathsList = (StackPanel)w.FindName("PathsList");
+    var chkSystemAccess = (CheckBox)w.FindName("ChkSystemAccess");
+    var btnPauseMain = (Button)w.FindName("BtnPauseMain");
+
     var mcpVal = (TextBlock)w.FindName("McpVal");
     var sshVal = (TextBlock)w.FindName("SshVal");
     var driveVal = (TextBlock)w.FindName("DriveVal");
     var chromeVal = (TextBlock)w.FindName("ChromeVal");
     var footer = (TextBlock)w.FindName("FooterStatus");
-    var btnPause = (Button)w.FindName("BtnPause");
     var cmbDisplay = (ComboBox)w.FindName("CmbDisplay");
     var chkIsolate = (CheckBox)w.FindName("ChkIsolate");
     var chkReadOnly = (CheckBox)w.FindName("ChkReadOnly");
     var chkAuto = (CheckBox)w.FindName("ChkAutoStart");
     var btnAdmin = (Button)w.FindName("BtnAdmin");
 
+    var policy = LocalAccessPolicy.Load();
+    policy.paused = getPaused();
+    LocalAccessPolicy.Save(policy);
+
+    string savedUser, savedPass;
+    if (LocalAccessPolicy.TryLoadSmbCredentials(out savedUser, out savedPass)) {
+      txtSmbKey.Password = savedPass;
+    } else {
+      savedUser = LocalAccessPolicy.DefaultSmbUsername();
+    }
+    int matchedIdx = -1;
+    for (int i = 0; i < cmbSmbUser.Items.Count; i++) {
+      var ci = cmbSmbUser.Items[i] as ComboBoxItem;
+      if (ci != null && String.Equals(Convert.ToString(ci.Content), savedUser, StringComparison.OrdinalIgnoreCase)) {
+        matchedIdx = i; break;
+      }
+    }
+    cmbSmbUser.SelectedIndex = matchedIdx >= 0 ? matchedIdx : 0;
+
     btnAdmin.IsEnabled = !isAdmin;
+    chkSystemAccess.IsChecked = policy.system_access;
     chkIsolate.IsChecked = getIsolate();
     chkReadOnly.IsChecked = getReadOnly();
     chkAuto.IsChecked = getAutoStart();
@@ -528,28 +866,52 @@ class BirdEyeWindowHost {
     };
     populateDisplays();
 
-    Action updateLocalBadges = () => {
+    Action updateBadges = () => {
       bool p = getPaused();
-      bool ro = getReadOnly();
-      stateText.Text = p ? "PAUSED" : ro ? "READ-ONLY" : "READY";
-      var col = p ? Color.FromRgb(0xEF, 0xD3, 0x9E) : Color.FromRgb(0xA7, 0xD4, 0xA5);
-      stateText.Foreground = new SolidColorBrush(col);
-      stateDot.Fill = new SolidColorBrush(col);
-      btnPause.Content = p ? "Resume Agent" : "Pause Agent";
+      policy.paused = p;
+      if (p) {
+        scopeText.Text = "PAUSED";
+        scopeText.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9A, 0x91));
+        scopeDot.Fill = new SolidColorBrush(Color.FromRgb(0xF5, 0x9A, 0x91));
+        scopePill.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x18, 0x19));
+        scopePill.BorderBrush = new SolidColorBrush(Color.FromRgb(0x5C, 0x2D, 0x30));
+        btnPauseMain.Content = "Resume Agents";
+      } else if (policy.system_access) {
+        scopeText.Text = "SYSTEM ACCESS";
+        scopeText.Foreground = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
+        scopeDot.Fill = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
+        scopePill.Background = new SolidColorBrush(Color.FromRgb(0x1D, 0x2A, 0x21));
+        scopePill.BorderBrush = new SolidColorBrush(Color.FromRgb(0x34, 0x53, 0x41));
+        btnPauseMain.Content = "Pause Agents";
+      } else {
+        scopeText.Text = "WORKSPACE ONLY";
+        scopeText.Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xD3, 0x9E));
+        scopeDot.Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0xD3, 0x9E));
+        scopePill.Background = new SolidColorBrush(Color.FromRgb(0x25, 0x20, 0x14));
+        scopePill.BorderBrush = new SolidColorBrush(Color.FromRgb(0x52, 0x43, 0x22));
+        btnPauseMain.Content = "Pause Agents";
+      }
     };
 
+    Action rebuildPaths = null;
+    rebuildPaths = () => {
+      RenderPathsList(pathsList, policy, () => rebuildPaths(), msg => { footer.Text = msg; });
+    };
+    rebuildPaths();
+
     Action refreshAll = () => {
-      updateLocalBadges();
+      updateBadges();
       string sshState = "NOT INSTALLED";
       try { using (var sc = new System.ServiceProcess.ServiceController("sshd")) sshState = sc.Status.ToString(); } catch { }
       sshVal.Text = sshState;
       sshVal.Foreground = new SolidColorBrush(sshState.Equals("Running", StringComparison.OrdinalIgnoreCase)
         ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xF5, 0x9A, 0x91));
 
-      string driveState = Directory.Exists(@"O:\current") ? "Connected" : "Disconnected";
-      driveVal.Text = driveState;
-      driveVal.Foreground = new SolidColorBrush(driveState == "Connected"
-        ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xF5, 0x9A, 0x91));
+      bool oMounted = Directory.Exists(@"O:\current");
+      driveVal.Text = oMounted ? "Connected" : "Disconnected";
+      driveVal.Foreground = new SolidColorBrush(oMounted ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xF5, 0x9A, 0x91));
+      driveBadgeText.Text = oMounted ? "MOUNTED (O:)" : "DISCONNECTED";
+      driveBadgeText.Foreground = new SolidColorBrush(oMounted ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xF5, 0x9A, 0x91));
 
       new Thread(() => {
         Func<string, bool> probe = (url) => {
@@ -573,15 +935,55 @@ class BirdEyeWindowHost {
       }) { IsBackground = true }.Start();
     };
 
+    ((Button)w.FindName("BtnMountO")).Click += delegate {
+      var ci = cmbSmbUser.SelectedItem as ComboBoxItem;
+      string u = ci != null ? Convert.ToString(ci.Content) : "main";
+      string p = txtSmbKey.Password;
+      footer.Text = "Signing in as '" + u + "' and mounting O:...";
+      new Thread(() => {
+        var r = LocalAccessPolicy.MountDriveO(u, p, true);
+        try { w.Dispatcher.BeginInvoke(new Action(() => { footer.Text = r; refreshAll(); })); } catch { }
+      }) { IsBackground = true }.Start();
+    };
+    ((Button)w.FindName("BtnDisconnectO")).Click += delegate {
+      footer.Text = LocalAccessPolicy.DisconnectDriveO();
+      refreshAll();
+    };
+    ((Button)w.FindName("BtnAddPath")).Click += delegate {
+      using (var dlg = new Forms.FolderBrowserDialog()) {
+        dlg.Description = "Select a local workspace folder to approve for BirdEye agents";
+        dlg.ShowNewFolderButton = true;
+        if (dlg.ShowDialog() == Forms.DialogResult.OK && !String.IsNullOrEmpty(dlg.SelectedPath)) {
+          LocalAccessPolicy.AddPath(policy, dlg.SelectedPath, "write_allowed");
+          rebuildPaths();
+          footer.Text = "Approved folder: " + dlg.SelectedPath;
+        }
+      }
+    };
+    chkSystemAccess.Click += delegate {
+      policy.system_access = chkSystemAccess.IsChecked == true;
+      LocalAccessPolicy.Save(policy);
+      updateBadges();
+      footer.Text = policy.system_access
+        ? "System-Level Access enabled for this machine."
+        : "Switched to Workspace Only (approved folders only).";
+    };
+    btnPauseMain.Click += delegate {
+      onTogglePause();
+      policy.paused = getPaused();
+      LocalAccessPolicy.Save(policy);
+      updateBadges();
+      footer.Text = policy.paused ? "All agent actions paused locally." : "Agent actions resumed.";
+    };
+
     cmbDisplay.SelectionChanged += delegate {
       if (cmbDisplay.SelectedIndex < 0) return;
       onSetAgentDisplay(cmbDisplay.SelectedIndex == 0 ? -1 : cmbDisplay.SelectedIndex - 1);
       footer.Text = "Agent Display updated.";
     };
     chkIsolate.Click += delegate { onSetIsolate(chkIsolate.IsChecked == true); footer.Text = chkIsolate.IsChecked == true ? "Agent locked to dedicated display." : "Agent allowed on all displays."; };
-    chkReadOnly.Click += delegate { onSetReadOnly(chkReadOnly.IsChecked == true); updateLocalBadges(); footer.Text = chkReadOnly.IsChecked == true ? "Desktop set to Read-Only." : "Desktop mutations enabled."; };
+    chkReadOnly.Click += delegate { onSetReadOnly(chkReadOnly.IsChecked == true); footer.Text = chkReadOnly.IsChecked == true ? "Desktop set to Read-Only." : "Desktop mutations enabled."; };
     chkAuto.Click += delegate { onSetAutoStart(chkAuto.IsChecked == true); footer.Text = chkAuto.IsChecked == true ? "Start with Windows enabled." : "Start with Windows disabled."; };
-    btnPause.Click += delegate { onTogglePause(); updateLocalBadges(); };
     ((Button)w.FindName("BtnReconnectO")).Click += delegate {
       footer.Text = "Reconnecting O: drive...";
       new Thread(() => {

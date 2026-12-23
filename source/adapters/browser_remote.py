@@ -12,16 +12,20 @@ import json
 from pathlib import Path
 import sys
 from source.adapters.machine_ssh_target import _route, run_ssh_program
-from source.adapters.windows_runtime_sync import REMOTE_RESOLVE_SNIPPET
+from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET, REMOTE_RESOLVE_SNIPPET
 
 ROOT = Path(__file__).resolve().parents[2]
 ACTIONS = ("status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press")
 READ_ACTIONS = frozenset({"status", "describe", "tabs", "snapshot", "screenshot"})
 
-REMOTE = REMOTE_RESOLVE_SNIPPET + r'''
+REMOTE = REMOTE_RESOLVE_SNIPPET + REMOTE_LOCAL_POLICY_SNIPPET + r'''
 import base64, hashlib, json, os, shutil, socket, subprocess, tempfile, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
+
+_pol_deny, _pol_summary = _check_local_system_policy(is_status=(action in ("status", "describe")))
+if _pol_deny is not None:
+    return {**_pol_deny, "host": socket.gethostname(), "local_policy": _pol_summary}
 
 _exe, bridge_root = _resolve_windows_runtime(birdeye_root)
 if bridge_root is None:

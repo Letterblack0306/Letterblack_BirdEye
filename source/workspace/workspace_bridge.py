@@ -2295,6 +2295,21 @@ def _record_acceptance(
 
 
 def _execution_workspace(config_path: Path, name: str) -> Workspace:
+    ws = _execution_workspace_inner(config_path, name)
+    if os.environ.get("BIRDEYE_LOCAL_FORCE_READ_ONLY") == "1" and ws.permission != "read_only":
+        return Workspace(
+            name=ws.name,
+            path=ws.path,
+            permission="read_only",
+            git_enabled=ws.git_enabled,
+            machine=ws.machine,
+            registered=ws.registered,
+            allow_external_paths=ws.allow_external_paths,
+        )
+    return ws
+
+
+def _execution_workspace_inner(config_path: Path, name: str) -> Workspace:
     """IDs stay strict. Absolute paths never create or alter a registration."""
     from source.adapters.machine_ssh_target import resolve_local_machine_alias_root, unwrap_local_machine_workspace
 

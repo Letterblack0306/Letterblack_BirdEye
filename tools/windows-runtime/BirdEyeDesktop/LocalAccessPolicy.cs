@@ -1,0 +1,214 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+class AllowedWorkspaceEntry {
+  public string path { get; set; }
+  public string permission { get; set; } // "read_only" or "write_allowed"
+}
+
+class LocalPolicyData {
+  public int schema_version { get; set; }
+  public bool system_access { get; set; }
+  public bool paused { get; set; }
+  public List<AllowedWorkspaceEntry> allowed_paths { get; set; }
+  public string updated_at { get; set; }
+}
+
+static class LocalAccessPolicy {
+  static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 4000000 };
+  public const string ShareUnc = @"\\10.78.0.1\Birdeye_MCP";
+
+  public static string BirdEyeDir {
+    get {
+      return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BirdEye");
+    }
+  }
+
+  public static string PolicyPath {
+    get { return Path.Combine(BirdEyeDir, "local-access-policy.json"); }
+  }
+
+  public static string CredentialPath {
+    get { return Path.Combine(BirdEyeDir, "smb-credentials.dpapi"); }
+  }
+
+  public static LocalPolicyData Load() {
+    try {
+      if (File.Exists(PolicyPath)) {
+        var raw = File.ReadAllText(PolicyPath, Encoding.UTF8);
+        var data = Json.Deserialize<LocalPolicyData>(raw);
+        if (data != null) {
+          if (data.allowed_paths == null) data.allowed_paths = new List<AllowedWorkspaceEntry>();
+          data.schema_version = 1;
+          return data;
+        }
+      }
+    } catch { }
+    return new LocalPolicyData {
+      schema_version = 1,
+      system_access = false,
+      paused = false,
+      allowed_paths = new List<AllowedWorkspaceEntry>(),
+      updated_at = DateTime.UtcNow.ToString("o")
+    };
+  }
+
+  public static void Save(LocalPolicyData policy) {
+    Directory.CreateDirectory(BirdEyeDir);
+    if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+    policy.schema_version = 1;
+    policy.updated_at = DateTime.UtcNow.ToString("o");
+    var payload = Json.Serialize(policy);
+    var tmp = PolicyPath + ".tmp";
+    File.WriteAllText(tmp, payload, new UTF8Encoding(false));
+    if (File.Exists(PolicyPath)) {
+      File.Replace(tmp, PolicyPath, null);
+    } else {
+      File.Move(tmp, PolicyPath);
+    }
+  }
+
+  public static bool AddPath(LocalPolicyData policy, string folderPath, string permission) {
+    if (String.IsNullOrWhiteSpace(folderPath)) return false;
+    string full;
+    try { full = Path.GetFullPath(folderPath.Trim()).TrimEnd('\\'); } catch { return false; }
+    if (full.Length == 2 && full[1] == ':') full += "\\";
+    if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+    var existing = policy.allowed_paths.FirstOrDefault(e =>
+      e != null && String.Equals(e.path, full, StringComparison.OrdinalIgnoreCase));
+    string perm = (permission == "write_allowed") ? "write_allowed" : "read_only";
+    if (existing != null) {
+      existing.permission = perm;
+    } else {
+      policy.allowed_paths.Add(new AllowedWorkspaceEntry { path = full, permission = perm });
+    }
+    Save(policy);
+    return true;
+  }
+
+  public static bool RemovePath(LocalPolicyData policy, string folderPath) {
+    if (policy.allowed_paths == null) return false;
+    int removed = policy.allowed_paths.RemoveAll(e =>
+      e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
+    if (removed > 0) Save(policy);
+    return removed > 0;
+  }
+
+  public static bool TogglePathPermission(LocalPolicyData policy, string folderPath) {
+    if (policy.allowed_paths == null) return false;
+    var entry = policy.allowed_paths.FirstOrDefault(e =>
+      e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
+    if (entry == null) return false;
+    entry.permission = (entry.permission == "write_allowed") ? "read_only" : "write_allowed";
+    Save(policy);
+    return true;
+  }
+
+  public static void SaveSmbCredentials(string username, string password) {
+    Directory.CreateDirectory(BirdEyeDir);
+    var plain = Encoding.UTF8.GetBytes(username.Trim() + "\n" + password);
+    var encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+    File.WriteAllBytes(CredentialPath, encrypted);
+  }
+
+  public static bool TryLoadSmbCredentials(out string username, out string password) {
+    username = "";
+    password = "";
+    try {
+      if (File.Exists(CredentialPath)) {
+        var enc = File.ReadAllBytes(CredentialPath);
+        var plain = Encoding.UTF8.GetString(ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser));
+        var parts = plain.Split(new[] { '\n' }, 2);
+        if (parts.Length == 2) {
+          username = parts[0].Trim();
+          password = parts[1];
+          return !String.IsNullOrEmpty(username) && !String.IsNullOrEmpty(password);
+        }
+      }
+    } catch { }
+    try {
+      var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "birdeye_smb_password.txt");
+      if (File.Exists(legacy)) {
+        var lines = File.ReadAllLines(legacy);
+        if (lines.Length >= 2) {
+          username = lines[0].Trim();
+          password = lines[1].Trim();
+          return !String.IsNullOrEmpty(username) && !String.IsNullOrEmpty(password);
+        }
+      }
+    } catch { }
+    return false;
+  }
+
+  public static string DefaultSmbUsername() {
+    string u, p;
+    if (TryLoadSmbCredentials(out u, out p) && !String.IsNullOrEmpty(u)) return u;
+    string host = (Environment.MachineName ?? "").ToLowerInvariant();
+    if (host.Contains("min")) return "mini";
+    return "main";
+  }
+
+  static string Quote(string arg) {
+    var value = new StringBuilder("\"");
+    int slashes = 0;
+    foreach (char ch in arg) {
+      if (ch == '\\') { slashes++; continue; }
+      value.Append('\\', ch == '"' ? 2 * slashes + 1 : slashes);
+      slashes = 0;
+      value.Append(ch);
+    }
+    return value.Append('\\', 2 * slashes).Append('"').ToString();
+  }
+
+  public static string MountDriveO(string username, string password, bool saveOnSuccess) {
+    try {
+      string u = (username ?? "").Trim();
+      string p = password ?? "";
+      if (String.IsNullOrEmpty(u) || String.IsNullOrEmpty(p)) {
+        if (!TryLoadSmbCredentials(out u, out p)) {
+          return "Enter your SMB account and key to mount O:.";
+        }
+      }
+      // Clear any stale O: mapping first so new credentials apply cleanly
+      try {
+        var del = Process.Start(new ProcessStartInfo("net.exe", "use O: /delete /y") {
+          UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        });
+        del.WaitForExit(5000);
+      } catch { }
+
+      string netArgs = String.Format(@"use O: {0} {1} /user:{2} /persistent:yes", ShareUnc, Quote(p), Quote(u));
+      var proc = Process.Start(new ProcessStartInfo("net.exe", netArgs) {
+        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+      });
+      proc.WaitForExit(12000);
+      if (proc.ExitCode == 0) {
+        if (saveOnSuccess) SaveSmbCredentials(u, p);
+        return "Signed in as '" + u + "' and mounted O:.";
+      }
+      string err = proc.StandardError.ReadToEnd().Trim();
+      if (String.IsNullOrEmpty(err)) err = proc.StandardOutput.ReadToEnd().Trim();
+      return "Mount failed: " + (String.IsNullOrEmpty(err) ? ("exit " + proc.ExitCode) : err);
+    } catch (Exception ex) {
+      return "Mount error: " + ex.Message;
+    }
+  }
+
+  public static string DisconnectDriveO() {
+    try {
+      var proc = Process.Start(new ProcessStartInfo("net.exe", "use O: /delete /y") {
+        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+      });
+      proc.WaitForExit(8000);
+      return proc.ExitCode == 0 ? "Disconnected O: drive." : "O: was already disconnected.";
+    } catch (Exception ex) {
+      return "Disconnect error: " + ex.Message;
+    }
+  }
+}

@@ -554,9 +554,19 @@ def _invoke_target(
     except (TypeError, ValueError):
         requested = 120
     timeout = min(340, max(20, requested + 30))
+    from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET
     inner = (
         "import os,shutil,sys,tempfile\n"
+        "from pathlib import Path\n"
+        + REMOTE_LOCAL_POLICY_SNIPPET + "\n"
         f"request=json.loads({repr(request_json)})\n"
+        "_req_params=request.get('params') or {}\n"
+        "_req_target=_req_params.get('path') if request.get('tool')=='birdeye_inspect' else _req_params.get('workspace')\n"
+        "_pol_deny,_pol_ctx=_check_local_workspace_policy(_req_target)\n"
+        "if _pol_deny is not None:\n"
+        "    return _pol_deny\n"
+        "if isinstance(_pol_ctx,dict) and _pol_ctx.get('permission')=='read_only':\n"
+        "    os.environ['BIRDEYE_LOCAL_FORCE_READ_ONLY']='1'\n"
         "_root=request['root']\n"
         'if _root.startswith(\'\\\\\\\\\'):\n    try:\n        os.listdir(_root)\n    except OSError as _first:\n        try:\n            import ctypes\n            from ctypes import wintypes\n            from pathlib import Path,PureWindowsPath\n            _share=PureWindowsPath(_root).anchor.rstrip(chr(92))\n            class _NETRESOURCE(ctypes.Structure):\n                _fields_=[("dwScope",wintypes.DWORD),("dwType",wintypes.DWORD),("dwDisplayType",wintypes.DWORD),("dwUsage",wintypes.DWORD),("lpLocalName",wintypes.LPWSTR),("lpRemoteName",wintypes.LPWSTR),("lpComment",wintypes.LPWSTR),("lpProvider",wintypes.LPWSTR)]\n            _credential_path=Path.home()/\'.ssh\'/\'birdeye_smb_password.txt\'\n            _cred=_credential_path.read_text().splitlines()\n            if len(_cred)<2:\n                return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing SMB credential file is incomplete"}\n            _res=_NETRESOURCE(0,1,0,0,None,_share,None,None)\n            _connect=ctypes.windll.mpr.WNetAddConnection2W\n            _connect.argtypes=[ctypes.POINTER(_NETRESOURCE),wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD]\n            _connect.restype=wintypes.DWORD\n            _rc=_connect(ctypes.byref(_res),_cred[1].strip(),_cred[0].strip(),4)\n            del _cred\n            try:\n                os.listdir(_root)\n            except OSError as _after:\n                return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing share reconnect did not restore source access","smb_reconnect_code":_rc,"winerror":getattr(_after,"winerror",None)}\n        except Exception as _failure:\n            return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing share reconnect failed","failure_type":type(_failure).__name__}\n'
         "_tmp=tempfile.mkdtemp(prefix='birdeye_ssh_')\n"

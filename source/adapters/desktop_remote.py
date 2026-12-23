@@ -5,12 +5,15 @@ import json
 from pathlib import Path
 import sys
 from source.adapters.machine_ssh_target import _route, run_ssh_program
-from source.adapters.windows_runtime_sync import REMOTE_RESOLVE_SNIPPET
+from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET, REMOTE_RESOLVE_SNIPPET
 
 ROOT = Path(__file__).resolve().parents[2]
-REMOTE = REMOTE_RESOLVE_SNIPPET + r'''
+REMOTE = REMOTE_RESOLVE_SNIPPET + REMOTE_LOCAL_POLICY_SNIPPET + r'''
 import os, socket, subprocess, json
 from pathlib import Path
+_pol_deny, _pol_summary = _check_local_system_policy(is_status=(action == "status"))
+if _pol_deny is not None:
+    return {**_pol_deny, "host": socket.gethostname(), "local_policy": _pol_summary}
 exe, _bridge = _resolve_windows_runtime(birdeye_root)
 if exe is None:
     return {"ok": False, "state": "NOT_INSTALLED", "host": socket.gethostname(), "error": "Desktop adapter is not installed on this target"}

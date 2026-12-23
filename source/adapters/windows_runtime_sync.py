@@ -110,3 +110,80 @@ def _resolve_windows_runtime(_birdeye_root):
             continue
     return _exe, _bridge
 '''
+
+REMOTE_LOCAL_POLICY_SNIPPET = r'''
+def _load_local_access_policy():
+    _base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "BirdEye"
+    _pfile = _base / "local-access-policy.json"
+    if not _pfile.is_file():
+        return None
+    try:
+        _data = json.loads(_pfile.read_text(encoding="utf-8-sig"))
+        if isinstance(_data, dict):
+            return _data
+    except Exception:
+        return {"paused": True, "system_access": False, "allowed_paths": [], "_corrupt": True}
+    return None
+
+def _check_local_workspace_policy(target_path):
+    _pol = _load_local_access_policy()
+    if _pol is None:
+        return None, None
+    if _pol.get("_corrupt"):
+        return {"ok": False, "error": "LOCAL_POLICY_CORRUPT", "authority": {"decision": "DENY", "reason": "local-access-policy.json is unreadable; open BirdEye App to repair"}}, None
+    if _pol.get("paused"):
+        return {"ok": False, "error": "LOCAL_USER_PAUSED", "authority": {"decision": "DENY", "reason": "Paused by local user in BirdEye App"}}, None
+    if _pol.get("system_access"):
+        return None, {"policy": _pol, "permission": "write_allowed"}
+    _raw_allowed = [e for e in (_pol.get("allowed_paths") or []) if isinstance(e, dict) and e.get("path")]
+    if not target_path or not isinstance(target_path, str):
+        return {"ok": False, "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Machine is in Workspace-Only mode; specify an approved local folder or enable System-Level Access in BirdEye App"}}, None
+    try:
+        _target_norm = os.path.normcase(os.path.abspath(target_path))
+    except Exception:
+        return {"ok": False, "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Invalid target path under Workspace-Only policy"}}, None
+    _matched_perm = None
+    for _entry in _raw_allowed:
+        try:
+            _allowed_norm = os.path.normcase(os.path.abspath(str(_entry["path"])))
+            if os.path.commonpath([_target_norm, _allowed_norm]) == _allowed_norm:
+                _matched_perm = str(_entry.get("permission") or "read_only").strip().lower()
+                break
+        except ValueError:
+            continue
+    if _matched_perm is None:
+        return {
+            "ok": False,
+            "error": "LOCAL_WORKSPACE_POLICY_DENY",
+            "authority": {
+                "decision": "DENY",
+                "reason": f"Path '{target_path}' is not in the user's approved BirdEye App workspace folders (Workspace-Only mode).",
+            },
+            "recovery": "Add this folder in the BirdEye Desktop App under 'Approved Workspace Paths' or enable 'Allow System-Level Access'.",
+        }, None
+    return None, {"policy": _pol, "permission": _matched_perm}
+
+def _check_local_system_policy(is_status=False):
+    _pol = _load_local_access_policy()
+    if _pol is None:
+        return None, None
+    _summary = {
+        "system_access": bool(_pol.get("system_access")),
+        "paused": bool(_pol.get("paused")),
+        "allowed_paths_count": len(_pol.get("allowed_paths") or []),
+    }
+    if is_status:
+        return None, _summary
+    if _pol.get("_corrupt"):
+        return {"ok": False, "state": "DENIED", "error": "local-access-policy.json is unreadable; open BirdEye App to repair", "authority": {"decision": "DENY"}}, _summary
+    if _pol.get("paused"):
+        return {"ok": False, "state": "PAUSED", "error": "Paused by local user in BirdEye App", "authority": {"decision": "DENY"}}, _summary
+    if not _pol.get("system_access"):
+        return {
+            "ok": False,
+            "state": "WORKSPACE_ONLY",
+            "error": "System-Level Access is OFF (Workspace-Only mode). Enable 'Allow System-Level Access' in the BirdEye Desktop App.",
+            "authority": {"decision": "DENY"},
+        }, _summary
+    return None, _summary
+'''

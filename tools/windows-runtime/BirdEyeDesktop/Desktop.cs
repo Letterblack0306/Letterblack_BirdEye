@@ -128,7 +128,8 @@ class Desktop : Form {
         return Bridge(args);
       }
       if(args.Length>=2 && args[0]=="--render-preview"){
-        BirdEyeWindowHost.RenderPreviewToPng(args[1],Path.Combine(Application.StartupPath,"mark.png"),Environment.MachineName);
+        int tabIdx=args.Length>=3 && Int32.TryParse(args[2],out tabIdx)?tabIdx:0;
+        BirdEyeWindowHost.RenderPreviewToPng(args[1],Path.Combine(Application.StartupPath,"mark.png"),Environment.MachineName,tabIdx);
         return 0;
       }
       if(args.Length>0 && args[0]!="panel" && args[0]!="preview" && args[0]!="--open" && args[0]!="--paused"){
@@ -658,20 +659,7 @@ class Desktop : Form {
     catch{return "DISCONNECTED";}
   }
   static string ReconnectDriveO(){
-    try{
-      string userArg="",passArg="";
-      var credFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".ssh","birdeye_smb_password.txt");
-      if(File.Exists(credFile)){
-        var lines=File.ReadAllLines(credFile);
-        if(lines.Length>=2){userArg=lines[0].Trim();passArg=lines[1].Trim();}
-      }
-      string netArgs=@"use O: \\10.78.0.1\Birdeye_MCP /persistent:yes";
-      if(!String.IsNullOrEmpty(userArg) && !String.IsNullOrEmpty(passArg))
-        netArgs=String.Format(@"use O: \\10.78.0.1\Birdeye_MCP {0} /user:{1} /persistent:yes",Quote(passArg),Quote(userArg));
-      var p=Process.Start(new ProcessStartInfo("net.exe",netArgs){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true});
-      p.WaitForExit(10000);
-      return p.ExitCode==0?"O: drive reconnected.":("Reconnect failed: "+p.StandardError.ReadToEnd().Trim());
-    }catch(Exception ex){return "Reconnect error: "+ex.Message;}
+    return LocalAccessPolicy.MountDriveO("","",false);
   }
   string StartAutomationChrome(){
     try{
