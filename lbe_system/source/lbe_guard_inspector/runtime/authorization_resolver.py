@@ -211,8 +211,11 @@ def resolve_authorization(request: AuthorizationRequest) -> AuthorizationDecisio
             )
             recovery = _deny_recovery(request, boundaries)
         else:
-            rationale = "Operation is explicitly forbidden by active policy."
-            recovery = None
+            rationale = (
+                f"Denied by active policy ({rule}; capability={capability}, "
+                f"mode={request.mode_decision.mode})."
+            )
+            recovery = _deny_recovery(request, boundaries)
         return _build_decision(
             request,
             verdict=AuthorizationVerdict.DENY,

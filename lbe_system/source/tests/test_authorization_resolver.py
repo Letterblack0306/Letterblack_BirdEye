@@ -72,9 +72,13 @@ def test_explicitly_forbidden_operation_is_denied() -> None:
             mode_decision=_coding_decision(),
             capability="propose",
             explicitly_forbidden=True,
+            forbidden_rule="blocked-test-rule",
         )
     )
     assert decision.verdict is AuthorizationVerdict.DENY
+    assert "blocked-test-rule" in decision.rationale
+    assert "propose" in decision.rationale
+    assert decision.recovery is not None and len(decision.recovery) > 0
 
 
 def test_workspace_scope_expansion_escalates() -> None:
