@@ -2837,39 +2837,24 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         if tool == "remote_control":
             from source.adapters.remote_control import resolve_surface as _resolve_rc_surface
             surface = _resolve_rc_surface(params)
+            inner = {k: v for k, v in params.items() if k != "surface"}
             if surface == "both":
-                if not (params.get("workspace") or params.get("client_id")):
-                    raise ValueError("Specify the registered Windows workspace via workspace or client_id")
-                argv = [
-                    sys.executable,
-                    "-m",
-                    "source.adapters.remote_control",
-                    json.dumps(params, ensure_ascii=True),
-                    "",
-                ]
-                gate, receipt = governed_tool_invoke(
-                    CONFIG_PATH,
-                    tool_id="remote_control.status",
-                    capability="inspect",
-                    arguments={"surface": "both", "action": "status", "params": {k: v for k, v in params.items() if k != "request_id"}},
-                    runner=lambda _gate: _execute_control_plane_argv(
-                        argv,
-                        timeout_seconds=45,
-                        workspace_id="birdeye-remote-control",
-                    ),
-                    workspace_id="birdeye-remote-control",
-                    workspace_root=BIRDEYE_DIR,
-                    operation_id=params.get("request_id"),
-                    approval_granted=False,
+                browser_res = _contract_invoke("browser_action", {**inner, "action": "status"})
+                desktop_res = _contract_invoke("desktop_action", {**inner, "action": "status"})
+                ok = bool(
+                    (isinstance(browser_res, dict) and browser_res.get("ok"))
+                    or (isinstance(desktop_res, dict) and desktop_res.get("ok"))
                 )
-                if not receipt.get("ok"):
-                    return {**receipt, "authority": gate}
-                output = json.loads(receipt.get("stdout", "{}"))
-                output["execution_receipt_path"] = receipt.get("execution_history", {}).get("receipt_path")
-                output["authority"] = gate
-                return output
+                return {
+                    "ok": ok,
+                    "surface": "both",
+                    "action": "status",
+                    "workspace": inner.get("workspace") or inner.get("client_id"),
+                    "browser": browser_res,
+                    "desktop": desktop_res,
+                }
             tool = "browser_action" if surface == "browser" else "desktop_action"
-            params = {k: v for k, v in params.items() if k != "surface"}
+            params = inner
         if tool == "desktop_action":
             action = params.get("action")
             if action not in ("capture", "cursor", "move", "click", "type", "status"):
