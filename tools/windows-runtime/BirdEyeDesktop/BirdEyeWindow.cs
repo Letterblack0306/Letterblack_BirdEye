@@ -470,7 +470,33 @@ class BirdEyeWindowHost {
 
         <!-- TAB 2: WORKSPACE -->
         <StackPanel x:Name='PanelWorkspace' Visibility='Collapsed'>
-          <Grid Margin='0,0,0,12'>
+          <!-- Registered Systems Strip -->
+          <Grid Margin='0,0,0,8'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='Auto'/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
+              <TextBlock Text='REGISTERED SYSTEMS' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='BirdEye discovers machines and drives system-wide. LBE governance applies only to user-registered systems.'/>
+            </StackPanel>
+            <Button x:Name='BtnRegisterHost' Grid.Column='1' Content='Register This Machine' Style='{StaticResource BtnPrimary}' Visibility='Collapsed'/>
+          </Grid>
+          <WrapPanel x:Name='SystemsWrap' Margin='0,0,0,12'/>
+
+          <Border Height='1' Background='#1F1F22' Margin='0,0,0,12'/>
+
+          <!-- Local Drives Discovery Strip -->
+          <StackPanel Orientation='Horizontal' Margin='0,0,0,8'>
+            <TextBlock Text='LOCAL DRIVES' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
+            <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Click any discovered drive on this machine to browse and add a workspace folder from it.'/>
+          </StackPanel>
+          <WrapPanel x:Name='DrivesWrap' Margin='0,0,0,12'/>
+
+          <Border Height='1' Background='#1F1F22' Margin='0,0,0,12'/>
+
+          <!-- Approved Workspace Paths -->
+          <Grid Margin='0,0,0,10'>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width='*'/>
               <ColumnDefinition Width='Auto'/>
@@ -747,6 +773,63 @@ class BirdEyeWindowHost {
     } catch (Exception ex) { return "Stop relay error: " + ex.Message; }
   }
 
+  static void RenderSystemsStrip(WrapPanel wrap, System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, object>> systems) {
+    wrap.Children.Clear();
+    foreach (var sys in systems) {
+      bool reg = Convert.ToBoolean(sys["registered"]);
+      bool isCur = Convert.ToBoolean(sys["current"]);
+      string id = Convert.ToString(sys["id"]).ToUpperInvariant();
+      string host = Convert.ToString(sys["hostname"]);
+      var pill = new Border {
+        Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x16)),
+        BorderBrush = new SolidColorBrush(reg ? Color.FromRgb(0x2E, 0x4A, 0x38) : Color.FromRgb(0x52, 0x43, 0x22)),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(9, 4, 9, 4),
+        Margin = new Thickness(0, 0, 8, 6),
+        ToolTip = host + (reg ? " — Registered (LBE governance active)" : " — Unregistered (discovery only, no LBE)")
+      };
+      var sp = new StackPanel { Orientation = Orientation.Horizontal };
+      sp.Children.Add(new System.Windows.Shapes.Ellipse {
+        Width = 6, Height = 6,
+        Fill = new SolidColorBrush(reg ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xEF, 0xD3, 0x9E)),
+        Margin = new Thickness(0, 0, 6, 0),
+        VerticalAlignment = VerticalAlignment.Center
+      });
+      sp.Children.Add(new TextBlock {
+        Text = id + (isCur ? " (this PC)" : "") + (reg ? " · LBE" : " · UNREGISTERED"),
+        FontFamily = new FontFamily("Consolas"),
+        FontSize = 11,
+        Foreground = new SolidColorBrush(reg ? Color.FromRgb(0xDC, 0xDC, 0xDF) : Color.FromRgb(0xEF, 0xD3, 0x9E)),
+        VerticalAlignment = VerticalAlignment.Center
+      });
+      pill.Child = sp;
+      wrap.Children.Add(pill);
+    }
+  }
+
+  static void RenderDrivesStrip(WrapPanel wrap, System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, string>> drives, Action<string> onPickDrive) {
+    wrap.Children.Clear();
+    foreach (var d in drives) {
+      string root = d["root"];
+      var btn = new Button {
+        Content = d["label"],
+        FontFamily = new FontFamily("Consolas"),
+        FontSize = 11,
+        Padding = new Thickness(9, 4, 9, 4),
+        Margin = new Thickness(0, 0, 8, 6),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x16)),
+        BorderBrush = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x31)),
+        BorderThickness = new Thickness(1),
+        Foreground = new SolidColorBrush(Color.FromRgb(0xD4, 0xD4, 0xD8)),
+        ToolTip = "Browse " + root + " to add a workspace path"
+      };
+      btn.Click += delegate { onPickDrive(root); };
+      wrap.Children.Add(btn);
+    }
+  }
+
   static void RenderPathsList(StackPanel container, LocalPolicyData policy, Action onChanged, Action<string> setFooter) {
     container.Children.Clear();
     if (policy.allowed_paths == null || policy.allowed_paths.Count == 0) {
@@ -880,6 +963,9 @@ class BirdEyeWindowHost {
       }
     };
     RenderPathsList((StackPanel)w.FindName("PathsList"), samplePolicy, () => { }, _ => { });
+    bool dummyReg;
+    RenderSystemsStrip((WrapPanel)w.FindName("SystemsWrap"), LocalAccessPolicy.DiscoverRegisteredSystems(out dummyReg));
+    RenderDrivesStrip((WrapPanel)w.FindName("DrivesWrap"), LocalAccessPolicy.DiscoverLocalDrives(), _ => { });
 
     ((System.Windows.Shapes.Ellipse)w.FindName("McpDot")).Fill = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
     ((TextBlock)w.FindName("McpDetail")).Text = "Online · 48 tools · 38 ms";
@@ -979,6 +1065,9 @@ class BirdEyeWindowHost {
     var cmbSmbUser = (ComboBox)w.FindName("CmbSmbUser");
     var txtSmbKey = (PasswordBox)w.FindName("TxtSmbKey");
     var pathsList = (StackPanel)w.FindName("PathsList");
+    var systemsWrap = (WrapPanel)w.FindName("SystemsWrap");
+    var drivesWrap = (WrapPanel)w.FindName("DrivesWrap");
+    var btnRegisterHost = (Button)w.FindName("BtnRegisterHost");
     var chkSystemAccess = (CheckBox)w.FindName("ChkSystemAccess");
     var chkPauseAll = (CheckBox)w.FindName("ChkPauseAll");
 
@@ -1069,6 +1158,32 @@ class BirdEyeWindowHost {
     };
     rebuildPaths();
 
+    Action<string> pickAndAddFolder = (initialDir) => {
+      using (var dlg = new Forms.FolderBrowserDialog()) {
+        dlg.Description = "Approve a local workspace folder for BirdEye agents";
+        dlg.ShowNewFolderButton = true;
+        if (!String.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)) dlg.SelectedPath = initialDir;
+        if (dlg.ShowDialog() == Forms.DialogResult.OK && !String.IsNullOrEmpty(dlg.SelectedPath)) {
+          LocalAccessPolicy.AddPath(policy, dlg.SelectedPath, "write_allowed");
+          rebuildPaths();
+          footer.Text = "Approved: " + dlg.SelectedPath;
+        }
+      }
+    };
+
+    Action refreshWorkspaceDiscovery = () => {
+      bool hostReg;
+      var sysList = LocalAccessPolicy.DiscoverRegisteredSystems(out hostReg);
+      RenderSystemsStrip(systemsWrap, sysList);
+      btnRegisterHost.Visibility = hostReg ? Visibility.Collapsed : Visibility.Visible;
+      RenderDrivesStrip(drivesWrap, LocalAccessPolicy.DiscoverLocalDrives(), dir => pickAndAddFolder(dir));
+    };
+    refreshWorkspaceDiscovery();
+    btnRegisterHost.Click += delegate {
+      footer.Text = LocalAccessPolicy.RegisterCurrentMachine();
+      refreshWorkspaceDiscovery();
+    };
+
     int refreshing = 0;
     Action refreshAll = () => {
       if (Interlocked.Exchange(ref refreshing, 1) == 1) return;
@@ -1145,15 +1260,7 @@ class BirdEyeWindowHost {
       refreshAll();
     };
     ((Button)w.FindName("BtnAddPath")).Click += delegate {
-      using (var dlg = new Forms.FolderBrowserDialog()) {
-        dlg.Description = "Approve a local workspace folder for BirdEye agents";
-        dlg.ShowNewFolderButton = true;
-        if (dlg.ShowDialog() == Forms.DialogResult.OK && !String.IsNullOrEmpty(dlg.SelectedPath)) {
-          LocalAccessPolicy.AddPath(policy, dlg.SelectedPath, "write_allowed");
-          rebuildPaths();
-          footer.Text = "Approved: " + dlg.SelectedPath;
-        }
-      }
+      pickAndAddFolder(null);
     };
     chkSystemAccess.Click += delegate {
       policy.system_access = chkSystemAccess.IsChecked == true;

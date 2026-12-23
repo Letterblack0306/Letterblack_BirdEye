@@ -130,18 +130,18 @@ def _check_local_workspace_policy(target_path):
     if _pol is None:
         return None, None
     if _pol.get("_corrupt"):
-        return {"ok": False, "error": "LOCAL_POLICY_CORRUPT", "authority": {"decision": "DENY", "reason": "local-access-policy.json is unreadable; open BirdEye App to repair"}}, None
+        return {"ok": False, "status": "DENIED", "error": "LOCAL_POLICY_CORRUPT", "authority": {"decision": "DENY", "reason": "local-access-policy.json is unreadable; open BirdEye App to repair"}}, None
     if _pol.get("paused"):
-        return {"ok": False, "error": "LOCAL_USER_PAUSED", "authority": {"decision": "DENY", "reason": "Paused by local user in BirdEye App"}}, None
+        return {"ok": False, "status": "DENIED", "error": "LOCAL_USER_PAUSED", "authority": {"decision": "DENY", "reason": "Paused by local user in BirdEye App"}}, None
     if _pol.get("system_access"):
         return None, {"policy": _pol, "permission": "write_allowed"}
     _raw_allowed = [e for e in (_pol.get("allowed_paths") or []) if isinstance(e, dict) and e.get("path")]
     if not target_path or not isinstance(target_path, str):
-        return {"ok": False, "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Machine is in Workspace-Only mode; specify an approved local folder or enable System-Level Access in BirdEye App"}}, None
+        return {"ok": False, "status": "DENIED", "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Machine is in Workspace-Only mode; specify an approved local folder or enable System-Level Access in BirdEye App"}}, None
     try:
         _target_norm = os.path.normcase(os.path.abspath(target_path))
     except Exception:
-        return {"ok": False, "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Invalid target path under Workspace-Only policy"}}, None
+        return {"ok": False, "status": "DENIED", "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Invalid target path under Workspace-Only policy"}}, None
     _matched_perm = None
     _matched_lbe = True
     for _entry in _raw_allowed:
@@ -156,6 +156,7 @@ def _check_local_workspace_policy(target_path):
     if _matched_perm is None:
         return {
             "ok": False,
+            "status": "DENIED",
             "error": "LOCAL_WORKSPACE_POLICY_DENY",
             "authority": {
                 "decision": "DENY",

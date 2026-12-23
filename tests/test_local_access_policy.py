@@ -38,6 +38,7 @@ def test_paused_policy_denies_workspace_and_system(tmp_path, monkeypatch):
 
     deny_ws, _ = check_ws(str(tmp_path))
     assert deny_ws is not None and deny_ws["error"] == "LOCAL_USER_PAUSED"
+    assert deny_ws["status"] == "DENIED"
     assert deny_ws["authority"]["decision"] == "DENY"
 
     deny_sys, summary = check_sys(is_status=False)
@@ -73,6 +74,7 @@ def test_workspace_only_enforces_approved_paths_and_permissions(tmp_path, monkey
     # Unapproved path denied
     deny, _ = check_ws(str(unapproved))
     assert deny is not None and deny["error"] == "LOCAL_WORKSPACE_POLICY_DENY"
+    assert deny["status"] == "DENIED"
     assert deny["authority"]["decision"] == "DENY"
 
     # Approved RW path + nested subdir allowed as write_allowed with LBE enabled

@@ -224,4 +224,95 @@ static class LocalAccessPolicy {
       return "Disconnect error: " + ex.Message;
     }
   }
+
+  public static string ResolveOracleConfigPath() {
+    if (File.Exists(@"O:\current\config\config.json")) return @"O:\current\config\config.json";
+    string unc = Path.Combine(ShareUnc, "current", "config", "config.json");
+    if (File.Exists(unc)) return unc;
+    return null;
+  }
+
+  public static List<Dictionary<string, object>> DiscoverRegisteredSystems(out bool thisHostRegistered) {
+    thisHostRegistered = false;
+    var systems = new List<Dictionary<string, object>>();
+    systems.Add(new Dictionary<string, object> {
+      { "id", "oracle" }, { "hostname", "letterblack-oracle" }, { "registered", true }, { "lbe", true }, { "current", false }
+    });
+    string curHost = (Environment.MachineName ?? "").Trim();
+    try {
+      string cfgPath = ResolveOracleConfigPath();
+      if (cfgPath != null) {
+        var cfg = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfgPath, Encoding.UTF8));
+        var machines = cfg != null && cfg.ContainsKey("machines") ? cfg["machines"] as System.Collections.ArrayList : null;
+        if (machines != null) {
+          foreach (var item in machines) {
+            var m = item as Dictionary<string, object>;
+            if (m == null) continue;
+            string id = Convert.ToString(m.ContainsKey("id") ? m["id"] : "");
+            string host = Convert.ToString(m.ContainsKey("hostname") ? m["hostname"] : id);
+            bool isCur = String.Equals(host, curHost, StringComparison.OrdinalIgnoreCase)
+              || String.Equals(id, curHost, StringComparison.OrdinalIgnoreCase);
+            if (isCur) thisHostRegistered = true;
+            systems.Add(new Dictionary<string, object> {
+              { "id", id }, { "hostname", host }, { "registered", true }, { "lbe", true }, { "current", isCur }
+            });
+          }
+        }
+      }
+    } catch { }
+    if (!thisHostRegistered && !String.IsNullOrEmpty(curHost)) {
+      systems.Add(new Dictionary<string, object> {
+        { "id", curHost.ToLowerInvariant() }, { "hostname", curHost }, { "registered", false }, { "lbe", false }, { "current", true }
+      });
+    }
+    return systems;
+  }
+
+  public static List<Dictionary<string, string>> DiscoverLocalDrives() {
+    var list = new List<Dictionary<string, string>>();
+    try {
+      foreach (var d in DriveInfo.GetDrives()) {
+        if (!d.IsReady || d.DriveType != DriveType.Fixed) continue;
+        long freeGb = d.AvailableFreeSpace / (1024L * 1024L * 1024L);
+        string lbl = String.IsNullOrWhiteSpace(d.VolumeLabel) ? "Local" : d.VolumeLabel.Trim();
+        list.Add(new Dictionary<string, string> {
+          { "root", d.Name },
+          { "label", d.Name.TrimEnd('\\') + " · " + lbl + " (" + freeGb + " GB free)" }
+        });
+      }
+    } catch { }
+    return list;
+  }
+
+  public static string RegisterCurrentMachine() {
+    try {
+      string cfgPath = ResolveOracleConfigPath();
+      if (cfgPath == null) return "Mount O: first to register this machine in Oracle config.json.";
+      var cfg = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfgPath, Encoding.UTF8));
+      if (cfg == null) return "Could not read Oracle config.json.";
+      var machines = cfg.ContainsKey("machines") ? cfg["machines"] as System.Collections.ArrayList : null;
+      if (machines == null) { machines = new System.Collections.ArrayList(); cfg["machines"] = machines; }
+      string host = (Environment.MachineName ?? "windows-host").Trim();
+      string id = host.ToLowerInvariant().Replace(" ", "-");
+      foreach (var item in machines) {
+        var m = item as Dictionary<string, object>;
+        if (m != null && String.Equals(Convert.ToString(m.ContainsKey("hostname") ? m["hostname"] : ""), host, StringComparison.OrdinalIgnoreCase)) {
+          return "Machine '" + host + "' is already registered.";
+        }
+      }
+      machines.Add(new Dictionary<string, object> {
+        { "id", id },
+        { "hostname", host },
+        { "os", "Windows" },
+        { "aliases", new[] { id, host } },
+        { "users", new[] { Environment.UserName } }
+      });
+      string tmp = cfgPath + ".tmp";
+      File.WriteAllText(tmp, Json.Serialize(cfg), new UTF8Encoding(false));
+      File.Replace(tmp, cfgPath, null);
+      return "Registered '" + host + "' in BirdEye (LBE governance enabled).";
+    } catch (Exception ex) {
+      return "Registration failed: " + ex.Message;
+    }
+  }
 }
