@@ -199,14 +199,18 @@ def _invoke_tool(
     authority = raw_authority if isinstance(raw_authority, dict) else {}
     raw_layers = raw.get("lifecycle_layers")
     layers = raw_layers if isinstance(raw_layers, dict) else {}
-    denied = authority.get("decision") == "DENY" or layers.get("authorization") == "DENY"
+    denied = (
+        authority.get("decision") == "DENY"
+        or layers.get("authorization") == "DENY"
+        or raw.get("status") == "DENIED"
+    )
     decision = "DENY" if denied else "ALLOW"
     receipt = _agreement_enforcement_receipt(
         name,
         arguments,
         principal,
         decision,
-        authority.get("reason") if denied else None,
+        (authority.get("reason") or raw.get("reason")) if denied else None,
     )
     wrapped = bird._add_contract_receipt(raw)
     wrapped["agreement_receipt"] = receipt

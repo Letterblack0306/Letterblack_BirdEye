@@ -31,6 +31,7 @@ def test_missing_file_returns_birdeye_search_next_action_first():
     res = bird.invoke("birdeye_inspect", {"path": "skills/does-not-exist-app.yaml"})
     assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
     assert res["ok"] is False
+    assert res["status"] == "FAILED"
     assert res["next_action"] == {"tool": "birdeye_search", "arguments": {"query": "does-not-exist-app.yaml"}}
 
 
@@ -38,6 +39,7 @@ def test_unassigned_workspace_returns_birdeye_roots_next_action_first():
     res = bird.invoke("workspace_identity", {"workspace": "__nonexistent_workspace_999__"})
     assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
     assert res["ok"] is False
+    assert res["status"] == "FAILED"
     assert res["next_action"] == {"tool": "birdeye_roots", "arguments": {}}
 
 
@@ -49,8 +51,25 @@ def test_denied_command_stays_denied_and_points_to_read_only_review():
         "LBE DENY [policy-denial] (governance.blocked_commands)",
     )
     assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
+    assert res["status"] == "DENIED"
+    assert res["authority"]["decision"] == "DENY"
     assert "remains denied" in res["still_allowed"]
     assert res["next_action"] == {"tool": "workspace_command_history", "arguments": {"workspace": "main", "limit": 5}}
+
+
+def test_denied_git_branch_delete_points_to_branch_list():
+    res = bird._blocked_response(
+        "workspace_run",
+        {"workspace": "/srv/Birdeye_MCP/current", "argv": ["git", "branch", "-D", "feature-x"]},
+        bird.BridgeError("Destructive command blocked by hard safety rule: destructive git: git branch -D feature-x"),
+        "Destructive command blocked by hard safety rule: destructive git: git branch -D feature-x",
+    )
+    assert res["status"] == "DENIED"
+    assert res["authority"]["decision"] == "DENY"
+    assert res["next_action"] == {
+        "tool": "workspace_run",
+        "arguments": {"workspace": "/srv/Birdeye_MCP/current", "argv": ["git", "branch", "--list", "feature-x"]},
+    }
 
 
 def test_instructions_and_main_tool_descriptions():

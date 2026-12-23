@@ -3161,6 +3161,10 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             "next_action": blocked["next_action"],
         }
         merged.update(result)
+        if "status" not in result or result.get("status") == "NOT WORKING":
+            merged["status"] = blocked["status"]
+        if "authority" in blocked and "authority" not in merged:
+            merged["authority"] = blocked["authority"]
         result = merged
     acceptance = result.get("requirement_evaluation") or {}
     deferred_to_oracle = acceptance.get("deferred_to_oracle") is True
@@ -3330,6 +3334,21 @@ def birdeye_roots() -> dict[str, Any]:
     return {"ok": True, "knowledge_roots": roots, "roots": roots, "capabilities": capabilities}
 
 
+def _denied_git_branch_target(params: dict[str, Any]) -> str | None:
+    argv = params.get("argv")
+    if not isinstance(argv, (list, tuple)) or len(argv) < 3:
+        return None
+    cmd = [str(a) for a in argv]
+    if Path(cmd[0]).name.lower() not in {"git", "git.exe"} or cmd[1] != "branch":
+        return None
+    flags = set(cmd[2:])
+    if "-D" in flags or ("--delete" in flags and "--force" in flags):
+        for token in cmd[2:]:
+            if not token.startswith("-"):
+                return token
+    return None
+
+
 def _blocked_response(
     tool: str,
     params: dict[str, Any],
@@ -3340,37 +3359,87 @@ def _blocked_response(
     low = (message or "").lower()
     ws = str(params.get("workspace") or "").strip()
     raw_path = str(params.get("path") or "").strip()
+    is_policy_deny = (
+        any(
+            k in low
+            for k in (
+                "lbe deny",
+                "policy-denial",
+                "denied by active policy",
+                "blocked_commands",
+                "blocked by hard safety rule",
+                "destructive command blocked",
+                "forbidden",
+                "escalate",
+            )
+        )
+    )
+    is_missing_file = isinstance(exc, FileNotFoundError) or any(
+        k in low for k in ("does not exist", "file not found", "no such file")
+    )
+    is_unassigned_ws = any(
+        k in low
+        for k in (
+            "not configured",
+            "outside enabled",
+            "unknown workspace",
+            "not registered",
+            "unassigned",
+            "unknown root",
+            "not found in config",
+        )
+    )
 
-    if isinstance(exc, FileNotFoundError) or any(k in low for k in ("does not exist", "file not found", "no such file")):
+    extra: dict[str, Any] = {}
+    if is_missing_file:
         query = Path(raw_path).name if raw_path else "README.md"
         still_allowed = "read-only inspection and search"
         next_action: dict[str, Any] = {"tool": "birdeye_search", "arguments": {"query": query}}
-    elif any(k in low for k in ("not configured", "outside enabled", "unknown workspace", "not registered", "unassigned", "unknown root", "not found in config")):
+        status = "FAILED"
+    elif is_unassigned_ws:
         still_allowed = "workspace discovery and read-only inspection"
         next_action = {"tool": "birdeye_roots", "arguments": {}}
-    elif "escalate" in low:
-        still_allowed = "read-only inspection, history review, or explicit owner escalation"
-        next_action = (
-            {"tool": "workspace_identity", "arguments": {"workspace": ws}}
-            if ws
-            else {"tool": "birdeye_roots", "arguments": {}}
-        )
-    elif isinstance(exc, GovernanceError) or any(k in low for k in ("lbe deny", "policy-denial", "denied by active policy", "blocked_commands", "forbidden")):
-        # A policy DENY stays denied; next_action strictly directs to read-only review, never a bypass.
+        status = "FAILED"
+    elif is_policy_deny:
+        # A policy DENY stays denied; next_action strictly directs to read-only inspection/review, never a bypass.
+        status = "DENIED"
+        extra["authority"] = {"decision": "DENY", "reason": message}
+        branch = _denied_git_branch_target(params)
+        if branch and ws:
+            still_allowed = "read-only git inspection in the same workspace (denied action remains denied)"
+            next_action = {
+                "tool": "workspace_run",
+                "arguments": {"workspace": ws, "argv": ["git", "branch", "--list", branch]},
+            }
+        elif "escalate" in low:
+            still_allowed = "read-only inspection, history review, or explicit owner escalation"
+            next_action = (
+                {"tool": "workspace_identity", "arguments": {"workspace": ws}}
+                if ws
+                else {"tool": "birdeye_roots", "arguments": {}}
+            )
+        else:
+            still_allowed = "read-only inspection, history review, or escalation (denied action remains denied)"
+            next_action = (
+                {"tool": "workspace_command_history", "arguments": {"workspace": ws, "limit": 5}}
+                if ws
+                else {"tool": "lbe", "arguments": {"operation": "status"}}
+            )
+    elif isinstance(exc, GovernanceError):
+        status = "DENIED"
+        extra["authority"] = {"decision": "DENY", "reason": message}
         still_allowed = "read-only inspection, history review, or escalation (denied action remains denied)"
         next_action = (
             {"tool": "workspace_command_history", "arguments": {"workspace": ws, "limit": 5}}
             if ws
             else {"tool": "lbe", "arguments": {"operation": "status"}}
         )
-    elif any(k in low for k in ("index", "projection", "stale", "degraded")):
-        still_allowed = "direct inspection, workspace_run (read-only), memory_recall, and history"
-        next_action = (
-            {"tool": "workspace_identity", "arguments": {"workspace": ws}}
-            if ws
-            else {"tool": "birdeye_roots", "arguments": {}}
-        )
+    elif isinstance(exc, ValueError):
+        status = "FAILED"
+        still_allowed = "read-only inspection and status checks"
+        next_action = {"tool": "birdeye_status", "arguments": {}}
     else:
+        status = "NOT WORKING"
         still_allowed = "read-only inspection and status checks"
         next_action = {"tool": "birdeye_status", "arguments": {}}
 
@@ -3379,8 +3448,10 @@ def _blocked_response(
         "still_allowed": still_allowed,
         "next_action": next_action,
         "ok": False,
+        "status": status,
         "error": type(exc).__name__,
         "message": message,
+        **extra,
     }
 
 
