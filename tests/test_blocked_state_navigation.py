@@ -1,10 +1,10 @@
-"""Tests for navigable blocked-state fallback paths and core/index health separation."""
+"""Tests for specific blocked-state responses (reason, still_allowed, next_action) and tool descriptions."""
 from __future__ import annotations
 
 from source.mcp import mcp_server as bird
 
 
-def test_birdeye_status_separates_core_runtime_and_provides_fallback_when_index_degraded(monkeypatch):
+def test_birdeye_status_degraded_puts_reason_still_allowed_next_action_first(monkeypatch):
     from source.indexing import eye_query
 
     monkeypatch.setattr(
@@ -20,41 +20,58 @@ def test_birdeye_status_separates_core_runtime_and_provides_fallback_when_index_
         },
     )
     res = bird.birdeye_status()
+    assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
     assert res["ok"] is False
     assert res["core_runtime"] == "WORKING"
     assert res["indexing_status"] == "DEGRADED"
-    nav = res["navigation"]
-    assert nav["blocked_state"] == "INDEX_DEGRADED"
-    assert nav["is_dead_end"] is False
-    assert nav["deny_is_final_for_route"] is True
-    stages = [step["stage"] for step in nav["fallback_path"]]
-    assert stages == [
-        "live_inspection",
-        "memory_and_history",
-        "logs_and_reports",
-        "plan_and_execute_or_escalate",
-    ]
+    assert res["next_action"] == {"tool": "birdeye_roots", "arguments": {}}
 
 
-def test_unassigned_workspace_error_returns_navigable_fallback_path():
-    res = bird.invoke("workspace_identity", {"workspace": "__nonexistent_workspace_999__"})
+def test_missing_file_returns_birdeye_search_next_action_first():
+    res = bird.invoke("birdeye_inspect", {"path": "skills/does-not-exist-app.yaml"})
+    assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
     assert res["ok"] is False
-    nav = res.get("navigation")
-    assert isinstance(nav, dict)
-    assert nav["blocked_state"] == "WORKSPACE_UNASSIGNED"
-    assert nav["is_dead_end"] is False
-    assert len(nav["fallback_path"]) == 4
+    assert res["next_action"] == {"tool": "birdeye_search", "arguments": {"query": "does-not-exist-app.yaml"}}
 
 
-def test_instructions_define_navigable_blocked_state():
-    expected_prefix = (
+def test_unassigned_workspace_returns_birdeye_roots_next_action_first():
+    res = bird.invoke("workspace_identity", {"workspace": "__nonexistent_workspace_999__"})
+    assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
+    assert res["ok"] is False
+    assert res["next_action"] == {"tool": "birdeye_roots", "arguments": {}}
+
+
+def test_denied_command_stays_denied_and_points_to_read_only_review():
+    res = bird._blocked_response(
+        "workspace_run",
+        {"workspace": "main", "argv": ["bash", "-c", "rm -rf /"]},
+        bird.BridgeError("LBE DENY [policy-denial] (governance.blocked_commands)"),
+        "LBE DENY [policy-denial] (governance.blocked_commands)",
+    )
+    assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
+    assert "remains denied" in res["still_allowed"]
+    assert res["next_action"] == {"tool": "workspace_command_history", "arguments": {"workspace": "main", "limit": 5}}
+
+
+def test_instructions_and_main_tool_descriptions():
+    expected_top = (
         "For troubleshooting or find-the-problem tasks: (1) inspect the live target with workspace_run, "
         "read-only commands first; (2) search memory and past history; (3) check logs and reports; "
-        "(4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs."
+        "(4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs.\n"
+        "A blocked route is not a finished task. Read the reason and next_action in the response, then continue."
     )
-    assert bird.BIRDEYE_MCP_INSTRUCTIONS.startswith(expected_prefix)
-    assert "Outside the troubleshooting order above, the agent independently decides" in bird.BIRDEYE_MCP_INSTRUCTIONS
-    assert "Blocked is a navigable state, not a dead end (a DENY remains final for that route" in bird.BIRDEYE_MCP_INSTRUCTIONS
+    assert bird.BIRDEYE_MCP_INSTRUCTIONS.startswith(expected_top)
+    main_tools = {
+        "birdeye_search", "birdeye_inspect", "birdeye_roots", "birdeye_status",
+        "memory_recall", "memory_search", "skills", "lbe", "ledger_status",
+        "workspace_identity", "revision_status", "workspace_run",
+        "workspace_run_sequence", "workspace_command_history", "desktop_action", "browser_action",
+    }
+    by_name = {t["name"]: t["description"] for t in bird._TOOL_DEFINITIONS}
+    for name in main_tools:
+        desc = by_name[name]
+        assert desc.startswith("Use when "), f"{name} description must start with 'Use when ': {desc}"
+        assert "Fallback:" in desc, f"{name} description must name a fallback tool: {desc}"
 
 
 def test_workspace_command_history_includes_ok_true():

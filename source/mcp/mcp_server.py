@@ -183,6 +183,7 @@ def refresh_live_runtime(
 
 BIRDEYE_MCP_INSTRUCTIONS = (
     "For troubleshooting or find-the-problem tasks: (1) inspect the live target with workspace_run, read-only commands first; (2) search memory and past history; (3) check logs and reports; (4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs.\n"
+    "A blocked route is not a finished task. Read the reason and next_action in the response, then continue.\n"
     "BirdEye is an independent local MCP gateway for workspace evidence, capabilities, governed execution, and user-configured Memory, Skills, and knowledge roots. Reused LBE functionality is embedded as BirdEye-owned capability; BirdEye does not require the separate original LBE or Brew product at runtime.\n"
     "At task entry, recover the original user objective, acceptance requirements, applicable active rules, relevant prior decisions, corrections, already verified progress and known failures from existing evidence. Discover actual available capabilities and resolve target identity before consequential decisions. Retrieve progressively; do not require exhaustive lookup or a fixed preflight. Distinguish requirements, constraints, assumptions and implementation choices. Trace causes, dependencies and consequences before selecting a repair.\n"
     "At task entry, understand the user's objective and discover BirdEye's available tools. Outside the troubleshooting order above, the agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output neither allows an operation nor proves task completion.\n"
@@ -315,7 +316,7 @@ _KNOWLEDGE_READ_SCHEMA = {
 
 _BIRDEYE_SEARCH_SCHEMA = {
     "name": "birdeye_search",
-    "description": "Rank-indexed search over the live SQLite index; every result carries root_class and source_class trust tags.",
+    "description": "Use when searching indexed workspace files by keyword or path prefix; every result carries root_class and source_class trust tags. Fallback: if indexing is lagging or a file is missing from the index, use workspace_run (read-only) or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -332,7 +333,7 @@ _BIRDEYE_SEARCH_SCHEMA = {
 
 _BIRDEYE_INSPECT_SCHEMA = {
     "name": "birdeye_inspect",
-    "description": "Read one indexed file by virtual path (root/relative). Optionally slice by line range.",
+    "description": "Use when reading a specific file by virtual path (root/relative) with optional line range. Fallback: if the file path is missing or unknown, use birdeye_search or workspace_run (read-only).",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -346,13 +347,13 @@ _BIRDEYE_INSPECT_SCHEMA = {
 
 _BIRDEYE_ROOTS_SCHEMA = {
     "name": "birdeye_roots",
-    "description": "List user-configured BirdEye source roots with root_class trust labels.",
+    "description": "Use when discovering registered BirdEye workspace, memory, and skills roots with root_class trust labels. Fallback: use birdeye_status to inspect domain health.",
     "inputSchema": {"type": "object", "properties": {}, "required": []},
 }
 
 _BIRDEYE_STATUS_SCHEMA = {
     "name": "birdeye_status",
-    "description": "Unified EYES generation, projection lag, replayability, and legacy status.",
+    "description": "Use when checking EYES domain health, core runtime status, projection lag, and legacy retirement status. Fallback: if an index domain is degraded, continue with workspace_run (read-only), birdeye_inspect, or memory_recall.",
     "inputSchema": {"type": "object", "properties": {}, "required": []},
 }
 
@@ -380,7 +381,7 @@ _EYES_RETIREMENT_SCHEMA = {
 
 _MEMORY_RECALL_SCHEMA = {
     "name": "memory_recall",
-    "description": "Recall historical evidence and derived memory for a topic through BirdEye's shared Memory service. Results include provenance and authority labels.",
+    "description": "Use when recalling historical decisions, prior failures, and derived memory for a topic with provenance and authority labels. Fallback: use memory_search for exact text/identifier queries or workspace_command_history for recent logs.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -394,7 +395,7 @@ _MEMORY_RECALL_SCHEMA = {
 
 _MEMORY_SEARCH_SCHEMA = {
     "name": "memory_search",
-    "description": "Search historical Memory through hybrid, semantic, text, phrase, identifier, or title retrieval modes via BirdEye.",
+    "description": "Use when searching historical Memory via hybrid, semantic, text, phrase, identifier, or title modes. Fallback: use memory_recall for topic recall or ledger_status for recent task records.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -410,7 +411,7 @@ _MEMORY_SEARCH_SCHEMA = {
 
 _SKILLS_SCHEMA = {
     "name": "skills",
-    "description": "Portable Agent Skills SKILL.md discovery with one shared BirdEye index and task-scoped SHA-256 snapshots. Use catalog for metadata-only, paginated Agent Skills discovery; query is the legacy non-executable documentation excerpt search. Use resolve with workspace_root/task/domain to pin complete skill instructions for collaborating agents, fetch_locked to reload, resource to load task-pinned scripts/references/assets on demand without executing them, and relock only for explicit scope changes. Skill instructions do not grant execution authority. Agent-specific skill partitions are not supported.",
+    "description": "Use when discovering, resolving, or fetching portable Agent Skills SKILL.md instructions and task-scoped SHA-256 locks (catalog, query, resolve, fetch_locked, resource, relock). Skill instructions do not grant execution authority. Fallback: if no skill matches, continue directly with birdeye_roots and workspace_run.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -506,11 +507,9 @@ _MEMORY_SOURCES_SCHEMA = {
 _LBE_SCHEMA = {
     "name": "lbe",
     "description": (
-        "Optional BirdEye-native inspection and intelligence capabilities adapted "
-        "from LBE. Agents choose when these operations are useful; none is a "
-        "universal execution prerequisite or permission grant. Capabilities "
-        "lists operations; status, context, profile, evidence and guard inspect "
-        "BirdEye workspaces; memory searches historical evidence only; audit composes read-only status, capabilities, and optional workspace profile and lifecycle context."
+        "Use when inspecting workspace governance rules, profiles, guards, or read-only LBE intelligence "
+        "(status, capabilities, context, profile, evidence, guard, memory, audit). None is a universal "
+        "execution prerequisite or permission grant. Fallback: use birdeye_roots and workspace_identity for direct workspace inspection."
     ),
     "inputSchema": {
         "type": "object",
@@ -540,8 +539,8 @@ _LBE_SCHEMA = {
 _LEDGER_STATUS_SCHEMA = {
     "name": "ledger_status",
     "description": (
-        "Read the local BirdEye project task ledger, owed items, and publication gate state. "
-        "Defaults to view='summary' for bounded, task-aware retrieval; pass view='full' for raw records."
+        "Use when checking project tasks, owed items, and publication gate state (defaults to view='summary'; pass view='full' for raw records). "
+        "Fallback: use workspace_command_history for raw execution journal entries."
     ),
     "inputSchema": {
         "type": "object",
@@ -618,7 +617,7 @@ _LEDGER_COMPLETE_SCHEMA = {
 
 _WORKSPACE_IDENTITY_SCHEMA = {
     "name": "workspace_identity",
-    "description": "Read-only workspace and Git revision identity evidence for BirdEye.",
+    "description": "Use when establishing read-only workspace identity and Git HEAD evidence for a registered workspace. Fallback: if the workspace is unassigned or unknown, use birdeye_roots.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -630,7 +629,7 @@ _WORKSPACE_IDENTITY_SCHEMA = {
 
 _REVISION_STATUS_SCHEMA = {
     "name": "revision_status",
-    "description": "Return read-only working-tree/revision status bound to the observed HEAD.",
+    "description": "Use when checking read-only Git working-tree and revision status bound to HEAD. Fallback: if the workspace is unassigned or not a Git repo, use birdeye_roots or workspace_run (read-only).",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -642,7 +641,7 @@ _REVISION_STATUS_SCHEMA = {
 
 _DESKTOP_ACTION_SCHEMA = {
     "name": "desktop_action",
-    "description": "Select a registered Windows workspace. Legacy clients may use its exact ID as client_id. Capture modes sha/diff omit images, full includes PNG. status reports panel readiness.",
+    "description": "Use when inspecting or interacting with a registered Windows desktop (use status or capture first; capture modes sha/diff omit images, full includes PNG). Fallback: if desktop access is paused or in Workspace-Only mode, use workspace_run or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -667,7 +666,7 @@ _DESKTOP_ACTION_SCHEMA = {
 
 _BROWSER_ACTION_SCHEMA = {
     "name": "browser_action",
-    "description": "Control Chrome on a registered Windows workspace via the shared BirdEye Puppeteer runtime. Use status or tabs first; mutations require index, expected_url, and selector.",
+    "description": "Use when inspecting or automating Chrome on a registered Windows workspace via BirdEye Puppeteer (use status or tabs first; mutations require index, expected_url, and selector). Fallback: if Chrome CDP is unavailable or in Workspace-Only mode, use workspace_run or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -691,7 +690,7 @@ _BROWSER_ACTION_SCHEMA = {
 
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
-    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target for runtime investigation, verification, testing, implementation, and recovery. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority. After inspecting, continue to the requested change and verify it before ending your reply.",
+    "description": "Use when inspecting a live target (read-only commands first), testing, implementing, or verifying changes via direct argv on a local workspace or configured LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. After inspecting, continue to the requested change and verify it before ending your reply. Fallback: if a command is denied by policy, keep the denial final and review rules/history with lbe or workspace_command_history.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -711,7 +710,7 @@ _WORKSPACE_RUN_SCHEMA = {
 
 _WORKSPACE_RUN_SEQUENCE_SCHEMA = {
     "name": "workspace_run_sequence",
-    "description": "Execute ordered commands in a local workspace or a configured machine-qualified SSH target. The remote BirdEye remains the execution and evidence owner. Stops on first failure by default. After inspecting, continue to the requested change and verify it before ending your reply.",
+    "description": "Use when running ordered commands on a local workspace or configured SSH target (stops on first failure by default). After inspecting, continue to the requested change and verify it before ending your reply. Fallback: use single workspace_run calls to isolate failures or workspace_command_history to inspect receipts.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -745,7 +744,7 @@ _WORKSPACE_RUN_SEQUENCE_SCHEMA = {
 
 _WORKSPACE_COMMAND_HISTORY_SCHEMA = {
     "name": "workspace_command_history",
-    "description": "Return recent command execution journal entries.",
+    "description": "Use when reviewing recent command execution logs, classifications, and receipts. Fallback: use ledger_status for task-level records.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -3100,19 +3099,10 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         }
     except (BridgeError, GovernanceError, ValueError, FileNotFoundError, OSError) as exc:
         msg = str(exc)
-        err: dict[str, Any] = {
-            "ok": False,
-            "error": type(exc).__name__,
-            "message": msg,
-        }
+        err = _blocked_response(tool, params if isinstance(params, dict) else {}, exc, msg)
         details = getattr(exc, "details", None)
         if isinstance(details, dict) and details:
             err.update(details)
-        err["navigation"] = _navigation_guidance(
-            _classify_blockage(exc, msg),
-            reason=msg,
-            workspace=params.get("workspace") if isinstance(params, dict) else None,
-        )
         return err
 
 
@@ -3150,6 +3140,28 @@ def _continuation_next_action(
 
 def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
     result = _contract_invoke(tool, params)
+    if (
+        isinstance(result, dict)
+        and result.get("ok") is False
+        and "next_action" not in result
+    ):
+        msg = str(result.get("message") or result.get("reason") or result.get("error") or "Tool request blocked")
+        err_name = str(result.get("error") or "")
+        fake_exc: Exception = (
+            FileNotFoundError(msg)
+            if "FileNotFound" in err_name
+            else GovernanceError(msg)
+            if "Governance" in err_name
+            else RuntimeError(msg)
+        )
+        blocked = _blocked_response(tool, params if isinstance(params, dict) else {}, fake_exc, msg)
+        merged: dict[str, Any] = {
+            "reason": blocked["reason"],
+            "still_allowed": blocked["still_allowed"],
+            "next_action": blocked["next_action"],
+        }
+        merged.update(result)
+        result = merged
     acceptance = result.get("requirement_evaluation") or {}
     deferred_to_oracle = acceptance.get("deferred_to_oracle") is True
     contract_applicable = acceptance.get("contract_applicable") is not False
@@ -3318,62 +3330,58 @@ def birdeye_roots() -> dict[str, Any]:
     return {"ok": True, "knowledge_roots": roots, "roots": roots, "capabilities": capabilities}
 
 
-def _classify_blockage(exc: Exception, message: str) -> str:
-    low = (message or "").lower()
-    if "escalate" in low:
-        return "ESCALATION_REQUIRED"
-    if any(k in low for k in ("not configured", "outside enabled", "unknown workspace", "not registered", "unassigned")):
-        return "WORKSPACE_UNASSIGNED"
-    if any(k in low for k in ("index", "projection", "stale", "degraded")):
-        return "INDEX_DEGRADED"
-    if isinstance(exc, GovernanceError) or "deny" in low or "forbidden" in low:
-        return "POLICY_DENIED"
-    return "TOOL_BLOCKED"
-
-
-def _navigation_guidance(
-    condition: str,
-    *,
-    reason: str | None = None,
-    workspace: str | None = None,
+def _blocked_response(
+    tool: str,
+    params: dict[str, Any],
+    exc: Exception,
+    message: str,
 ) -> dict[str, Any]:
-    """Return a structured 4-stage fallback path so blocked states remain navigable."""
-    guidance: dict[str, Any] = {
-        "blocked_state": condition,
-        "is_dead_end": False,
-        "deny_is_final_for_route": True,
-        "fallback_path": [
-            {
-                "step": 1,
-                "stage": "live_inspection",
-                "tools": ["workspace_run", "workspace_identity", "revision_status", "birdeye_inspect", "birdeye_roots", "lbe(operation='status')"],
-                "purpose": "Inspect the live target with workspace_run (read-only commands first) and safe inspection to verify active scope and state without relying on indexing.",
-            },
-            {
-                "step": 2,
-                "stage": "memory_and_history",
-                "tools": ["memory_recall", "memory_search", "memory_timeline"],
-                "purpose": "Search memory and past history for prior decisions, known failures, and context.",
-            },
-            {
-                "step": 3,
-                "stage": "logs_and_reports",
-                "tools": ["workspace_command_history", "ledger_status"],
-                "purpose": "Check logs, recent command history, receipts, and ledger reports for evidence.",
-            },
-            {
-                "step": 4,
-                "stage": "plan_and_execute_or_escalate",
-                "tools": ["workspace_run", "lbe(operation='guard')"],
-                "purpose": "Plan, then use the permitted tools the plan needs or escalate if authorization is required; a DENY remains final for that route.",
-            },
-        ],
+    """Build a specific blocked response with reason, still_allowed, and next_action first."""
+    low = (message or "").lower()
+    ws = str(params.get("workspace") or "").strip()
+    raw_path = str(params.get("path") or "").strip()
+
+    if isinstance(exc, FileNotFoundError) or any(k in low for k in ("does not exist", "file not found", "no such file")):
+        query = Path(raw_path).name if raw_path else "README.md"
+        still_allowed = "read-only inspection and search"
+        next_action: dict[str, Any] = {"tool": "birdeye_search", "arguments": {"query": query}}
+    elif any(k in low for k in ("not configured", "outside enabled", "unknown workspace", "not registered", "unassigned", "unknown root", "not found in config")):
+        still_allowed = "workspace discovery and read-only inspection"
+        next_action = {"tool": "birdeye_roots", "arguments": {}}
+    elif "escalate" in low:
+        still_allowed = "read-only inspection, history review, or explicit owner escalation"
+        next_action = (
+            {"tool": "workspace_identity", "arguments": {"workspace": ws}}
+            if ws
+            else {"tool": "birdeye_roots", "arguments": {}}
+        )
+    elif isinstance(exc, GovernanceError) or any(k in low for k in ("lbe deny", "policy-denial", "denied by active policy", "blocked_commands", "forbidden")):
+        # A policy DENY stays denied; next_action strictly directs to read-only review, never a bypass.
+        still_allowed = "read-only inspection, history review, or escalation (denied action remains denied)"
+        next_action = (
+            {"tool": "workspace_command_history", "arguments": {"workspace": ws, "limit": 5}}
+            if ws
+            else {"tool": "lbe", "arguments": {"operation": "status"}}
+        )
+    elif any(k in low for k in ("index", "projection", "stale", "degraded")):
+        still_allowed = "direct inspection, workspace_run (read-only), memory_recall, and history"
+        next_action = (
+            {"tool": "workspace_identity", "arguments": {"workspace": ws}}
+            if ws
+            else {"tool": "birdeye_roots", "arguments": {}}
+        )
+    else:
+        still_allowed = "read-only inspection and status checks"
+        next_action = {"tool": "birdeye_status", "arguments": {}}
+
+    return {
+        "reason": message,
+        "still_allowed": still_allowed,
+        "next_action": next_action,
+        "ok": False,
+        "error": type(exc).__name__,
+        "message": message,
     }
-    if reason:
-        guidance["reason"] = reason
-    if workspace:
-        guidance["workspace"] = workspace
-    return guidance
 
 
 def birdeye_status() -> dict[str, Any]:
@@ -3412,21 +3420,28 @@ def birdeye_status() -> dict[str, Any]:
             if isinstance(entry, dict)
         }
         ok = ok and eyes.get("ok") is not False and "degraded" not in domain_states.values()
-        payload: dict[str, Any] = {
-            "ok": ok,
-            "status": "WORKING" if ok else "NOT WORKING",
+        if not ok:
+            return {
+                "reason": "One or more EYES index projections are lagging or degraded.",
+                "still_allowed": "read-only inspection, workspace_run, memory_recall, workspace_command_history, and ledger_status",
+                "next_action": {"tool": "birdeye_roots", "arguments": {}},
+                "ok": False,
+                "status": "NOT WORKING",
+                "core_runtime": "WORKING",
+                "indexing_status": "DEGRADED",
+                "service": "letterblack-birdeye",
+                "authority": "oracle",
+                "domains": domain_states,
+            }
+        return {
+            "ok": True,
+            "status": "WORKING",
             "core_runtime": "WORKING",
-            "indexing_status": "READY" if ok else "DEGRADED",
+            "indexing_status": "READY",
             "service": "letterblack-birdeye",
             "authority": "oracle",
             "domains": domain_states,
         }
-        if not ok:
-            payload["navigation"] = _navigation_guidance(
-                "INDEX_DEGRADED",
-                reason="Index projection is lagging or degraded; direct inspection, execution, memory recall, command history, and ledger remain available.",
-            )
-        return payload
     except (GovernanceError, FileNotFoundError, OSError, ValueError) as exc:
         return {"ok": False, "error": type(exc).__name__, "message": str(exc)}
 
