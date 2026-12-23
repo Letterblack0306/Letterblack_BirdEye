@@ -689,7 +689,7 @@ _BROWSER_ACTION_SCHEMA = {
 
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
-    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target for runtime investigation, verification, testing, implementation, and recovery. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority.",
+    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target for runtime investigation, verification, testing, implementation, and recovery. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority. After inspecting, continue to the requested change and verify it before ending your reply.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -709,7 +709,7 @@ _WORKSPACE_RUN_SCHEMA = {
 
 _WORKSPACE_RUN_SEQUENCE_SCHEMA = {
     "name": "workspace_run_sequence",
-    "description": "Execute ordered commands in a local workspace or a configured machine-qualified SSH target. The remote BirdEye remains the execution and evidence owner. Stops on first failure by default.",
+    "description": "Execute ordered commands in a local workspace or a configured machine-qualified SSH target. The remote BirdEye remains the execution and evidence owner. Stops on first failure by default. After inspecting, continue to the requested change and verify it before ending your reply.",
     "inputSchema": {
         "type": "object",
         "properties": {

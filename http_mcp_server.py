@@ -26,24 +26,6 @@ _AUTHENTICATED_PRINCIPAL: ContextVar[dict[str, Any] | None] = ContextVar(
     default=None,
 )
 
-# Captured MCP initialize clientInfo, keyed by session, for client-specific
-# response tuning. Populated by _client_info_middleware during initialize.
-_CLIENT_INFO_BY_SESSION: dict[str, dict[str, Any]] = {}
-
-# Harmless marker phrase so operators can test whether a client sees the
-# client-specific instructions. Safe to appear in tool descriptions.
-_CHATGPT_MARKER = "BIRDEYE_CHATGPT_SEEN"
-
-# Extra instructions prepended to workspace_run / workspace_run_sequence
-# descriptions for ChatGPT only. Other clients see unchanged tool descriptions.
-_CHATGPT_EXTRA_INSTRUCTIONS = (
-    f"{_CHATGPT_MARKER} After inspecting, continue to the requested change and "
-    "verify it before ending your reply."
-)
-
-# Tool names that receive the ChatGPT-specific extra instructions.
-_CHATGPT_TOOL_NAMES = {"workspace_run", "workspace_run_sequence"}
-
 # Single source of truth for both MCP ToolAnnotations and mcp:read / mcp:write scope checks.
 _READ_ONLY_TOOLS = frozenset({
     "birdeye_roots",
@@ -272,61 +254,18 @@ def _tool_annotations(name: str):
     })
 
 
-async def _client_info_middleware(ctx, call_next):
-    """Log MCP initialize clientInfo and stash the client name per session."""
-    if ctx.method == "initialize":
-        ci = {}
-        if isinstance(ctx.params, dict):
-            ci = ctx.params.get("clientInfo", {}) or {}
-        elif hasattr(ctx.params, "clientInfo"):
-            ci = getattr(ctx.params, "clientInfo", {}) or {}
-        elif hasattr(ctx.params, "model_dump"):
-            ci = ctx.params.model_dump().get("clientInfo", {}) or {}
-        if not isinstance(ci, dict):
-            ci = {}
-        name = str(ci.get("name", "unknown"))
-        version = str(ci.get("version", "unknown"))
-        print(
-            f"[birdeye-http] initialize clientInfo: name={name} version={version}",
-            file=sys.stderr,
-            flush=True,
-        )
-        sid = getattr(ctx.session, "session_id", None)
-        if not sid and getattr(ctx, "request", None) and hasattr(ctx.request, "headers"):
-            sid = ctx.request.headers.get("mcp-session-id")
-        if not sid:
-            sid = str(id(ctx.session))
-        _CLIENT_INFO_BY_SESSION[sid] = {"name": name, "version": version}
-    return await call_next(ctx)
-
-
 async def on_list_tools(ctx, params):
-    """List MCP tools, prepending ChatGPT-specific instructions for ChatGPT clients
-    on workspace_run and workspace_run_sequence only."""
-    sid = getattr(ctx.session, "session_id", None)
-    if not sid and getattr(ctx, "request", None) and hasattr(ctx.request, "headers"):
-        sid = ctx.request.headers.get("mcp-session-id")
-    if not sid:
-        sid = str(id(ctx.session))
-    client = _CLIENT_INFO_BY_SESSION.get(sid, {})
-    client_name = str(client.get("name", "")).lower()
-    is_chatgpt = "chatgpt" in client_name or "openai" in client_name
-
-    tools = []
-    for tool in _tool_definitions():
-        desc = str(tool.get("description") or "")
-        tool_name = str(tool.get("name") or "")
-        if is_chatgpt and tool_name in _CHATGPT_TOOL_NAMES:
-            desc = f"{_CHATGPT_EXTRA_INSTRUCTIONS} {desc}"
-        tools.append(
+    return types.ListToolsResult(
+        tools=[
             types.Tool(
                 name=str(tool["name"]),
                 annotations=_tool_annotations(str(tool["name"])),
-                description=desc,
+                description=str(tool.get("description") or ""),
                 inputSchema=dict(tool.get("inputSchema") or {"type": "object"}),
             )
-        )
-    return types.ListToolsResult(tools=tools)
+            for tool in _tool_definitions()
+        ]
+    )
 
 
 def build_app():
@@ -355,7 +294,6 @@ def build_app():
         version="1.0",
         instructions=bird.BIRDEYE_MCP_INSTRUCTIONS,
     )
-    server.middleware.append(_client_info_middleware)
     if hasattr(server, "list_tools"):
         from contextlib import asynccontextmanager
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager

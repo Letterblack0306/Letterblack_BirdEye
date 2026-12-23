@@ -111,55 +111,23 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
                 bird._memory_service = original
 
 
-def _call_on_list_tools(mod, client_name: str | None):
-    """Invoke on_list_tools with a fake session carrying the given client name."""
-    import asyncio
-
-    sid = "test-session-456"
-    mod._CLIENT_INFO_BY_SESSION[sid] = {"name": client_name or "unknown", "version": "1.0"}
-
-    class FakeSession:
-        session_id = sid
-
-    class FakeCtx:
-        method = "initialize"
-        session = FakeSession()
-        params = {"clientInfo": {"name": client_name or "unknown", "version": "1.0"}}
-
-    return asyncio.get_event_loop().run_until_complete(
-        mod.on_list_tools(FakeCtx(), None)
-    )
-
-
-def test_chatgpt_clients_get_extra_instructions_on_workspace_tools(monkeypatch):
+def test_workspace_tools_include_verify_instruction():
+    """workspace_run and workspace_run_sequence descriptions include the verify-instruction for all clients."""
     mod = load_module()
-    monkeypatch.setattr(mod, "_CLIENT_INFO_BY_SESSION", {})
-
-    result = _call_on_list_tools(mod, "ChatGPT")
-    by_name = {t.name: t.description for t in result.tools}
+    tools = mod._tool_definitions()
+    by_name = {t["name"]: t.get("description", "") for t in tools}
+    instruction = "After inspecting, continue to the requested change and verify it before ending your reply."
     assert "workspace_run" in by_name
+    assert instruction in by_name["workspace_run"]
     assert "workspace_run_sequence" in by_name
-    assert "BIRDEYE_CHATGPT_SEEN" in by_name["workspace_run"]
-    assert "BIRDEYE_CHATGPT_SEEN" in by_name["workspace_run_sequence"]
-    assert (
-        "After inspecting, continue to the requested change and verify it before ending your reply."
-        in by_name["workspace_run"]
-    )
-
-    # Other tools do NOT get the extra instructions
-    assert "BIRDEYE_CHATGPT_SEEN" not in by_name.get("birdeye_status", "")
-    assert "BIRDEYE_CHATGPT_SEEN" not in by_name.get("birdeye_roots", "")
+    assert instruction in by_name["workspace_run_sequence"]
 
 
-def test_non_chatgpt_clients_do_not_get_extra_instructions(monkeypatch):
+def test_build_app_returns_wsgi_app():
+    """build_app() constructs and returns a callable ASGI application."""
     mod = load_module()
-    monkeypatch.setattr(mod, "_CLIENT_INFO_BY_SESSION", {})
-
-    result = _call_on_list_tools(mod, "SomeOtherClient")
-    by_name = {t.name: t.description for t in result.tools}
-    assert "BIRDEYE_CHATGPT_SEEN" not in by_name.get("workspace_run", "")
-    assert "BIRDEYE_CHATGPT_SEEN" not in by_name.get("workspace_run_sequence", "")
-    assert "BIRDEYE_CHATGPT_SEEN" not in by_name.get("birdeye_status", "")
+    app = mod.build_app()
+    assert callable(app)
 
 
 if __name__ == "__main__":
