@@ -6,21 +6,51 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Extension = Join-Path $Root "extension"
-$Log = Join-Path $Root "relay-startup.log"
-$ErrLog = Join-Path $Root "relay-startup.err.log"
+$LocalState = Join-Path $env:LOCALAPPDATA "BirdEye"
+New-Item -ItemType Directory -Path $LocalState -Force | Out-Null
+$LocalExtension = Join-Path $LocalState "browser_relay_extension"
+if (Test-Path $Extension) {
+  New-Item -ItemType Directory -Path $LocalExtension -Force | Out-Null
+  Copy-Item -Path (Join-Path $Extension "*") -Destination $LocalExtension -Recurse -Force
+}
+$Log = Join-Path $LocalState "relay-startup.log"
+$ErrLog = Join-Path $LocalState "relay-startup.err.log"
 
 Write-Host "Starting BirdEye browser relay on 127.0.0.1:$Port"
 Write-Host "Chrome remote debugging/CDP is NOT used."
 
-$python = Get-Command python.exe -ErrorAction SilentlyContinue
-if (-not $python) {
-  $python = Get-Command py.exe -ErrorAction SilentlyContinue
+# If already healthy on the target port, report immediately.
+try {
+  $existing = Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 1
+  if ($existing.ok -eq $true) {
+    Write-Host "Relay is already running on 127.0.0.1:$Port."
+    Write-Host "Local extension folder: $LocalExtension"
+    exit 0
+  }
+} catch { }
+
+$pythonPath = $null
+$pythonName = $null
+$cmd = Get-Command python.exe -ErrorAction SilentlyContinue
+if ($cmd -and $cmd.Source -notlike "*WindowsApps*") { $pythonPath = $cmd.Source; $pythonName = "python.exe" }
+if (-not $pythonPath) {
+  $cmd = Get-Command py.exe -ErrorAction SilentlyContinue
+  if ($cmd) { $pythonPath = $cmd.Source; $pythonName = "py.exe" }
 }
-if (-not $python) {
-  throw "Python was not found on PATH. Run 'python --version' first."
+if (-not $pythonPath) {
+  $candidates = @(
+    (Join-Path $LocalState "venv\Scripts\python.exe")
+  )
+  $candidates += Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python") -Filter python.exe -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName
+  $candidates += Get-ChildItem "C:\Python*" -Filter python.exe -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName
+  $pythonPath = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+  $pythonName = "python.exe"
+}
+if (-not $pythonPath) {
+  throw "Python was not found on PATH or in %LOCALAPPDATA%\Programs\Python."
 }
 
-if ($python.Name -eq "py.exe") {
+if ($pythonName -eq "py.exe") {
   $arguments = @("-3", "$Root\server.py", "--host", "127.0.0.1", "--port", "$Port")
 } else {
   $arguments = @("-u", "$Root\server.py", "--host", "127.0.0.1", "--port", "$Port")
@@ -29,7 +59,7 @@ if ($python.Name -eq "py.exe") {
 if (Test-Path $Log) { Remove-Item $Log -Force }
 if (Test-Path $ErrLog) { Remove-Item $ErrLog -Force }
 
-$process = Start-Process -FilePath $python.Source -ArgumentList $arguments -WorkingDirectory $Root -RedirectStandardOutput $Log -RedirectStandardError $ErrLog -PassThru
+$process = Start-Process -FilePath $pythonPath -ArgumentList $arguments -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $Log -RedirectStandardError $ErrLog -PassThru
 
 $deadline = (Get-Date).AddSeconds($StartupTimeoutSeconds)
 $healthy = $false
