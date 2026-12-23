@@ -860,21 +860,6 @@ _BIRDEYE_VERIFY_HASH_SCHEMA = {
     },
 }
 
-_CHATGPT_SHARE_EXTRACT_SCHEMA = {
-    "name": "chatgpt_share_extract",
-    "description": "Extract actual user/assistant messages from a public ChatGPT share URL; excludes internal tool/system nodes and reports historical provenance. Optional save stores full conversation in BirdEye local state.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "url": {"type": "string", "description": "Exact https://chatgpt.com/share/<uuid> link."},
-            "max_messages": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 100},
-            "save": {"type": "boolean", "default": False},
-        },
-        "required": ["url"],
-        "additionalProperties": False,
-    },
-}
-
 
 from source.adapters.linear_gateway import SCHEMAS as _LINEAR_SCHEMAS, NAMES as _LINEAR_NAMES
 
@@ -910,7 +895,6 @@ _IMAGE_DELIVER_SCHEMA = {
 
 _TOOL_DEFINITIONS = [
     *_LINEAR_SCHEMAS,
-    _CHATGPT_SHARE_EXTRACT_SCHEMA,
     _KNOWLEDGE_ROUTE_SCHEMA,
     _KNOWLEDGE_READ_SCHEMA,
     _BIRDEYE_SEARCH_SCHEMA,
@@ -957,7 +941,6 @@ _TOOL_DEFINITIONS = [
 
 _TOOL_REGISTRY = {
     **{x['name']: tuple(x['inputSchema']['properties']) for x in _LINEAR_SCHEMAS},
-    "chatgpt_share_extract": ("url", "max_messages", "save"),
     "knowledge_route": ("task",),
     "knowledge_read": ("reference",),
     "birdeye_search": ("query", "max_results", "extensions", "roots", "path_prefix", "verify_freshness"),
@@ -1011,7 +994,6 @@ _MUTATION_TOOLS = {
     "image_deliver",
     "workspace_run",
     "workspace_run_sequence",
-    "chatgpt_share_extract",
 }
 
 
@@ -2691,13 +2673,6 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         if tool in {"llm_status", "llm_models", "llm_generate"}:
             from source.adapters.llm_gateway_bridge import invoke_tool
             return invoke_tool(tool, params)
-        if tool == "chatgpt_share_extract":
-            from source.adapters.chatgpt_share_extractor import extract_share
-            return extract_share(
-                params.get("url", ""),
-                max_messages=params.get("max_messages", 100),
-                save=bool(params.get("save", False)),
-            )
         if tool == "knowledge_route":
             return knowledge_route(params.get("task", ""))
         if tool == "knowledge_read":
