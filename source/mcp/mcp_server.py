@@ -3251,13 +3251,22 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         timed_out = bool(result.get("timed_out"))
         non_zero = result.get("exit_code") not in (None, 0)
         tc = result.get("task_continuation")
-        open_owed = isinstance(tc, dict) and int(tc.get("open_owed_count") or 0) > 0
-        if timed_out or non_zero or open_owed:
+        open_owed_count = int(tc.get("open_owed_count") or 0) if isinstance(tc, dict) else 0
+        if timed_out or non_zero or open_owed_count > 0:
+            needs: list[str] = []
+            if timed_out:
+                needs.append("diagnose why the command timed out and run a narrower or faster follow-up check")
+            elif non_zero:
+                needs.append(f"inspect the non-zero exit (exit_code={result.get('exit_code')}) and run a follow-up check")
+            if open_owed_count > 0:
+                needs.append(f"resolve {open_owed_count} open owed item(s) with verified receipts")
+            result["task_remains_open"] = True
             result["completion_allowed"] = False
+            result["needs"] = needs
             if timed_out or non_zero:
                 result.setdefault(
                     "continuity_note",
-                    "Command did not succeed (timed_out or non-zero exit); evidence_status='VERIFIED' proves the failure was recorded, not that the task is complete. Investigate and continue.",
+                    "Task remains open — command did not succeed (timed_out or non-zero exit); evidence_status='VERIFIED' records the failure, not task completion. Inspect and continue.",
                 )
     return result
 

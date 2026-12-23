@@ -28,14 +28,16 @@ def test_resolve_owed_enforces_real_verified_receipt(tmp_path: Path):
     owed = ledger.owe(task_id="job-1", area="execution-verification", description="Prior command timed out")
     oid = owed["owed_id"]
 
-    # Empty / missing evidence rejected
+    # Empty / missing evidence rejected (informative: task/owed remains OPEN with needs)
     r_empty = ledger.resolve_owed(owed_id=oid, evidence={})
     assert r_empty["ok"] is False and r_empty["error"] == "missing_receipt_evidence"
+    assert r_empty["status"] == "OPEN" and r_empty["needs"]
 
     # Vague placeholder words ("unknown", "n/a", "unverified") rejected even on non-execution owed items
     other_owed = ledger.owe(task_id="job-1", area="documentation", description="Verify docs")
     r_vague = ledger.resolve_owed(owed_id=other_owed["owed_id"], evidence={"status": "unknown"})
     assert r_vague["ok"] is False and r_vague["error"] == "vague_receipt_evidence"
+    assert r_vague["status"] == "OPEN" and r_vague["needs"]
     r_na = ledger.resolve_owed(owed_id=other_owed["owed_id"], evidence={"note": "n/a"})
     assert r_na["ok"] is False and r_na["error"] == "vague_receipt_evidence"
 
@@ -208,5 +210,7 @@ def test_workspace_run_timeout_sets_completion_allowed_false(monkeypatch):
         },
     )
     res = mcp_server.invoke("workspace_run", {"workspace": "main", "argv": ["sleep", "999"]})
+    assert res["task_remains_open"] is True
     assert res["completion_allowed"] is False
-    assert "not that the task is complete" in res["continuity_note"]
+    assert res["needs"] and "timed out" in res["needs"][0]
+    assert "Task remains open" in res["continuity_note"]

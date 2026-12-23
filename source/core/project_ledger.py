@@ -426,9 +426,14 @@ class ProjectLedger:
         if not isinstance(evidence, dict) or not evidence:
             return {
                 "ok": False,
-                "status": "NOT WORKING",
+                "status": "OPEN",
+                "task_status": "in_progress",
                 "error": "missing_receipt_evidence",
-                "reason": "Resolving an owed item requires non-empty verification evidence (and a verified execution receipt for execution/contract obligations).",
+                "needs": [
+                    "non-empty verification evidence",
+                    "for execution/contract owed items: execution_id and receipt_sha256 from a passing workspace_run",
+                ],
+                "reason": "Owed item remains open — needs non-empty verification evidence (and a verified execution receipt for execution/contract obligations).",
                 "owed_id": owed_id,
             }
         if not _internal and all(
@@ -437,9 +442,13 @@ class ProjectLedger:
         ):
             return {
                 "ok": False,
-                "status": "NOT WORKING",
+                "status": "OPEN",
+                "task_status": "in_progress",
                 "error": "vague_receipt_evidence",
-                "reason": "Resolving an owed item requires concrete evidence, not placeholder words like 'unknown', 'n/a', or 'unverified'.",
+                "needs": [
+                    "concrete verification evidence describing what passed (not placeholder words like 'unknown', 'n/a', or 'unverified')",
+                ],
+                "reason": "Owed item remains open — needs concrete verification evidence instead of placeholder words.",
                 "owed_id": owed_id,
             }
         now = utc_now()
@@ -455,9 +464,14 @@ class ProjectLedger:
                 if not cited_exec or not cited_sha:
                     return {
                         "ok": False,
-                        "status": "NOT WORKING",
+                        "status": "OPEN",
+                        "task_status": "in_progress",
                         "error": "missing_execution_receipt",
-                        "reason": f"Resolving '{area}' owed items requires both evidence.execution_id and evidence.receipt_sha256.",
+                        "needs": [
+                            "evidence.execution_id (from execution_history.execution_id of a passing workspace_run)",
+                            "evidence.receipt_sha256 (from execution_history.receipt_sha256 of that run)",
+                        ],
+                        "reason": f"Owed item remains open — resolving '{area}' needs both evidence.execution_id and evidence.receipt_sha256.",
                         "owed_id": owed_id,
                         "task_id": row["task_id"],
                     }
@@ -479,9 +493,13 @@ class ProjectLedger:
                 if matched_payload is None:
                     return {
                         "ok": False,
-                        "status": "NOT WORKING",
+                        "status": "OPEN",
+                        "task_status": "in_progress",
                         "error": "unverified_receipt_evidence",
-                        "reason": f"No recorded execution receipt matches execution_id={cited_exec!r} and receipt_sha256={cited_sha!r} for task {row['task_id']!r}.",
+                        "needs": [
+                            f"a passing workspace_run receipt recorded on task {row['task_id']!r} with matching execution_id and receipt_sha256",
+                        ],
+                        "reason": f"Owed item remains open — needs a recorded passing execution receipt on task {row['task_id']!r} (no match for execution_id={cited_exec!r}).",
                         "owed_id": owed_id,
                         "task_id": row["task_id"],
                     }
@@ -489,9 +507,13 @@ class ProjectLedger:
                 if not ok_rec:
                     return {
                         "ok": False,
-                        "status": "NOT WORKING",
+                        "status": "OPEN",
+                        "task_status": "in_progress",
                         "error": "unverified_receipt_evidence",
-                        "reason": rec_reason,
+                        "needs": [
+                            "a new passing workspace_run (exit_code=0, not timed out) with an intact on-disk receipt.json",
+                        ],
+                        "reason": f"Owed item remains open — needs a verified passing receipt ({rec_reason}).",
                         "owed_id": owed_id,
                         "task_id": row["task_id"],
                     }
@@ -527,23 +549,32 @@ class ProjectLedger:
         """
         cleaned_task = str(task_id or "").strip()
         if not cleaned_task:
-            return {"ok": False, "status": "NOT WORKING", "error": "task_id is required"}
+            return {
+                "ok": False,
+                "status": "OPEN",
+                "error": "task_id is required",
+                "needs": ["existing task_id from ledger_record or ledger_status"],
+            }
         normalized_kind = _normalize_evidence_kind(kind)
         if not normalized_kind:
             return {
                 "ok": False,
-                "status": "NOT WORKING",
+                "status": "OPEN",
+                "task_status": "in_progress",
                 "error": "invalid_evidence_kind",
-                "reason": "Evidence kind must be one of: test.evidence, integration.evidence, runtime.evidence.",
+                "needs": ["evidence_kind set to 'test.evidence', 'integration.evidence', or 'runtime.evidence'"],
+                "reason": "Task remains open — evidence_kind needs to be one of: test.evidence, integration.evidence, runtime.evidence.",
                 "task_id": cleaned_task,
             }
         cleaned_summary = str(summary or "").strip()
         if not cleaned_summary or _is_vague_placeholder(cleaned_summary):
             return {
                 "ok": False,
-                "status": "NOT WORKING",
+                "status": "OPEN",
+                "task_status": "in_progress",
                 "error": "vague_receipt_evidence",
-                "reason": "Typed evidence summary must describe the verified check, not a placeholder word.",
+                "needs": ["concrete summary describing what was tested or verified (not a placeholder word)"],
+                "reason": "Task remains open — typed evidence needs a concrete summary instead of a placeholder word.",
                 "task_id": cleaned_task,
             }
         cited_exec = str(execution_id or "").strip()
@@ -551,9 +582,14 @@ class ProjectLedger:
         if not cited_exec or not cited_sha:
             return {
                 "ok": False,
-                "status": "NOT WORKING",
+                "status": "OPEN",
+                "task_status": "in_progress",
                 "error": "missing_execution_receipt",
-                "reason": f"Recording '{normalized_kind}' requires both execution_id and receipt_sha256.",
+                "needs": [
+                    "evidence.execution_id (from execution_history.execution_id)",
+                    "evidence.receipt_sha256 (from execution_history.receipt_sha256)",
+                ],
+                "reason": f"Task remains open — recording '{normalized_kind}' needs both execution_id and receipt_sha256.",
                 "task_id": cleaned_task,
             }
         details_obj = dict(details or {}) if isinstance(details, dict) else {}
@@ -561,7 +597,13 @@ class ProjectLedger:
         with self._lock, self._connect() as db:
             task = db.execute("SELECT task_id, workspace FROM tasks WHERE task_id=?", (cleaned_task,)).fetchone()
             if task is None:
-                return {"ok": False, "status": "NOT WORKING", "error": "task not found", "task_id": cleaned_task}
+                return {
+                    "ok": False,
+                    "status": "OPEN",
+                    "error": "task not found",
+                    "needs": ["create or look up the task_id via ledger_record or ledger_status first"],
+                    "task_id": cleaned_task,
+                }
             matched_payload = None
             for ev_row in db.execute(
                 "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded' ORDER BY rowid DESC",
@@ -580,18 +622,24 @@ class ProjectLedger:
             if matched_payload is None:
                 return {
                     "ok": False,
-                    "status": "NOT WORKING",
+                    "status": "OPEN",
+                    "task_status": "in_progress",
                     "error": "unverified_receipt_evidence",
-                    "reason": f"No recorded execution receipt matches execution_id={cited_exec!r} and receipt_sha256={cited_sha!r} for task {cleaned_task!r}.",
+                    "needs": [
+                        f"a passing workspace_run receipt recorded on task {cleaned_task!r} matching execution_id and receipt_sha256",
+                    ],
+                    "reason": f"Task remains open — needs a recorded passing execution receipt on task {cleaned_task!r} (no match for execution_id={cited_exec!r}).",
                     "task_id": cleaned_task,
                 }
             ok_rec, rec_reason = self._receipt_verified(matched_payload)
             if not ok_rec:
                 return {
                     "ok": False,
-                    "status": "NOT WORKING",
+                    "status": "OPEN",
+                    "task_status": "in_progress",
                     "error": "unverified_receipt_evidence",
-                    "reason": rec_reason,
+                    "needs": ["a passing workspace_run receipt (exit_code=0, not timed out) with intact on-disk receipt.json"],
+                    "reason": f"Task remains open — needs a verified passing receipt ({rec_reason}).",
                     "task_id": cleaned_task,
                 }
             payload = {
@@ -1967,7 +2015,12 @@ class ProjectLedger:
             return {
                 "ok": False,
                 "status": "BLOCKED",
+                "task_status": "in_progress",
                 "error": "open_owed_items_remain",
+                "needs": [
+                    f"resolve {len(open_owed)} open owed item(s) with verified evidence via ledger_owed(action='resolve')",
+                ],
+                "reason": f"Task remains open — {len(open_owed)} open owed item(s) still need verified resolution.",
                 "task_id": cleaned,
                 "open_owed_count": len(open_owed),
                 "owed_items": open_owed,
@@ -1976,16 +2029,20 @@ class ProjectLedger:
             return {
                 "ok": False,
                 "status": "NOT WORKING",
+                "task_status": "in_progress",
                 "error": "missing_execution_receipt",
-                "reason": "No execution receipt is bound to this task",
+                "needs": ["at least one passing workspace_run execution bound to this task_id"],
+                "reason": "Task remains open — needs at least one verified execution receipt bound to this task.",
                 "task_id": cleaned,
             }
         if summary is not None and _is_vague_placeholder(summary):
             return {
                 "ok": False,
-                "status": "NOT WORKING",
+                "status": "OPEN",
+                "task_status": "in_progress",
                 "error": "vague_completion_summary",
-                "reason": "Completion summary cannot be a placeholder word like 'unknown', 'n/a', or 'unverified'.",
+                "needs": ["concrete completion summary describing what was completed and verified (not a placeholder word)"],
+                "reason": "Task remains open — needs a concrete completion summary instead of a placeholder word.",
                 "task_id": cleaned,
             }
         latest = exec_rows[-1]
@@ -1997,17 +2054,21 @@ class ProjectLedger:
             if cited_exec and cited_exec != str(latest.get("execution_id") or "").strip():
                 return {
                     "ok": False,
-                    "status": "NOT WORKING",
+                    "status": "OPEN",
+                    "task_status": "in_progress",
                     "error": "cited_receipt_mismatch",
-                    "reason": f"Cited execution_id {cited_exec!r} does not match latest verified receipt {latest.get('execution_id')!r}.",
+                    "needs": [f"matching latest verified execution_id ({latest.get('execution_id')!r}) and receipt_sha256"],
+                    "reason": f"Task remains open — cited execution_id {cited_exec!r} does not match latest verified receipt {latest.get('execution_id')!r}.",
                     "task_id": cleaned,
                 }
             if cited_sha and cited_sha != str(latest.get("receipt_sha256") or "").strip():
                 return {
                     "ok": False,
-                    "status": "NOT WORKING",
+                    "status": "OPEN",
+                    "task_status": "in_progress",
                     "error": "cited_receipt_mismatch",
-                    "reason": "Cited receipt_sha256 does not match latest verified receipt.",
+                    "needs": [f"matching latest verified receipt_sha256 for {latest.get('execution_id')!r}"],
+                    "reason": "Task remains open — cited receipt_sha256 does not match latest verified receipt.",
                     "task_id": cleaned,
                 }
         ok_receipt, reason = self._receipt_verified(
