@@ -732,17 +732,65 @@ class BirdEyeWindowHost {
     }
   }
 
-  static string RunOracleServiceAction(string verb) {
+  static bool RunBoundedProcess(string fileName, string arguments, int timeoutMs, out int exitCode, out string output) {
+    exitCode = -1;
+    output = "";
     try {
-      var p = Process.Start(new ProcessStartInfo("ssh.exe", "oracle \"sudo systemctl " + verb + " birdeye-mcp.service && systemctl is-active birdeye-mcp.service\"") {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-      });
-      p.WaitForExit(15000);
-      string outTxt = (p.StandardOutput.ReadToEnd() + " " + p.StandardError.ReadToEnd()).Trim();
-      return p.ExitCode == 0 ? ("Oracle MCP " + verb + ": " + outTxt) : ("Oracle MCP " + verb + " failed: " + outTxt);
+      var psi = new ProcessStartInfo(fileName, arguments) {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
+      };
+      using (var p = Process.Start(psi)) {
+        if (p == null) { output = "Failed to start " + fileName; return false; }
+        var sbOut = new System.Text.StringBuilder();
+        var sbErr = new System.Text.StringBuilder();
+        p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) sbOut.AppendLine(e.Data); };
+        p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) sbErr.AppendLine(e.Data); };
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        if (!p.WaitForExit(timeoutMs)) {
+          try { p.Kill(); } catch { }
+          output = fileName + " timed out after " + (timeoutMs / 1000) + "s";
+          return false;
+        }
+        p.WaitForExit();
+        exitCode = p.ExitCode;
+        output = (sbOut.ToString() + " " + sbErr.ToString()).Trim();
+        return true;
+      }
     } catch (Exception ex) {
-      return "SSH error: " + ex.Message;
+      output = ex.Message;
+      return false;
     }
+  }
+
+  static void SafeDispatch(Window w, Action action) {
+    if (w == null || action == null) return;
+    var d = w.Dispatcher;
+    if (d == null || d.HasShutdownStarted || d.HasShutdownFinished) return;
+    try {
+      d.BeginInvoke(new Action(() => {
+        if (!d.HasShutdownStarted && !d.HasShutdownFinished) action();
+      }));
+    } catch { }
+  }
+
+  static string RunOracleServiceAction(string verb) {
+    if (verb != "start" && verb != "restart" && verb != "stop") {
+      return "Rejected invalid service action: " + verb;
+    }
+    int code; string outTxt;
+    bool completed = RunBoundedProcess(
+      "ssh.exe",
+      "oracle \"sudo systemctl " + verb + " birdeye-mcp.service && systemctl is-active birdeye-mcp.service\"",
+      15000,
+      out code,
+      out outTxt
+    );
+    if (!completed) return "SSH error: " + outTxt;
+    return code == 0 ? ("Oracle MCP " + verb + ": " + outTxt) : ("Oracle MCP " + verb + " failed: " + outTxt);
   }
 
   static string ResolveRelayDir() {
@@ -752,28 +800,32 @@ class BirdEyeWindowHost {
   }
 
   static string InstallOrStartRelay() {
-    try {
-      string relayDir = ResolveRelayDir();
-      string script = relayDir != null ? Path.Combine(relayDir, "install_browser_relay.ps1") : null;
-      if (script == null || !File.Exists(script)) return "Mount O: first (browser_relay/install_browser_relay.ps1 not reachable).";
-      var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"") {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-      });
-      p.WaitForExit(15000);
-      return p.ExitCode == 0 ? "Browser Relay started on 127.0.0.1:7726." : ("Relay start failed: " + p.StandardError.ReadToEnd().Trim());
-    } catch (Exception ex) {
-      return "Relay error: " + ex.Message;
-    }
+    string relayDir = ResolveRelayDir();
+    string script = relayDir != null ? Path.Combine(relayDir, "install_browser_relay.ps1") : null;
+    if (script == null || !File.Exists(script)) return "Mount O: first (browser_relay/install_browser_relay.ps1 not reachable).";
+    int code; string outTxt;
+    bool completed = RunBoundedProcess(
+      "powershell.exe",
+      "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"",
+      15000,
+      out code,
+      out outTxt
+    );
+    if (!completed) return "Relay error: " + outTxt;
+    return code == 0 ? "Browser Relay started on 127.0.0.1:7726." : ("Relay start failed: " + outTxt);
   }
 
   static string StopRelay() {
-    try {
-      var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*browser_relay*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\"") {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-      });
-      p.WaitForExit(6000);
-      return "Browser Relay stopped.";
-    } catch (Exception ex) { return "Stop relay error: " + ex.Message; }
+    string relayDir = ResolveRelayDir();
+    string exactScript = relayDir != null ? Path.Combine(relayDir, "server.py") : @"browser_relay\server.py";
+    string escaped = exactScript.Replace("'", "''");
+    string psCmd =
+      "Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | " +
+      "Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf('" + escaped + "', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | " +
+      "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }";
+    int code; string outTxt;
+    bool completed = RunBoundedProcess("powershell.exe", "-NoProfile -Command \"" + psCmd + "\"", 6000, out code, out outTxt);
+    return completed ? "Browser Relay stopped." : ("Stop relay error: " + outTxt);
   }
 
   static void RenderSystemsStrip(WrapPanel wrap, System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, object>> systems) {
@@ -1039,6 +1091,10 @@ class BirdEyeWindowHost {
     w.Closing += delegate(object s, System.ComponentModel.CancelEventArgs e) {
       if (WindowInstance != null) { e.Cancel = true; w.Hide(); }
     };
+    w.Closed += delegate {
+      if (liveTimer != null) liveTimer.Stop();
+      if (WindowInstance == w) WindowInstance = null;
+    };
 
     ((TextBlock)w.FindName("HeaderTitle")).Text = "BirdEye  ·  " + host;
     ((TextBlock)w.FindName("RoleText")).Text = isAdmin ? "ADMIN" : "USER";
@@ -1091,8 +1147,11 @@ class BirdEyeWindowHost {
     var btnAdmin = (Button)w.FindName("BtnAdmin");
 
     var policy = LocalAccessPolicy.Load();
-    policy.paused = getPaused();
-    LocalAccessPolicy.Save(policy);
+    bool actualPaused = getPaused();
+    if (policy.paused != actualPaused) {
+      policy.paused = actualPaused;
+      LocalAccessPolicy.Save(policy);
+    }
 
     string savedUser, savedPass;
     if (LocalAccessPolicy.TryLoadSmbCredentials(out savedUser, out savedPass)) {
@@ -1211,7 +1270,7 @@ class BirdEyeWindowHost {
           ProbeHttp("http://127.0.0.1:9222/json/version", out cdpOk, out cdpMsg);
           if (!cdpOk) cdpMsg = "Not running · port 9222";
 
-          w.Dispatcher.BeginInvoke(new Action(() => {
+          SafeDispatch(w, () => {
             var good = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
             var warm = new SolidColorBrush(Color.FromRgb(0xEF, 0xD3, 0x9E));
             var bad = new SolidColorBrush(Color.FromRgb(0xF5, 0x9A, 0x91));
@@ -1233,7 +1292,7 @@ class BirdEyeWindowHost {
             chromeDetail.Text = cdpMsg;
 
             footer.Text = "Live · " + DateTime.Now.ToString("HH:mm:ss");
-          }));
+          });
         } catch {
         } finally {
           Interlocked.Exchange(ref refreshing, 0);
@@ -1255,7 +1314,7 @@ class BirdEyeWindowHost {
       footer.Text = "Mounting O: as " + u + "...";
       new Thread(() => {
         var r = LocalAccessPolicy.MountDriveO(u, p, true);
-        try { w.Dispatcher.BeginInvoke(new Action(() => { btnMountO.IsEnabled = true; footer.Text = r; refreshAll(); })); } catch { }
+        SafeDispatch(w, () => { btnMountO.IsEnabled = true; footer.Text = r; refreshAll(); });
       }) { IsBackground = true }.Start();
     };
     ((Button)w.FindName("BtnDisconnectO")).Click += delegate {
@@ -1291,12 +1350,10 @@ class BirdEyeWindowHost {
       footer.Text = "Oracle MCP: " + verb + "...";
       new Thread(() => {
         var r = RunOracleServiceAction(verb);
-        try {
-          w.Dispatcher.BeginInvoke(new Action(() => {
-            btnMcpStart.IsEnabled = true; btnMcpRestart.IsEnabled = true; btnMcpStop.IsEnabled = true;
-            footer.Text = r; refreshAll();
-          }));
-        } catch { }
+        SafeDispatch(w, () => {
+          btnMcpStart.IsEnabled = true; btnMcpRestart.IsEnabled = true; btnMcpStop.IsEnabled = true;
+          footer.Text = r; refreshAll();
+        });
       }) { IsBackground = true }.Start();
     };
     btnMcpStart.Click += delegate { runOracle("start"); };
@@ -1310,12 +1367,10 @@ class BirdEyeWindowHost {
       footer.Text = "Starting Browser Relay...";
       new Thread(() => {
         var r = InstallOrStartRelay();
-        try {
-          w.Dispatcher.BeginInvoke(new Action(() => {
-            btnRelayInstall.IsEnabled = true; btnRelayStop.IsEnabled = true;
-            footer.Text = r; refreshAll();
-          }));
-        } catch { }
+        SafeDispatch(w, () => {
+          btnRelayInstall.IsEnabled = true; btnRelayStop.IsEnabled = true;
+          footer.Text = r; refreshAll();
+        });
       }) { IsBackground = true }.Start();
     };
     ((Button)w.FindName("BtnRelayExt")).Click += delegate {
@@ -1333,6 +1388,10 @@ class BirdEyeWindowHost {
     };
 
     Action<string> runSshd = (verb) => {
+      if (verb != "Start" && verb != "Restart" && verb != "Stop") {
+        footer.Text = "Rejected invalid sshd action.";
+        return;
+      }
       try {
         Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"" + verb + "-Service sshd\"") { Verb = "runas", UseShellExecute = true });
         footer.Text = "Requested sshd " + verb + " (Admin).";
