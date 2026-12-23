@@ -450,7 +450,7 @@ class BirdEyeWindowHost {
             </Grid.ColumnDefinitions>
             <StackPanel Orientation='Horizontal'>
               <TextBlock Text='Allow System-Level Access' FontWeight='Medium' VerticalAlignment='Center'/>
-              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='OFF (Recommended): Workspace Only. Turn ON only when you explicitly grant agents desktop, browser, or full-machine access.'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='OFF (Recommended): Terminal &amp; file commands are restricted to your approved Workspace folders. Browser and screen interaction remain governed by their own display/read-only controls. Turn ON for unrestricted machine-wide paths.'/>
             </StackPanel>
             <CheckBox x:Name='ChkSystemAccess' Grid.Column='1' Style='{StaticResource PillToggle}'/>
           </Grid>

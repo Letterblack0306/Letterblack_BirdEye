@@ -95,9 +95,9 @@ def test_workspace_only_enforces_approved_paths_and_permissions(tmp_path, monkey
     deny_ro, ctx_ro = check_ws(str(approved_ro))
     assert deny_ro is None and ctx_ro["permission"] == "read_only" and ctx_ro["lbe_enabled"] is False
 
-    # Desktop/Browser system actions denied, status allowed
+    # Desktop/Browser UI interaction remains allowed under its own boundaries even in Workspace-Only mode
     deny_sys, summary = check_sys(is_status=False)
-    assert deny_sys is not None and deny_sys["state"] == "WORKSPACE_ONLY"
+    assert deny_sys is None
     assert summary["system_access"] is False and summary["allowed_paths_count"] == 2
     assert check_sys(is_status=True)[0] is None
 

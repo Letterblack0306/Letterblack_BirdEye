@@ -253,6 +253,13 @@ def _check_local_workspace_policy(target_path):
     return None, {"policy": _pol, "permission": _matched_perm, "lbe_enabled": _matched_lbe}
 
 def _check_local_system_policy(is_status=False):
+    """Enforce machine-level pause/corrupt guards for desktop & browser interaction.
+
+    Workspace-Only mode (system_access=False) scopes terminal/filesystem workspace
+    operations to user-approved folders; it must NOT blanket-block browser,
+    screen-capture, or UI interaction tools, which remain governed by their own
+    session/display/read-only/CDP boundaries.
+    """
     _pol = _load_local_access_policy()
     if _pol is None:
         return None, None
@@ -264,15 +271,28 @@ def _check_local_system_policy(is_status=False):
     if is_status:
         return None, _summary
     if _pol.get("_corrupt"):
-        return {"ok": False, "state": "DENIED", "error": "local-access-policy.json is unreadable; open BirdEye App to repair", "authority": {"decision": "DENY"}}, _summary
-    if _pol.get("paused"):
-        return {"ok": False, "state": "PAUSED", "error": "Paused by local user in BirdEye App", "authority": {"decision": "DENY"}}, _summary
-    if not _pol.get("system_access"):
+        _msg = "local-access-policy.json is unreadable; open the BirdEye App to repair it."
         return {
+            "reason": _msg,
+            "still_allowed": ["Status checks"],
+            "next_action": {"tool": "birdeye_status", "arguments": {}},
             "ok": False,
-            "state": "WORKSPACE_ONLY",
-            "error": "System-Level Access is OFF (Workspace-Only mode). Enable 'Allow System-Level Access' in the BirdEye Desktop App.",
-            "authority": {"decision": "DENY"},
+            "status": "DENIED",
+            "state": "DENIED",
+            "error": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
+        }, _summary
+    if _pol.get("paused"):
+        _msg = "All agent actions on this machine are paused by the local user in the BirdEye App."
+        return {
+            "reason": _msg,
+            "still_allowed": ["Status checks until the user resumes agents in the BirdEye App"],
+            "next_action": {"tool": "birdeye_status", "arguments": {}},
+            "ok": False,
+            "status": "DENIED",
+            "state": "PAUSED",
+            "error": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
         }, _summary
     return None, _summary
 '''
