@@ -2839,8 +2839,8 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             surface = _resolve_rc_surface(params)
             inner = {k: v for k, v in params.items() if k != "surface"}
             if surface == "both":
-                browser_res = _contract_invoke("browser_action", {**inner, "action": "status"})
-                desktop_res = _contract_invoke("desktop_action", {**inner, "action": "status"})
+                browser_res = _contract_invoke("remote_control", {**inner, "surface": "browser", "action": "status"})
+                desktop_res = _contract_invoke("remote_control", {**inner, "surface": "desktop", "action": "status"})
                 ok = bool(
                     (isinstance(browser_res, dict) and browser_res.get("ok"))
                     or (isinstance(desktop_res, dict) and desktop_res.get("ok"))
