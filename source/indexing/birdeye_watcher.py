@@ -421,7 +421,7 @@ class _IndexHandler(FileSystemEventHandler):
             result = project_pending_changes(domain)
             if result.get("ok") is not True:
                 print(f"[eye] query projection reported failure for {virtual}: {result.get('error', 'unknown')}", file=sys.stderr, flush=True)
-        except (OSError, RuntimeError, ValueError, ImportError) as exc:
+        except (OSError, RuntimeError, ValueError, ImportError, sqlite3.Error) as exc:
             print(f"[eye] query projection failed for {virtual}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     def on_created(self, event) -> None:

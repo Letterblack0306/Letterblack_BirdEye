@@ -13,8 +13,8 @@ from typing import Any
 
 
 def project_ledger_state_dir(config_path: Path) -> Path:
-    """The ledger has one owner; receipt/journal storage may be elsewhere."""
-    override = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT")
+    """The ledger has one owner; honor BIRDEYE_LOCAL_STATE_ROOT then BIRDEYE_STATE_ROOT."""
+    override = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT")
     if override:
         return Path(override)
     config_dir = config_path.resolve().parent

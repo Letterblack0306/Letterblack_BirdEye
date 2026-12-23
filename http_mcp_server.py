@@ -354,6 +354,8 @@ def build_app():
                 "ok": True,
                 "server": SERVER_NAME,
                 "schema_version": "1",
+                "loaded_git_head": getattr(bird, "_LOADED_GIT_HEAD", None),
+                "loaded_at": getattr(bird, "_LOADED_AT", None),
                 "transport": "streamable-http",
                 "mcp_path": MCP_PATH,
                 "tool_count": len(_tool_names()),

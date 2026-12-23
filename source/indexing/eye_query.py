@@ -119,6 +119,10 @@ def initialize_vector_query(conn: sqlite3.Connection) -> None:
     if has_all_tables and has_all_triggers:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(embeddings)").fetchall()}
         if "session_context" in cols:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_embeddings_ns_source_path "
+                "ON embeddings(namespace, source_path)"
+            )
             return
 
     conn.executescript(
@@ -1021,7 +1025,14 @@ def _terms(text):
     return set(re.findall(r"\w+", text.casefold()))
 
 
-def _insert_memory_record(query_conn: sqlite3.Connection, record: dict[str, Any], source_id: str, source_path: str) -> int:
+def _insert_memory_record(
+    query_conn: sqlite3.Connection,
+    record: dict[str, Any],
+    source_id: str,
+    source_path: str,
+    *,
+    existing_hashes: dict[tuple[str, str], str] | None = None,
+) -> int:
     if not isinstance(record, dict):
         raise ValueError("Invalid Memory record")
     if record.get("is_reasoning") or record.get("role") in ("reasoning", "system", "developer"):
@@ -1032,6 +1043,8 @@ def _insert_memory_record(query_conn: sqlite3.Connection, record: dict[str, Any]
         raise ValueError("Memory records require conversation_id, node_id and text")
     clean_text = _LOCAL_EXTRACTOR_NS["redact_and_clip"](text) if "[REDACTED]" not in text and len(text) > 2400 else _LOCAL_EXTRACTOR_NS["redact_and_clip"](text, limit=max(len(text), 2400))
     digest = hashlib.sha256(clean_text.encode()).hexdigest()
+    if existing_hashes is not None and existing_hashes.get((str(cid), str(nid))) == digest:
+        return 0
     sctx = record.get("session_context")
     sctx_json = json.dumps(sctx, ensure_ascii=False) if isinstance(sctx, dict) else None
     extra_ctx = " ".join(
@@ -1333,12 +1346,31 @@ def _apply_incremental_memory_changes(
             replayed += 1
             continue
         if target.is_file() and target in _LOCAL_EXTRACTOR_NS["_eligible_files_under"](target):
-            query_conn.execute(
-                "DELETE FROM embeddings WHERE namespace='memory' AND source_path=?",
-                (str(target),),
-            )
+            target_str = str(target)
+            existing = {
+                (str(r[0]), str(r[1])): str(r[2] or "")
+                for r in query_conn.execute(
+                    "SELECT conversation_id, node_id, content_hash FROM embeddings "
+                    "WHERE namespace='memory' AND source_path=?",
+                    (target_str,),
+                ).fetchall()
+            }
+            seen: set[tuple[str, str]] = set()
             for rec in _memory_records(target, info["meta"]):
-                _insert_memory_record(query_conn, rec, sid, str(target))
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("is_reasoning") or rec.get("role") in ("reasoning", "system", "developer"):
+                    continue
+                cid, nid = rec.get("conversation_id"), rec.get("node_id")
+                if cid and nid:
+                    seen.add((str(cid), str(nid)))
+                _insert_memory_record(query_conn, rec, sid, target_str, existing_hashes=existing)
+            stale = set(existing.keys()) - seen
+            if stale:
+                query_conn.executemany(
+                    "DELETE FROM embeddings WHERE namespace='memory' AND conversation_id=? AND node_id=?",
+                    list(stale),
+                )
             replayed += 1
 
     n_docs = query_conn.execute("SELECT COUNT(*) FROM embeddings WHERE namespace='memory'").fetchone()[0]

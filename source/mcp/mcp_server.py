@@ -89,6 +89,26 @@ MEMORY_QUERY_INDEX = EYE_DATABASE_DIR / "eye_memory_query_01.db"
 SKILLS_QUERY_INDEX = EYE_DATABASE_DIR / "eye_skills_query_01.db"
 SKILLS_ROOT = _root_from_config("skills")
 _INITIAL_SKILLS_ROOT = SKILLS_ROOT
+_LOADED_AT: str = datetime.now(timezone.utc).isoformat()
+
+
+def _detect_loaded_git_head() -> str | None:
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(BIRDEYE_DIR), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
+_LOADED_GIT_HEAD: str | None = _detect_loaded_git_head()
 _RUNTIME_REFRESH_LOCK = threading.Lock()
 _RUNTIME_REFRESH_HOOKS: list[Any] = []
 
@@ -3483,6 +3503,8 @@ def birdeye_status() -> dict[str, Any]:
                 "indexing_status": "DEGRADED",
                 "service": "letterblack-birdeye",
                 "authority": "oracle",
+                "loaded_git_head": _LOADED_GIT_HEAD,
+                "loaded_at": _LOADED_AT,
                 "domains": domain_states,
             }
         return {
@@ -3492,6 +3514,8 @@ def birdeye_status() -> dict[str, Any]:
             "indexing_status": "READY",
             "service": "letterblack-birdeye",
             "authority": "oracle",
+            "loaded_git_head": _LOADED_GIT_HEAD,
+            "loaded_at": _LOADED_AT,
             "domains": domain_states,
         }
     except (GovernanceError, FileNotFoundError, OSError, ValueError) as exc:
