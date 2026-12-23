@@ -69,22 +69,29 @@ def _launch_automation_chrome():
         return False, None, "Google Chrome executable not found on this host."
     port = parsed_ep.port or 9222
     profile = _automation_profile()
-    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(
-        [
-            chrome,
-            f"--remote-debugging-port={port}",
-            f"--user-data-dir={profile}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "about:blank",
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=flags,
+    cmd_line = (
+        f'"{chrome}" --remote-debugging-port={port} '
+        f'--user-data-dir="{profile}" --no-first-run --no-default-browser-check about:blank'
+    )
+    # Spawn via Win32_Process.Create so Chrome survives Windows OpenSSH Job Object cleanup.
+    b64_cmd = base64.b64encode(cmd_line.encode("utf-8")).decode("ascii")
+    ps = (
+        f"$c = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64_cmd}')); "
+        "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $c } | Out-Null"
+    )
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps],
+        capture_output=True,
+        timeout=8,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         shell=False,
     )
+    if res.returncode != 0:
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        subprocess.Popen(
+            [chrome, f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "about:blank"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, shell=False,
+        )
     deadline = time.time() + 6.0
     while time.time() < deadline:
         ok, info = _probe_cdp()
