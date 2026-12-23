@@ -16,7 +16,7 @@ _LOOP_REGISTRY = LoopRegistry(LOOP_REGISTRY_PATH)
 _LOOP_TOOLS = [
     {
         "name": "loop_register",
-        "description": "Register or replace a ChatGPT command-loop endpoint. Thread routing state is separate from BirdEye indexed file/SHA records.",
+        "description": "Use when registering or replacing a ChatGPT command-loop routing endpoint (separate from BirdEye workspace file/SHA stores). Fallback: use loop_list to inspect existing loops first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -36,7 +36,7 @@ _LOOP_TOOLS = [
     },
     {
         "name": "loop_get",
-        "description": "Read one registered ChatGPT loop endpoint.",
+        "description": "Use when reading one registered ChatGPT loop endpoint by loop_id. Fallback: if LOOP_NOT_FOUND, use loop_list to discover active IDs.",
         "inputSchema": {
             "type": "object",
             "properties": {"loop_id": {"type": "string"}},
@@ -45,7 +45,7 @@ _LOOP_TOOLS = [
     },
     {
         "name": "loop_list",
-        "description": "List registered ChatGPT loop endpoints, optionally filtered by status.",
+        "description": "Use when listing registered ChatGPT loop endpoints, optionally filtered by status. Fallback: use birdeye_status if the registry is unreachable.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -56,7 +56,7 @@ _LOOP_TOOLS = [
     },
     {
         "name": "loop_update",
-        "description": "Update routing/runtime state for an existing ChatGPT loop. Does not create or modify BirdEye file hashes.",
+        "description": "Use when updating routing or runtime cursor fields on an existing ChatGPT loop. Fallback: if LOOP_NOT_FOUND, use loop_list or loop_register.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -75,7 +75,7 @@ _LOOP_TOOLS = [
     },
     {
         "name": "loop_remove",
-        "description": "Remove one registered ChatGPT loop endpoint.",
+        "description": "Use when deleting an obsolete ChatGPT loop endpoint by loop_id. Fallback: use loop_list to confirm the exact loop_id first.",
         "inputSchema": {
             "type": "object",
             "properties": {"loop_id": {"type": "string"}},

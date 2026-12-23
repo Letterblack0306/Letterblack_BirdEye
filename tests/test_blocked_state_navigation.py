@@ -85,15 +85,12 @@ def test_instructions_and_main_tool_descriptions():
         "sequence or permission grant. Only enforced policy determines authorization."
     )
     assert bird.BIRDEYE_MCP_INSTRUCTIONS.startswith(expected_top)
-    main_tools = {
-        "birdeye_search", "birdeye_inspect", "birdeye_roots", "birdeye_status",
-        "memory_recall", "memory_search", "skills", "lbe", "ledger_status",
-        "workspace_identity", "revision_status", "workspace_run",
-        "workspace_run_sequence", "workspace_command_history", "remote_control",
-    }
-    by_name = {t["name"]: t["description"] for t in bird._TOOL_DEFINITIONS}
-    for name in main_tools:
-        desc = by_name[name]
+    from source.mcp import loop_mcp_server as loops
+    all_tools = list(bird._TOOL_DEFINITIONS) + [t for t in loops._LOOP_TOOLS if t["name"].startswith("loop_")]
+    assert len(all_tools) >= 46
+    for tool in all_tools:
+        name = tool["name"]
+        desc = tool["description"]
         assert desc.startswith("Use when "), f"{name} description must start with 'Use when ': {desc}"
         assert "Fallback:" in desc, f"{name} description must name a fallback tool: {desc}"
 

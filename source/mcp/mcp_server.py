@@ -321,7 +321,7 @@ except ImportError:
 
 _KNOWLEDGE_ROUTE_SCHEMA = {
     "name": "knowledge_route",
-    "description": "Classify a task by failure class and route to documents in a user-configured local knowledge root.",
+    "description": "Use when routing a failure class to relevant documents in a configured local knowledge root. Fallback: use birdeye_search or workspace_run directly.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -333,7 +333,7 @@ _KNOWLEDGE_ROUTE_SCHEMA = {
 
 _KNOWLEDGE_READ_SCHEMA = {
     "name": "knowledge_read",
-    "description": "Read one document by canonical path, confined to a user-configured local knowledge root.",
+    "description": "Use when reading a canonical document inside a configured local knowledge root. Fallback: if not found, use birdeye_inspect or workspace_run.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -389,7 +389,7 @@ _BIRDEYE_STATUS_SCHEMA = {
 
 _EYES_REBUILD_SCHEMA = {
     "name": "eyes_rebuild",
-    "description": "Deterministically rebuild one disposable EYES query projection from canonical EYES data/source only.",
+    "description": "Use when rebuilding a lagging or degraded disposable EYES query projection from canonical data. Fallback: continue live work with workspace_run or birdeye_inspect while rebuilding.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -401,7 +401,7 @@ _EYES_REBUILD_SCHEMA = {
 
 _EYES_RETIREMENT_SCHEMA = {
     "name": "eyes_retirement",
-    "description": "Report or activate the mechanically gated legacy workspace.db retirement switch.",
+    "description": "Use when inspecting or activating the mechanically gated legacy workspace.db retirement switch. Fallback: use birdeye_status to check domain health first.",
     "inputSchema": {
         "type": "object",
         "properties": {"activate": {"type": "boolean"}},
@@ -469,7 +469,7 @@ _SKILLS_SCHEMA = {
 
 _MEMORY_TIMELINE_SCHEMA = {
     "name": "memory_timeline",
-    "description": "Return the chronological canonical message timeline for a historical conversation through BirdEye.",
+    "description": "Use when reading the chronological message timeline of a historical conversation by conversation_id. Fallback: use memory_search or memory_recall to find the conversation_id first.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -482,7 +482,7 @@ _MEMORY_TIMELINE_SCHEMA = {
 
 _MEMORY_CONVERSATION_SCHEMA = {
     "name": "memory_conversation",
-    "description": "Return a full canonical historical conversation and its derived memory through BirdEye.",
+    "description": "Use when retrieving a complete historical conversation and its derived memory by conversation_id. Fallback: use memory_timeline for a compact view or memory_search to find IDs.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -495,7 +495,7 @@ _MEMORY_CONVERSATION_SCHEMA = {
 
 _MEMORY_MESSAGE_SCHEMA = {
     "name": "memory_message",
-    "description": "Return one canonical historical message, attachments, derived memory, and provenance through BirdEye.",
+    "description": "Use when inspecting one specific historical message, attachments, and provenance by conversation_id and node_id. Fallback: use memory_timeline to locate the node_id.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -508,7 +508,7 @@ _MEMORY_MESSAGE_SCHEMA = {
 
 _MEMORY_RELATED_SCHEMA = {
     "name": "memory_related",
-    "description": "Return related historical messages and derived memories for a conversation or message seed through BirdEye.",
+    "description": "Use when finding historical messages and memories related to a known conversation_id or node_id. Fallback: use memory_search with keywords.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -522,7 +522,7 @@ _MEMORY_RELATED_SCHEMA = {
 
 _MEMORY_SOURCES_SCHEMA = {
     "name": "memory_sources",
-    "description": "Resolve historical or derived Memory provenance through BirdEye without changing source records.",
+    "description": "Use when tracing source provenance for a historical or derived Memory record without mutating sources. Fallback: use memory_recall or birdeye_status.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -584,7 +584,7 @@ _LEDGER_STATUS_SCHEMA = {
 
 _LEDGER_RECORD_SCHEMA = {
     "name": "ledger_record",
-    "description": "Record a governed BirdEye task or update its intent, requirements and evidence in the local project ledger.",
+    "description": "Use when creating or updating a tracked job's intent, requirements, and evidence in the project ledger. Fallback: use ledger_status to inspect existing task_ids first.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -602,7 +602,7 @@ _LEDGER_RECORD_SCHEMA = {
 
 _LEDGER_OWED_SCHEMA = {
     "name": "ledger_owed",
-    "description": "Open or resolve a local owed-item ledger entry required for evidence publication.",
+    "description": "Use when opening or resolving an owed-item obligation tied to a tracked ledger task. Fallback: use ledger_status to list open owed items.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -619,7 +619,7 @@ _LEDGER_OWED_SCHEMA = {
 
 _PUBLICATION_GATE_SCHEMA = {
     "name": "publication_gate",
-    "description": "Evaluate whether verified evidence may be published to an external target.",
+    "description": "Use when checking whether verified task or target evidence satisfies publication readiness (pass evidence.task_id for task-scoped checks). Fallback: use ledger_status to inspect blocking obligations.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -632,7 +632,7 @@ _PUBLICATION_GATE_SCHEMA = {
 
 _LEDGER_COMPLETE_SCHEMA = {
     "name": "ledger_complete",
-    "description": "Verify bound execution receipts and resolved obligations, close the ledger task, and record a publication gate receipt.",
+    "description": "Use when closing a tracked ledger task after verifying bound execution receipts and resolved obligations. Fallback: if completion is rejected, check ledger_status for unmet items.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -775,7 +775,7 @@ _PROJECT_MAPPING_RELPATH = "project-engineering/projects/workspace/local-project
 
 _LOCAL_PROJECTS_SCHEMA = {
     "name": "local_projects",
-    "description": "Resolve project IDs from an optional mapping file under a configured local knowledge root; active paths come only from registered BirdEye workspace roots.",
+    "description": "Use when resolving project IDs from an optional mapping file under a configured knowledge root (active paths come from registered workspace roots). Fallback: use birdeye_roots or workspace_identity.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -849,7 +849,7 @@ def local_projects(project: str | None = None) -> dict[str, Any]:
 
 _BIRDEYE_VERIFY_HASH_SCHEMA = {
     "name": "birdeye_verify_hash",
-    "description": "Read-only live SHA-256 verification for one configured physical file. Hashes the complete file without the indexing size cutoff and does not mutate EYES generations or journals.",
+    "description": "Use when verifying the live full-file SHA-256 of one configured physical file without indexing size cutoffs or mutations. Fallback: use workspace_run for ad-hoc hashing.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -866,7 +866,7 @@ from source.adapters.linear_gateway import SCHEMAS as _LINEAR_SCHEMAS, NAMES as 
 
 _IMAGE_GENERATE_SCHEMA = {
     "name": "image_generate",
-    "description": "Generate an image using a configured OpenAI or Gemini image provider and save verified PNG bytes locally.",
+    "description": "Use when generating an image via a configured OpenAI or Gemini provider and saving verified PNG bytes locally. Fallback: if provider keys are unavailable, report the missing configuration.",
     "inputSchema": {"type": "object", "properties": {
         "prompt": {"type": "string"},
         "provider": {"type": "string", "enum": ["auto", "openai", "gemini"], "default": "auto"},
@@ -879,7 +879,7 @@ _IMAGE_GENERATE_SCHEMA = {
 
 _IMAGE_DELIVER_SCHEMA = {
     "name": "image_deliver",
-    "description": "Persist binary PNG/JPEG/WebP from an existing local file or Base64 payload, with SHA-256 verification.",
+    "description": "Use when saving verified PNG/JPEG/WebP bytes from a local file or Base64 payload with SHA-256 integrity checking. Fallback: use workspace_run to inspect destination paths.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -928,12 +928,12 @@ _TOOL_DEFINITIONS = [
     _WORKSPACE_COMMAND_HISTORY_SCHEMA,
     _REVISION_STATUS_SCHEMA,
     _LOCAL_PROJECTS_SCHEMA,
-    {"name": "llm_status", "description": "Check the independent FreeLLMAPI service status (optional; does not affect BirdEye availability).",
+    {"name": "llm_status", "description": "Use when checking the independent FreeLLMAPI service status (optional; does not affect BirdEye availability). Fallback: continue BirdEye work normally if FreeLLMAPI is offline.",
      "inputSchema": {"type": "object", "properties": {}, "required": []}},
-    {"name": "llm_models", "description": "List model IDs available through the independent FreeLLMAPI service.",
+    {"name": "llm_models", "description": "Use when listing model IDs available from the independent FreeLLMAPI service. Fallback: use llm_status to verify whether FreeLLMAPI is running.",
      "inputSchema": {"type": "object", "properties": {
          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "required": []}},
-    {"name": "llm_generate", "description": "Generate short text through the independent FreeLLMAPI service.",
+    {"name": "llm_generate", "description": "Use when generating short text through the independent FreeLLMAPI service. Fallback: use llm_status if generation fails; BirdEye tools remain unaffected.",
      "inputSchema": {"type": "object", "properties": {
          "prompt": {"type": "string"}, "model": {"type": "string", "default": "auto"},
          "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4096}},
