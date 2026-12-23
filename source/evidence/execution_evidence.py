@@ -27,13 +27,41 @@ from pathlib import Path
 from typing import Any, Sequence
 
 _MAX_UNTRACKED_FILES = 500
-_MAX_UNTRACKED_FILE_BYTES = 1_000_000
+_MAX_UNTRACKED_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB per-file streaming cap
+_MAX_TOTAL_HASH_BYTES = 64 * 1024 * 1024      # 64 MiB total streaming budget per capture
+_HASH_CHUNK_BYTES = 65_536
 _UNTRACKED_BUDGET_SECONDS = 5.0
 _MAX_RECEIPT_PATHS = 100  # display cap only; hashes and diffs use the full sets
 
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _hash_file_streaming(
+    file_path: Path,
+    *,
+    max_bytes: int,
+    deadline: float | None = None,
+) -> tuple[str, int]:
+    """Stream-hash a regular file in bounded chunks without loading it into memory."""
+    size = file_path.stat().st_size
+    if size > max_bytes:
+        return "TOO_LARGE", 0
+    digest = hashlib.sha256()
+    total = 0
+    with file_path.open("rb") as handle:
+        while True:
+            if deadline is not None and time.monotonic() > deadline:
+                return "NOT_CAPTURED", total
+            chunk = handle.read(_HASH_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return "TOO_LARGE", total
+            digest.update(chunk)
+    return digest.hexdigest(), total
 
 
 def _sha256_text(text: str) -> str:
@@ -109,8 +137,23 @@ def is_git_repository(root: Path) -> bool:
 
 
 def _changed_paths(root: Path) -> list[str]:
-    out = _required_git(root, "status", "--porcelain")
-    return [line[3:].strip().strip('"') for line in out.splitlines() if len(line) >= 4]
+    out = _required_git(root, "status", "--porcelain", "-uall", "-z")
+    entries = out.split("\0")
+    paths: list[str] = []
+    idx = 0
+    while idx < len(entries):
+        entry = entries[idx]
+        idx += 1
+        if len(entry) < 4:
+            continue
+        status = entry[:2]
+        path = entry[3:]
+        if path:
+            paths.append(path)
+        # In porcelain -z, renames/copies emit a second NUL-terminated original path.
+        if ("R" in status or "C" in status) and idx < len(entries):
+            idx += 1
+    return paths
 
 
 def capture_diff_state(root: Path) -> dict[str, Any]:
@@ -138,20 +181,17 @@ def _capture_diff_state(root: Path) -> dict[str, Any]:
 
     untracked: list[dict[str, str]] = []
     truncated = False
-    # Stream the listing so a huge untracked set (e.g. a home-directory repo)
-    # cannot stall capture: stop at the file cap or the wall-clock budget.
+    # Stream the NUL-delimited listing so Unicode filenames are lossless and a huge
+    # untracked set (e.g. a home-directory repo) cannot stall capture.
     deadline = time.monotonic() + _UNTRACKED_BUDGET_SECONDS
     proc = None
     try:
         proc = subprocess.Popen(
-            ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard"],
+            ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"],
             cwd=str(root),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             shell=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -160,14 +200,28 @@ def _capture_diff_state(root: Path) -> dict[str, Any]:
         killer = threading.Timer(_UNTRACKED_BUDGET_SECONDS, _kill_tree, args=(proc,))
         killer.daemon = True
         killer.start()
-        for raw in proc.stdout:  # type: ignore[union-attr]
-            path = raw.strip()
-            if not path:
-                continue
+        pending = b""
+        while True:
+            chunk = proc.stdout.read(8192)  # type: ignore[union-attr]
+            if not chunk:
+                break
+            pending += chunk
+            parts = pending.split(b"\0")
+            pending = parts.pop()
+            for raw_entry in parts:
+                if not raw_entry:
+                    continue
+                if len(lines) >= _MAX_UNTRACKED_FILES or time.monotonic() > deadline:
+                    truncated = True
+                    break
+                lines.append(raw_entry.decode("utf-8", errors="surrogateescape"))
+            if truncated:
+                break
+        if pending and not truncated:
             if len(lines) >= _MAX_UNTRACKED_FILES or time.monotonic() > deadline:
                 truncated = True
-                break
-            lines.append(path)
+            else:
+                lines.append(pending.decode("utf-8", errors="surrogateescape"))
         killer.cancel()
         if proc.poll() is None:
             proc.wait(timeout=5)
@@ -186,34 +240,54 @@ def _capture_diff_state(root: Path) -> dict[str, Any]:
                 pass
             if proc.stdout:
                 proc.stdout.close()
+    hash_budget = _MAX_TOTAL_HASH_BYTES
+    hash_deadline = time.monotonic() + _UNTRACKED_BUDGET_SECONDS
+    untracked_hash_cache: dict[str, str] = {}
     for path in lines:
         file_path = root / path
         try:
-            if file_path.stat().st_size > _MAX_UNTRACKED_FILE_BYTES:
-                untracked.append({"path": path, "sha256": "TOO_LARGE"})
-                continue
-            untracked.append({"path": path, "sha256": _sha256(file_path.read_bytes())})
+            cap = min(hash_budget, _MAX_UNTRACKED_FILE_BYTES)
+            digest, consumed = _hash_file_streaming(
+                file_path,
+                max_bytes=cap,
+                deadline=hash_deadline,
+            )
+            hash_budget = max(0, hash_budget - consumed)
+            untracked.append({"path": path, "sha256": digest})
+            untracked_hash_cache[path] = digest
         except OSError:
             untracked.append({"path": path, "sha256": "UNREADABLE"})
-    incomplete = truncated or any(item["sha256"] in {"UNREADABLE", "TOO_LARGE"} for item in untracked)
+            untracked_hash_cache[path] = "UNREADABLE"
+    incomplete = truncated or any(
+        item["sha256"] in {"UNREADABLE", "TOO_LARGE", "NOT_CAPTURED"}
+        for item in untracked
+    )
     # Observe dirty regular files without following symlinks or escaping the root.
     dirty_hashes = {}
     paths = _required_git(root, "diff", "--name-only", "-z", "HEAD").split("\0")
     paths = sorted(set(filter(None, paths)) | {item["path"] for item in untracked})
-    budget = 16 * 1024 * 1024
+    budget = _MAX_TOTAL_HASH_BYTES
+    root_resolved = root.resolve()
     for rel in paths[:_MAX_UNTRACKED_FILES]:
         path = root / rel
         try:
-            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            if path.is_symlink() or not path.resolve().is_relative_to(root_resolved):
                 dirty_hashes[rel] = "UNSUPPORTED_PATH"
             elif not path.exists():
                 dirty_hashes[rel] = "ABSENT"
-            elif not path.is_file() or path.stat().st_size > min(budget, _MAX_UNTRACKED_FILE_BYTES):
+            elif not path.is_file():
                 dirty_hashes[rel] = "NOT_CAPTURED"
+            elif rel in untracked_hash_cache and untracked_hash_cache[rel] not in {"TOO_LARGE", "NOT_CAPTURED"}:
+                dirty_hashes[rel] = untracked_hash_cache[rel]
             else:
-                data = path.read_bytes()
-                budget -= len(data)
-                dirty_hashes[rel] = _sha256(data)
+                cap = min(budget, _MAX_UNTRACKED_FILE_BYTES)
+                digest, consumed = _hash_file_streaming(
+                    path,
+                    max_bytes=cap,
+                    deadline=hash_deadline,
+                )
+                budget = max(0, budget - consumed)
+                dirty_hashes[rel] = "NOT_CAPTURED" if digest == "TOO_LARGE" else digest
         except OSError:
             dirty_hashes[rel] = "UNREADABLE"
     canonical = {

@@ -182,18 +182,18 @@ def refresh_live_runtime(
 
 
 BIRDEYE_MCP_INSTRUCTIONS = (
-    "For troubleshooting or find-the-problem tasks: (1) inspect the live target with workspace_run, read-only commands first; (2) search memory and past history; (3) check logs and reports; (4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs.\n"
-    "A blocked route is not a finished task. Read the reason and next_action in the response, then continue.\n"
+    "For troubleshooting, live inspection, history, logs and reports are available evidence sources. Select and sequence them according to the problem; use proportionate checks.\n"
+    "Response reasons describe observed conditions. next_action is recovery guidance, not a mandatory sequence or permission grant. Only enforced policy determines authorization.\n"
     "BirdEye is an independent local MCP gateway for workspace evidence, capabilities, governed execution, and user-configured Memory, Skills, and knowledge roots. Reused LBE functionality is embedded as BirdEye-owned capability; BirdEye does not require the separate original LBE or Brew product at runtime.\n"
     "At task entry, recover the original user objective, acceptance requirements, applicable active rules, relevant prior decisions, corrections, already verified progress and known failures from existing evidence. Discover actual available capabilities and resolve target identity before consequential decisions. Retrieve progressively; do not require exhaustive lookup or a fixed preflight. Distinguish requirements, constraints, assumptions and implementation choices. Trace causes, dependencies and consequences before selecting a repair.\n"
-    "At task entry, understand the user's objective and discover BirdEye's available tools. Outside the troubleshooting order above, the agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output neither allows an operation nor proves task completion.\n"
+    "At task entry, understand the user's objective and discover BirdEye's available tools. The agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output neither allows an operation nor proves task completion.\n"
     "Use the appropriate BirdEye tool for local files, repositories, workspaces, history, and commands instead of asking the user to provide information BirdEye can access. Supply the resolved registered workspace ID, an allowed local absolute path, or explicitly configured machine-qualified target as appropriate; never guess a workspace, impose unnecessary registration, or switch machines after a remote failure.\n"
-    "Policy is enforced by the tool itself: authorization means only the decision field returned by the tool (ALLOW or DENY with a reason). ALLOW means proceed. DENY ends that route - read its reason and adapt to the next available route that fits. Do not guess permission or treat a missing DENY as a block; stop only when every suitable route returns a real DENY with a receipt. Tool availability and workspace registration alone do not grant permission; do not create approval, ledger, or preflight prerequisites that the active contract does not require.\n"
+    "Policy is enforced by the tool itself: authorization means only the decision field returned by the tool (ALLOW or DENY with a reason). ALLOW means proceed. DENY ends that route - read its reason and adapt to the next available route that fits. Do not guess permission or treat a missing DENY as a block; Stop when the requested outcome is verified or a genuine unresolved boundary prevents further relevant work. Tool availability and workspace registration alone do not grant permission; do not create approval, ledger, or preflight prerequisites that the active contract does not require.\n"
     "Use evidence proportionate to the task. Prefer current source and fresh runtime observations over historical memory or stale indexes. Select and run relevant checks; independently verify the actual effect and report remaining uncertainty. Exit code 0, a receipt, or an inspection PASS alone does not establish completion.\n"
     "Use the existing task ledger and receipts for multi-step outcome-bearing tasks: retain the original objective, stable task_id and required effects; reuse the ID across execution and recovery. An unbound command is execution tracking only, never a user-outcome acceptance. A partial result, failure or missing verification is a reason to continue applicable work, not a reason to end the user task. Recover using current evidence and the next available route that fits, verify the actual requested effects, and only then claim completion. If stopping is genuinely necessary, distinguish the exact external boundary from recoverable work; preserve the remaining objective for continuation. No ledger or preflight prerequisite is imposed on ordinary operations. For publishing, honor the applicable publication gate.\n"
     "Do not substitute a plan, audit, proposed steps, successful dispatch or status update for requested implementation. A missing capability or failed lookup is not proof that the task is impossible. Recover the existing task ID and verified state after interruption; investigate the actual failure, adapt to another available route that fits, and continue independent work. Before stopping, compare the observed result with the original objective and check that no relevant recoverable work remains. Respect genuine denials; never bypass permission, fabricate evidence or self-approve a required owner decision. For task-specific publication readiness supply evidence.task_id to publication_gate; workspace or global readiness is not task acceptance.\n"
     "Use Memory or resolve/fetch a skill when relevant to the task. Respect an existing skill lock when one applies. Recover from failures using observed evidence and avoid repeating an unchanged failed approach. Keep changes scoped, preserve unrelated work, and leave the workspace coherent.\n"
-    "Blocked is a navigable state, not a dead end (a DENY remains final for that route; adapt to another permitted route). When an index is degraded, a workspace is unassigned, or a route is denied: (1) inspect the live target with workspace_run (read-only commands first) and safe inspection (workspace_identity, revision_status, birdeye_inspect, birdeye_roots, lbe); (2) search memory and past history (memory_recall, memory_search); (3) check logs, command history, receipts, and reports (workspace_command_history, ledger_status); (4) plan, then use the permitted tools the plan needs or escalate if authorization is required."
+    "A degraded index, unresolved workspace, execution failure and policy DENY are distinct conditions. Available recovery evidence includes workspace inspection, memory, history, logs and receipts. Choose relevant permitted operations; never bypass an actual DENY."
 )
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
@@ -3144,8 +3144,9 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         isinstance(result, dict)
         and result.get("ok") is False
         and "next_action" not in result
+        and not (isinstance(result.get("authority"), dict) and result["authority"].get("decision") == "ALLOW")
     ):
-        msg = str(result.get("message") or result.get("reason") or result.get("error") or "Tool request blocked")
+        msg = str(result.get("message") or result.get("reason") or result.get("error") or "Tool operation unsuccessful")
         err_name = str(result.get("error") or "")
         fake_exc: Exception = (
             FileNotFoundError(msg)
@@ -3436,11 +3437,11 @@ def _blocked_response(
         )
     elif isinstance(exc, ValueError):
         status = "FAILED"
-        still_allowed = "read-only inspection and status checks"
+        still_allowed = "No additional authorization restriction established by this failure; applicable policy remains in effect"
         next_action = {"tool": "birdeye_status", "arguments": {}}
     else:
         status = "NOT WORKING"
-        still_allowed = "read-only inspection and status checks"
+        still_allowed = "No additional authorization restriction established by this failure; applicable policy remains in effect"
         next_action = {"tool": "birdeye_status", "arguments": {}}
 
     return {

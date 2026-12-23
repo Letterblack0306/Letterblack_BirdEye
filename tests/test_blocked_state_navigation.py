@@ -74,10 +74,10 @@ def test_denied_git_branch_delete_points_to_branch_list():
 
 def test_instructions_and_main_tool_descriptions():
     expected_top = (
-        "For troubleshooting or find-the-problem tasks: (1) inspect the live target with workspace_run, "
-        "read-only commands first; (2) search memory and past history; (3) check logs and reports; "
-        "(4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs.\n"
-        "A blocked route is not a finished task. Read the reason and next_action in the response, then continue."
+        "For troubleshooting, live inspection, history, logs and reports are available evidence sources. "
+        "Select and sequence them according to the problem; use proportionate checks.\n"
+        "Response reasons describe observed conditions. next_action is recovery guidance, not a mandatory "
+        "sequence or permission grant. Only enforced policy determines authorization."
     )
     assert bird.BIRDEYE_MCP_INSTRUCTIONS.startswith(expected_top)
     main_tools = {
@@ -91,6 +91,23 @@ def test_instructions_and_main_tool_descriptions():
         desc = by_name[name]
         assert desc.startswith("Use when "), f"{name} description must start with 'Use when ': {desc}"
         assert "Fallback:" in desc, f"{name} description must name a fallback tool: {desc}"
+
+
+def test_authorized_failed_execution_not_wrapped_as_blocked(monkeypatch):
+    def fake_dispatch(tool, params):
+        return {
+            "ok": False,
+            "exit_code": 1,
+            "authority": {"decision": "ALLOW"},
+            "stderr": "command exited 1",
+        }
+
+    monkeypatch.setattr(bird, "_contract_invoke", fake_dispatch)
+    res = bird.invoke("workspace_run", {"workspace": "main", "argv": ["git", "status"]})
+    assert res["ok"] is False
+    assert res["authority"]["decision"] == "ALLOW"
+    assert res.get("reason") != "Tool request blocked"
+    assert "next_action" not in res
 
 
 def test_workspace_command_history_includes_ok_true():

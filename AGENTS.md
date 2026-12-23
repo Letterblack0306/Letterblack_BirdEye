@@ -1,61 +1,3 @@
-<!-- cspell:ignore birdeye -->
-#   GPT–BirdEye Pre-Execution Agreement
-
-REVIEW ONLY • Version 0.2 • 7 November 2026 • NOT IMPLEMENTED / NOT ACTIVE
-
-Purpose: Review-only draft for GPT-specific policy conditions evaluated by the gateway's ALLOW / DENY decision before GPT-initiated BirdEye actions, without changing Cline, Codex, or other agents.
-
-1. Scope and identity
-
-This agreement applies only to requests authenticated as the dedicated GPT principal. The gateway must verify that principal cryptographically on each request. A client-provided name, prompt, header, or claimed agent identity is not sufficient. Other agents retain their existing independent policies.
-
-2. Session agreement check (proposed, inactive)
-
-Before any BirdEye tool invocation, GPT must retrieve the current agreement version and digest from an authoritative, protected source, read it, and explicitly acknowledge the exact version and digest for the current authenticated session. Missing, outdated, or mismatched acknowledgment means DENY.
-
-3. Permission boundaries
-
-Read-only discovery and inspection may proceed only where permitted by the server-side GPT policy. File writes, configuration changes, process control, remote execution, browser interaction that changes state, credential access, and destructive operations are evaluated by the tool's ALLOW / DENY decision. Protected files, secrets, security-policy changes, and irreversible deletion require an explicit owner permission grant.
-
-4. Binding and enforcement
-
-PROPOSED ENFORCEMENT (NOT IMPLEMENTED): BirdEye must verify a dedicated GPT principal and check each requested tool/action, target, scope, agreement version, and required approval before dispatch. The gateway—not GPT’s written acknowledgment—must decide ALLOW or DENY. All tool and downstream execution paths must share the same policy enforcement point; alternate endpoints and direct execution paths must not bypass it.
-
-5. Evidence and receipts
-
-For each request, record authenticated principal, agreement version/digest, decision, target, operation intent, required approval reference (if any), execution outcome, and receipt ID. Sensitive tokens and secrets must not appear in receipts.
-
-6. Failure behavior
-
-If identity, agreement retrieval, acknowledgment, policy evaluation, or receipt generation cannot be verified, deny the protected action. Report the precise reason. Never silently downgrade to another agent identity or a less restrictive endpoint.
-
-7. Acceptance tests before activation
-
-REVIEW TEST PLAN (NOT EXECUTED): (a) authenticated GPT + valid agreement + permitted read -> ALLOW; (b) GPT without agreement acknowledgment -> DENY; (c) GPT with invalid/stale digest -> DENY; (d) GPT unauthorized write -> DENY; (e) spoofed GPT identity -> DENY; (f) bypass attempts through both private and HTTPS routes -> DENY; (g) Cline/Codex retain their existing behavior; (h) each decision produces a correlated receipt and effect evidence.
-
-8. Implementation status
-
-REVIEW ONLY: This document specifies proposed behavior. No GPT identity, acknowledgment validator, gateway policy interceptor, endpoint isolation, or acceptance test has been installed or verified. A statement of acceptance by GPT is not a security control. Existing agent permissions remain unchanged.
-
-9. Proposed enforcement architecture (review only)
-
-Identity binding: use a dedicated authenticated GPT principal with credentials distinct from Cline/Codex. Do not trust client-supplied agent names or self-declared acceptance.
-
-Policy binding: store the agreement and machine-readable action policy in a protected, versioned source. Require an acknowledgment bound to principal, session, and agreement digest; reject stale versions.
-
-Gateway decision: perform authentication and evaluate the ALLOW / DENY decision before every tool dispatch, including nested execution, browser actions, and machine routing. Default DENY when checks fail.
-
-Non-bypass: validate all exposed transport routes and ensure no fallback or direct tool route grants GPT broader rights.
-
-Audit: log the policy version, principal, operation, target, decision, approval reference where applicable, and actual execution receipt without logging secrets.
-
-Isolation: Cline, Codex, and other agents must not inherit GPT policy or lose their existing permissions.
-
-10. Adoption
-
-Do not deploy, modify gateway security configuration, issue credentials, or activate this policy from this review document. Owner review and an explicit owner permission grant for the final security changes are required before implementation. Activation requires demonstrated ALLOW and DENY tests and receipts.
-
-
 # BirdEye MCP agent operating instructions
 
 1. Recover the original intent
@@ -78,7 +20,6 @@ Do not deploy, modify gateway security configuration, issue credentials, or acti
 - Use Project Memory for owner decisions and planning authority; indexed agent sessions and session logs for working history; current source, Git and runtime for implementation truth; registered intent, test reports and execution receipts for accountability and verification.
 - Retrieve proportionately: provide compact task-relevant orientation first, then retrieve original records only where they materially affect a decision. Keep machine, workspace, task and authority provenance distinct.
 - GPT-Knowledge is retired: do not use it as a retrieval source, fallback, registry, or runtime dependency. Preserve prior references only as historical provenance.
-- The GPT-specific agreement above is explicitly review-only and not implemented enforcement. Do not treat its proposed conditions as active policy or ALLOW / DENY rules.
 
 ## 2. Establish the actual problem
 
