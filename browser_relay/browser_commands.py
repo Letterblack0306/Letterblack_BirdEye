@@ -1,10 +1,23 @@
 """Durable general-browser commands on the existing BirdEye relay."""
-import hashlib, json, secrets, sqlite3, threading, time
+import hashlib, json, os, secrets, sqlite3, threading, time
 from pathlib import Path
 ACTIONS = ["tabs","open","navigate","snapshot","click","type","press","select","scroll","screenshot","back","forward","reload","close"]
+
+
+def _default_commands_db() -> Path:
+    override = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT")
+    if override:
+        return Path(override) / "browser-commands.sqlite3"
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            return Path(local_app) / "BirdEye" / "browser-commands.sqlite3"
+    return Path(__file__).parent.parent / "state" / "browser-commands.sqlite3"
+
+
 class BrowserCommands:
     def __init__(self, path=None):
-        self.path = Path(path or Path(__file__).parent.parent / "state" / "browser-commands.sqlite3")
+        self.path = Path(path) if path else _default_commands_db()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.client = None

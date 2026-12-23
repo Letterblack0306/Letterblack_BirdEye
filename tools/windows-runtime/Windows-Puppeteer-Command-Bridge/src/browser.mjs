@@ -73,7 +73,18 @@ try {
     })));
     console.log(JSON.stringify({ connected: true, endpoint, tabs: rows }, null, 2));
   } else if (inputs.includes(action) || action === 'snapshot' || action === 'screenshot' || action === 'goto') {
-    const index = Number(getArg('--index', '0'));
+    const rawIndex = getArg('--index');
+    let index = rawIndex !== undefined ? Number(rawIndex) : -1;
+    if (index < 0) {
+      for (let i = pages.length - 1; i >= 0; i--) {
+        const u = pages[i].url() || '';
+        if (u.startsWith('http://') || u.startsWith('https://')) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 0) index = 0;
+    }
     const page = pages[index];
     if (!page) throw new Error(`No tab at index ${index}. Run the tabs command first.`);
 
