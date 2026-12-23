@@ -132,8 +132,12 @@ class BirdEyeWindowHost {
                 <Setter TargetName='bd' Property='Background' Value='#242428'/>
                 <Setter TargetName='bd' Property='BorderBrush' Value='#43434A'/>
               </Trigger>
+              <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#B58335'/>
+                <Setter TargetName='bd' Property='BorderThickness' Value='2'/>
+              </Trigger>
               <Trigger Property='IsEnabled' Value='False'>
-                <Setter Property='Opacity' Value='0.4'/>
+                <Setter Property='Opacity' Value='0.45'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -197,6 +201,9 @@ class BirdEyeWindowHost {
               <Trigger Property='IsMouseOver' Value='True'>
                 <Setter Property='Foreground' Value='#ECECEE'/>
               </Trigger>
+              <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#B58335'/>
+              </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -250,6 +257,9 @@ class BirdEyeWindowHost {
                 <Setter TargetName='knob' Property='Fill' Value='#A7D4A5'/>
                 <Setter TargetName='knob' Property='HorizontalAlignment' Value='Right'/>
                 <Setter TargetName='knob' Property='Margin' Value='0,0,3,0'/>
+              </Trigger>
+              <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='track' Property='BorderBrush' Value='#B58335'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -705,10 +715,17 @@ class BirdEyeWindowHost {
     }
   }
 
+  static string ResolveRelayDir() {
+    if (Directory.Exists(@"O:\current\browser_relay")) return @"O:\current\browser_relay";
+    if (Directory.Exists(@"\\10.78.0.1\Birdeye_MCP\current\browser_relay")) return @"\\10.78.0.1\Birdeye_MCP\current\browser_relay";
+    return null;
+  }
+
   static string InstallOrStartRelay() {
     try {
-      string script = @"O:\current\browser_relay\install_browser_relay.ps1";
-      if (!File.Exists(script)) return "Mount O: first (missing browser_relay/install_browser_relay.ps1).";
+      string relayDir = ResolveRelayDir();
+      string script = relayDir != null ? Path.Combine(relayDir, "install_browser_relay.ps1") : null;
+      if (script == null || !File.Exists(script)) return "Mount O: first (browser_relay/install_browser_relay.ps1 not reachable).";
       var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"") {
         UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
       });
@@ -971,6 +988,10 @@ class BirdEyeWindowHost {
     cmbSmbUser.SelectedIndex = matchedIdx >= 0 ? matchedIdx : 0;
 
     btnAdmin.IsEnabled = !isAdmin;
+    if (isAdmin) {
+      btnAdmin.Content = "Running as Administrator";
+      btnAdmin.ToolTip = "BirdEye is already running with administrator privileges.";
+    }
     chkSystemAccess.IsChecked = policy.system_access;
     chkPauseAll.IsChecked = policy.paused;
     chkIsolate.IsChecked = getIsolate();
@@ -1077,14 +1098,16 @@ class BirdEyeWindowHost {
     liveTimer.Tick += delegate { if (w.IsVisible) refreshAll(); };
     liveTimer.Start();
 
-    ((Button)w.FindName("BtnMountO")).Click += delegate {
+    var btnMountO = (Button)w.FindName("BtnMountO");
+    btnMountO.Click += delegate {
       var ci = cmbSmbUser.SelectedItem as ComboBoxItem;
       string u = ci != null ? Convert.ToString(ci.Content) : "main";
       string p = txtSmbKey.Password;
+      btnMountO.IsEnabled = false;
       footer.Text = "Mounting O: as " + u + "...";
       new Thread(() => {
         var r = LocalAccessPolicy.MountDriveO(u, p, true);
-        try { w.Dispatcher.BeginInvoke(new Action(() => { footer.Text = r; refreshAll(); })); } catch { }
+        try { w.Dispatcher.BeginInvoke(new Action(() => { btnMountO.IsEnabled = true; footer.Text = r; refreshAll(); })); } catch { }
       }) { IsBackground = true }.Start();
     };
     ((Button)w.FindName("BtnDisconnectO")).Click += delegate {
@@ -1116,33 +1139,55 @@ class BirdEyeWindowHost {
       footer.Text = policy.paused ? "All agents paused locally." : "Agents resumed.";
     };
 
+    var btnMcpStart = (Button)w.FindName("BtnMcpStart");
+    var btnMcpRestart = (Button)w.FindName("BtnMcpRestart");
+    var btnMcpStop = (Button)w.FindName("BtnMcpStop");
     Action<string> runOracle = (verb) => {
+      if (verb == "stop") {
+        var ans = MessageBox.Show(w, "Stop birdeye-mcp.service on Oracle?\n\nThis disconnects all connected agents until started again.", "Confirm Stop Oracle MCP", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (ans != MessageBoxResult.Yes) return;
+      }
+      btnMcpStart.IsEnabled = false; btnMcpRestart.IsEnabled = false; btnMcpStop.IsEnabled = false;
       footer.Text = "Oracle MCP: " + verb + "...";
       new Thread(() => {
         var r = RunOracleServiceAction(verb);
-        try { w.Dispatcher.BeginInvoke(new Action(() => { footer.Text = r; refreshAll(); })); } catch { }
+        try {
+          w.Dispatcher.BeginInvoke(new Action(() => {
+            btnMcpStart.IsEnabled = true; btnMcpRestart.IsEnabled = true; btnMcpStop.IsEnabled = true;
+            footer.Text = r; refreshAll();
+          }));
+        } catch { }
       }) { IsBackground = true }.Start();
     };
-    ((Button)w.FindName("BtnMcpStart")).Click += delegate { runOracle("start"); };
-    ((Button)w.FindName("BtnMcpRestart")).Click += delegate { runOracle("restart"); };
-    ((Button)w.FindName("BtnMcpStop")).Click += delegate { runOracle("stop"); };
+    btnMcpStart.Click += delegate { runOracle("start"); };
+    btnMcpRestart.Click += delegate { runOracle("restart"); };
+    btnMcpStop.Click += delegate { runOracle("stop"); };
 
-    ((Button)w.FindName("BtnRelayInstall")).Click += delegate {
+    var btnRelayInstall = (Button)w.FindName("BtnRelayInstall");
+    var btnRelayStop = (Button)w.FindName("BtnRelayStop");
+    btnRelayInstall.Click += delegate {
+      btnRelayInstall.IsEnabled = false; btnRelayStop.IsEnabled = false;
       footer.Text = "Starting Browser Relay...";
       new Thread(() => {
         var r = InstallOrStartRelay();
-        try { w.Dispatcher.BeginInvoke(new Action(() => { footer.Text = r; refreshAll(); })); } catch { }
+        try {
+          w.Dispatcher.BeginInvoke(new Action(() => {
+            btnRelayInstall.IsEnabled = true; btnRelayStop.IsEnabled = true;
+            footer.Text = r; refreshAll();
+          }));
+        } catch { }
       }) { IsBackground = true }.Start();
     };
     ((Button)w.FindName("BtnRelayExt")).Click += delegate {
-      string ext = @"O:\current\browser_relay\extension";
+      string relayDir = ResolveRelayDir();
+      string ext = relayDir != null ? Path.Combine(relayDir, "extension") : @"O:\current\browser_relay\extension";
       try {
         Clipboard.SetText(ext);
         if (Directory.Exists(ext)) Process.Start(new ProcessStartInfo("explorer.exe", ext) { UseShellExecute = true });
-        footer.Text = "Extension folder opened & path copied for chrome://extensions.";
+        footer.Text = Directory.Exists(ext) ? "Extension folder opened & path copied for chrome://extensions." : "Mount O: first to access browser_relay\\extension.";
       } catch (Exception ex) { footer.Text = ex.Message; }
     };
-    ((Button)w.FindName("BtnRelayStop")).Click += delegate {
+    btnRelayStop.Click += delegate {
       footer.Text = StopRelay();
       refreshAll();
     };
