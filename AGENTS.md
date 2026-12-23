@@ -23,6 +23,8 @@
 
 ## 2. Establish the actual problem
 
+- Prefer the Command Runner (`workspace_run`) as the primary tool for reading files, finding and searching code, running tests, implementing changes, and verifying pass/fail outcomes directly against the live workspace.
+
 - Inspect authoritative source, live runtime, existing capabilities, dependencies and execution evidence.
     
 - Trace the cause and consequences of the observed failure before selecting a solution.
