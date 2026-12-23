@@ -929,12 +929,12 @@ _TOOL_DEFINITIONS = [
     _WORKSPACE_COMMAND_HISTORY_SCHEMA,
     _REVISION_STATUS_SCHEMA,
     _LOCAL_PROJECTS_SCHEMA,
-    {"name": "llm_status", "description": "Check the BirdEye managed FreeLLMAPI gateway.",
+    {"name": "llm_status", "description": "Check the independent FreeLLMAPI service status (optional; does not affect BirdEye availability).",
      "inputSchema": {"type": "object", "properties": {}, "required": []}},
-    {"name": "llm_models", "description": "List model IDs available through FreeLLMAPI.",
+    {"name": "llm_models", "description": "List model IDs available through the independent FreeLLMAPI service.",
      "inputSchema": {"type": "object", "properties": {
          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "required": []}},
-    {"name": "llm_generate", "description": "Generate short text through the managed FreeLLMAPI router.",
+    {"name": "llm_generate", "description": "Generate short text through the independent FreeLLMAPI service.",
      "inputSchema": {"type": "object", "properties": {
          "prompt": {"type": "string"}, "model": {"type": "string", "default": "auto"},
          "max_tokens": {"type": "integer", "minimum": 1, "maximum": 4096}},

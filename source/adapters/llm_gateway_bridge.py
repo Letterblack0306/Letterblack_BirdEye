@@ -37,7 +37,7 @@ def _registered_port() -> int:
 
 
 PORT = _registered_port()
-UPSTREAM = f"http://127.0.0.1:{PORT}"
+UPSTREAM = os.environ.get("FREELMAPI_URL", f"http://127.0.0.1:{PORT}").rstrip("/")
 LOG_DIR = Path(__file__).resolve().parents[2] / "state" / "llm_gateway"
 _HOP_HEADERS = {
     "connection", "content-length", "host", "keep-alive", "proxy-authenticate",
@@ -202,13 +202,34 @@ def _unified_key() -> str:
 
 
 def invoke_tool(name: str, params: dict) -> dict:
-    """Small MCP surface over the existing FreeLLMAPI routing owner."""
+    """Small MCP surface over the independent FreeLLMAPI service (optional; never affects BirdEye health)."""
     try:
-        with httpx.Client(timeout=60) as client:
+        with httpx.Client(timeout=httpx.Timeout(connect=3.0, read=60.0, write=10.0, pool=5.0)) as client:
             if name == "llm_status":
-                response = client.get(f"{UPSTREAM}/api/ping")
-                return {"ok": response.status_code == 200,
-                        "gateway": "freellmapi", "status_code": response.status_code}
+                try:
+                    response = client.get(f"{UPSTREAM}/api/ping")
+                except httpx.RequestError:
+                    return {
+                        "ok": True,
+                        "gateway": "freellmapi",
+                        "independent_service": True,
+                        "available": False,
+                        "state": "UNAVAILABLE",
+                        "birdeye_affected": False,
+                        "upstream": UPSTREAM,
+                        "reason": "FreeLLMAPI service is stopped or not installed on this host.",
+                    }
+                online = response.status_code == 200
+                return {
+                    "ok": True,
+                    "gateway": "freellmapi",
+                    "independent_service": True,
+                    "available": online,
+                    "state": "ONLINE" if online else "DEGRADED",
+                    "birdeye_affected": False,
+                    "upstream": UPSTREAM,
+                    "status_code": response.status_code,
+                }
 
             headers = {"Authorization": f"Bearer {_unified_key()}"}
             if name == "llm_models":
@@ -248,6 +269,26 @@ def invoke_tool(name: str, params: dict) -> dict:
         raise ValueError(f"unknown LLM tool: {name}")
     except (httpx.HTTPError, sqlite3.Error, RuntimeError, ValueError) as exc:
         if isinstance(exc, httpx.HTTPStatusError):
-            return {"ok": False, "error": "gateway_http_error",
-                    "status_code": exc.response.status_code}
-        return {"ok": False, "error": type(exc).__name__, "message": str(exc)}
+            return {
+                "ok": False,
+                "error": "gateway_http_error",
+                "independent_service": True,
+                "birdeye_affected": False,
+                "status_code": exc.response.status_code,
+            }
+        if isinstance(exc, httpx.RequestError):
+            return {
+                "ok": False,
+                "error": "FreeLLMAPIUnavailable",
+                "independent_service": True,
+                "birdeye_affected": False,
+                "upstream": UPSTREAM,
+                "message": "FreeLLMAPI service is stopped or not installed on this host.",
+            }
+        return {
+            "ok": False,
+            "error": type(exc).__name__,
+            "independent_service": True,
+            "birdeye_affected": False,
+            "message": str(exc),
+        }

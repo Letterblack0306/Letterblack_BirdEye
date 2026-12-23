@@ -484,7 +484,6 @@ async def run() -> None:
         ) from exc
 
     watcher = None
-    gateway = llm_gateway_bridge.ManagedGateway()
     process_lease = bird._McpProcessLease()
     listener = socket.socket(socket.AF_INET6 if host == "::1" else socket.AF_INET)
     endpoint = process_lease.path.with_name("http_endpoint.json")
@@ -571,18 +570,6 @@ async def run() -> None:
                 flush=True,
             )
 
-        try:
-            if gateway is not None:
-                gateway.start()
-            if gateway is not None and not await gateway.wait_ready():
-                print(
-                    "[birdeye-http] FreeLLMAPI did not become ready",
-                    file=sys.stderr,
-                    flush=True,
-                )
-        except (OSError, RuntimeError) as exc:
-            print(f"[birdeye-http] FreeLLMAPI unavailable: {exc}", file=sys.stderr, flush=True)
-
         app = build_app()
         address = "[::1]" if host == "::1" else host
         url = f"http://{address}:{port}{MCP_PATH}"
@@ -609,8 +596,6 @@ async def run() -> None:
             os.environ.pop("BIRDEYE_HTTP_PORT", None)
         else:
             os.environ["BIRDEYE_HTTP_PORT"] = previous_port
-        if gateway is not None:
-            gateway.stop()
         if refresh_registered:
             bird.unregister_runtime_refresh_hook(_refresh_watcher)
         bird.stop_watcher(watcher_state.get("watcher") or watcher)
