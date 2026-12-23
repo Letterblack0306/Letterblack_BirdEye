@@ -75,10 +75,14 @@ static class LocalAccessPolicy {
     }
   }
 
-  public static bool AddPath(LocalPolicyData policy, string folderPath, string permission) {
+  public static bool AddPath(LocalPolicyData policy, string folderPath, string permission, bool saveLocal = true) {
     if (String.IsNullOrWhiteSpace(folderPath)) return false;
-    string full;
-    try { full = Path.GetFullPath(folderPath.Trim()).TrimEnd('\\'); } catch { return false; }
+    string full = folderPath.Trim();
+    if (saveLocal) {
+      try { full = Path.GetFullPath(full).TrimEnd('\\'); } catch { return false; }
+    } else {
+      full = full.Replace('/', '\\').TrimEnd('\\');
+    }
     if (full.Length == 2 && full[1] == ':') full += "\\";
     if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
     var existing = policy.allowed_paths.FirstOrDefault(e =>
@@ -90,36 +94,36 @@ static class LocalAccessPolicy {
     } else {
       policy.allowed_paths.Add(new AllowedWorkspaceEntry { path = full, permission = perm, lbe_enabled = true });
     }
-    Save(policy);
+    if (saveLocal) Save(policy);
     return true;
   }
 
-  public static bool TogglePathLbe(LocalPolicyData policy, string folderPath) {
+  public static bool TogglePathLbe(LocalPolicyData policy, string folderPath, bool saveLocal = true) {
     if (policy.allowed_paths == null) return false;
     var entry = policy.allowed_paths.FirstOrDefault(e =>
       e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
     if (entry == null) return false;
     bool cur = entry.lbe_enabled.HasValue ? entry.lbe_enabled.Value : true;
     entry.lbe_enabled = !cur;
-    Save(policy);
+    if (saveLocal) Save(policy);
     return true;
   }
 
-  public static bool RemovePath(LocalPolicyData policy, string folderPath) {
+  public static bool RemovePath(LocalPolicyData policy, string folderPath, bool saveLocal = true) {
     if (policy.allowed_paths == null) return false;
     int removed = policy.allowed_paths.RemoveAll(e =>
       e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
-    if (removed > 0) Save(policy);
+    if (removed > 0 && saveLocal) Save(policy);
     return removed > 0;
   }
 
-  public static bool TogglePathPermission(LocalPolicyData policy, string folderPath) {
+  public static bool TogglePathPermission(LocalPolicyData policy, string folderPath, bool saveLocal = true) {
     if (policy.allowed_paths == null) return false;
     var entry = policy.allowed_paths.FirstOrDefault(e =>
       e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
     if (entry == null) return false;
     entry.permission = (entry.permission == "write_allowed") ? "read_only" : "write_allowed";
-    Save(policy);
+    if (saveLocal) Save(policy);
     return true;
   }
 
@@ -313,6 +317,111 @@ static class LocalAccessPolicy {
       return "Registered '" + host + "' in BirdEye (LBE governance enabled).";
     } catch (Exception ex) {
       return "Registration failed: " + ex.Message;
+    }
+  }
+
+  static bool IsValidMachineId(string id) {
+    if (String.IsNullOrWhiteSpace(id) || id.Length > 32) return false;
+    foreach (char c in id) {
+      if (!(char.IsLetterOrDigit(c) || c == '-' || c == '_')) return false;
+    }
+    return true;
+  }
+
+  static bool RunOracleBridge(string args, int timeoutMs, out string stdout, out string error) {
+    stdout = "";
+    error = "";
+    try {
+      var psi = new ProcessStartInfo("ssh.exe", "oracle \"/srv/Birdeye_MCP/.venv/bin/python /srv/Birdeye_MCP/current/tools/windows-runtime/BirdEyeDesktop/remote_policy_bridge.py " + args + "\"") {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
+      };
+      using (var p = Process.Start(psi)) {
+        if (p == null) { error = "Failed to start ssh.exe"; return false; }
+        var sbOut = new StringBuilder();
+        var sbErr = new StringBuilder();
+        p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) sbOut.AppendLine(e.Data); };
+        p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) sbErr.AppendLine(e.Data); };
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        if (!p.WaitForExit(timeoutMs)) {
+          try { p.Kill(); } catch { }
+          error = "SSH timed out after " + (timeoutMs / 1000) + "s";
+          return false;
+        }
+        p.WaitForExit();
+        stdout = sbOut.ToString().Trim();
+        string errText = sbErr.ToString().Trim();
+        if (p.ExitCode != 0 && String.IsNullOrEmpty(stdout)) {
+          error = String.IsNullOrEmpty(errText) ? ("ssh exit " + p.ExitCode) : errText;
+          return false;
+        }
+        return true;
+      }
+    } catch (Exception ex) {
+      error = ex.Message;
+      return false;
+    }
+  }
+
+  public static bool LoadRemotePolicy(
+    string machineId,
+    out LocalPolicyData policy,
+    out List<Dictionary<string, string>> drives,
+    out string error
+  ) {
+    policy = null;
+    drives = new List<Dictionary<string, string>>();
+    error = "";
+    if (!IsValidMachineId(machineId)) { error = "Invalid machine id."; return false; }
+    string raw;
+    if (!RunOracleBridge("get " + machineId, 15000, out raw, out error)) return false;
+    try {
+      var obj = Json.Deserialize<Dictionary<string, object>>(raw);
+      if (obj == null || !obj.ContainsKey("ok") || !Convert.ToBoolean(obj["ok"])) {
+        error = (obj != null && obj.ContainsKey("error")) ? Convert.ToString(obj["error"]) : "Remote bridge failed.";
+        return false;
+      }
+      var polRaw = Json.Serialize(obj["policy"]);
+      policy = Json.Deserialize<LocalPolicyData>(polRaw) ?? new LocalPolicyData();
+      if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+      var drvArr = obj.ContainsKey("drives") ? obj["drives"] as System.Collections.ArrayList : null;
+      if (drvArr != null) {
+        foreach (var item in drvArr) {
+          var d = item as Dictionary<string, object>;
+          if (d == null) continue;
+          drives.Add(new Dictionary<string, string> {
+            { "root", Convert.ToString(d.ContainsKey("root") ? d["root"] : "") },
+            { "label", Convert.ToString(d.ContainsKey("label") ? d["label"] : "") }
+          });
+        }
+      }
+      return true;
+    } catch (Exception ex) {
+      error = "Parse error: " + ex.Message;
+      return false;
+    }
+  }
+
+  public static bool SaveRemotePolicy(string machineId, LocalPolicyData policy, out string error) {
+    error = "";
+    if (!IsValidMachineId(machineId)) { error = "Invalid machine id."; return false; }
+    if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+    policy.schema_version = 1;
+    policy.updated_at = DateTime.UtcNow.ToString("o");
+    string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Json.Serialize(policy)));
+    string raw;
+    if (!RunOracleBridge("set " + machineId + " " + b64, 15000, out raw, out error)) return false;
+    try {
+      var obj = Json.Deserialize<Dictionary<string, object>>(raw);
+      if (obj != null && obj.ContainsKey("ok") && Convert.ToBoolean(obj["ok"])) return true;
+      error = (obj != null && obj.ContainsKey("error")) ? Convert.ToString(obj["error"]) : "Remote save failed.";
+      return false;
+    } catch (Exception ex) {
+      error = "Save parse error: " + ex.Message;
+      return false;
     }
   }
 }

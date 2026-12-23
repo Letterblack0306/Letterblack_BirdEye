@@ -248,6 +248,35 @@ class BirdEyeWindowHost {
       </Setter>
     </Style>
 
+    <Style x:Key='FlatTextBox' TargetType='TextBox'>
+      <Setter Property='Background' Value='#141416'/>
+      <Setter Property='Foreground' Value='#ECECEE'/>
+      <Setter Property='CaretBrush' Value='#ECECEE'/>
+      <Setter Property='BorderBrush' Value='#2A2A2E'/>
+      <Setter Property='BorderThickness' Value='1'/>
+      <Setter Property='Height' Value='32'/>
+      <Setter Property='Padding' Value='10,5'/>
+      <Setter Property='VerticalContentAlignment' Value='Center'/>
+      <Setter Property='FontFamily' Value='Consolas'/>
+      <Setter Property='FontSize' Value='12'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='TextBox'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}'
+                    BorderBrush='{TemplateBinding BorderBrush}'
+                    BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6'>
+              <ScrollViewer x:Name='PART_ContentHost' Margin='2,0'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#6C6C73'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key='PillToggle' TargetType='CheckBox'>
       <Setter Property='Cursor' Value='Hand'/>
       <Setter Property='VerticalAlignment' Value='Center'/>
@@ -497,8 +526,8 @@ class BirdEyeWindowHost {
 
           <!-- Local Drives Discovery Strip -->
           <StackPanel Orientation='Horizontal' Margin='0,0,0,8'>
-            <TextBlock Text='LOCAL DRIVES' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
-            <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Click any discovered drive on this machine to browse and add a workspace folder from it.'/>
+            <TextBlock x:Name='DrivesKicker' Text='LOCAL DRIVES' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
+            <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Click any discovered drive to browse locally or prefill a remote machine path.'/>
           </StackPanel>
           <WrapPanel x:Name='DrivesWrap' Margin='0,0,0,12'/>
 
@@ -511,10 +540,22 @@ class BirdEyeWindowHost {
               <ColumnDefinition Width='Auto'/>
             </Grid.ColumnDefinitions>
             <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
-              <TextBlock Text='WORKSPACE PATHS &amp; LBE SCOPE' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
-              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Add or remove local workspace paths that BirdEye agents can access. Toggle Write / Read-Only and LBE On / Off per folder to control where LBE governance and guards take effect.'/>
+              <TextBlock x:Name='PathsKicker' Text='WORKSPACE PATHS &amp; LBE SCOPE' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Select any registered Windows machine above to manage its approved workspace paths, Write/Read-Only permission, and LBE scope.'/>
             </StackPanel>
             <Button x:Name='BtnAddPath' Grid.Column='1' Content='+ Add Path' Style='{StaticResource BtnPrimary}'/>
+          </Grid>
+
+          <!-- Remote Machine Path Input (visible when editing MINI or another remote Windows host) -->
+          <Grid x:Name='RemotePathRow' Visibility='Collapsed' Margin='0,0,0,10'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='8'/>
+              <ColumnDefinition Width='Auto'/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name='TxtRemotePath' Grid.Column='0' Style='{StaticResource FlatTextBox}'
+                     ToolTip='Full folder path on the selected remote machine (e.g. D:\brew_chat_code_bundle_v2)'/>
+            <Button x:Name='BtnAddRemotePath' Grid.Column='2' Content='+ Add Remote Path' Style='{StaticResource BtnPrimary}'/>
           </Grid>
 
           <StackPanel x:Name='PathsList' Margin='0,0,0,12'/>
@@ -834,22 +875,24 @@ class BirdEyeWindowHost {
     return completed ? "Browser Relay stopped." : ("Stop relay error: " + outTxt);
   }
 
-  static void RenderSystemsStrip(WrapPanel wrap, System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, object>> systems) {
+  static void RenderSystemsStrip(
+    WrapPanel wrap,
+    System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, object>> systems,
+    string selectedId = null,
+    Action<string, bool> onSelect = null
+  ) {
     wrap.Children.Clear();
     foreach (var sys in systems) {
       bool reg = Convert.ToBoolean(sys["registered"]);
       bool isCur = Convert.ToBoolean(sys["current"]);
-      string id = Convert.ToString(sys["id"]).ToUpperInvariant();
+      string rawId = Convert.ToString(sys["id"]);
+      string id = rawId.ToUpperInvariant();
       string host = Convert.ToString(sys["hostname"]);
-      var pill = new Border {
-        Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x16)),
-        BorderBrush = new SolidColorBrush(reg ? Color.FromRgb(0x2E, 0x4A, 0x38) : Color.FromRgb(0x52, 0x43, 0x22)),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(6),
-        Padding = new Thickness(9, 4, 9, 4),
-        Margin = new Thickness(0, 0, 8, 6),
-        ToolTip = host + (reg ? " — Registered (LBE governance active)" : " — Unregistered (discovery only, no LBE)")
-      };
+      bool isOracle = String.Equals(rawId, "oracle", StringComparison.OrdinalIgnoreCase);
+      bool isSel = !String.IsNullOrEmpty(selectedId)
+        ? String.Equals(rawId, selectedId, StringComparison.OrdinalIgnoreCase)
+        : isCur;
+
       var sp = new StackPanel { Orientation = Orientation.Horizontal };
       sp.Children.Add(new System.Windows.Shapes.Ellipse {
         Width = 6, Height = 6,
@@ -861,11 +904,38 @@ class BirdEyeWindowHost {
         Text = id + (isCur ? " (this PC)" : "") + (reg ? " · LBE" : " · UNREGISTERED"),
         FontFamily = new FontFamily("Consolas"),
         FontSize = 11,
-        Foreground = new SolidColorBrush(reg ? Color.FromRgb(0xDC, 0xDC, 0xDF) : Color.FromRgb(0xEF, 0xD3, 0x9E)),
+        Foreground = new SolidColorBrush(isSel ? Color.FromRgb(0xFF, 0xFF, 0xFF) : (reg ? Color.FromRgb(0xDC, 0xDC, 0xDF) : Color.FromRgb(0xEF, 0xD3, 0x9E))),
         VerticalAlignment = VerticalAlignment.Center
       });
-      pill.Child = sp;
-      wrap.Children.Add(pill);
+
+      if (!isOracle && onSelect != null) {
+        string capturedId = rawId;
+        bool capturedCur = isCur;
+        var pillBtn = new Button {
+          Content = sp,
+          Background = new SolidColorBrush(isSel ? Color.FromRgb(0x1E, 0x1E, 0x22) : Color.FromRgb(0x14, 0x14, 0x16)),
+          BorderBrush = new SolidColorBrush(isSel ? Color.FromRgb(0xE4, 0xE4, 0xE7) : (reg ? Color.FromRgb(0x2E, 0x4A, 0x38) : Color.FromRgb(0x52, 0x43, 0x22))),
+          BorderThickness = new Thickness(1),
+          Padding = new Thickness(9, 4, 9, 4),
+          Margin = new Thickness(0, 0, 8, 6),
+          Cursor = System.Windows.Input.Cursors.Hand,
+          ToolTip = host + " — Click to manage approved workspace paths on " + id
+        };
+        pillBtn.Click += delegate { onSelect(capturedId, capturedCur); };
+        wrap.Children.Add(pillBtn);
+      } else {
+        var pill = new Border {
+          Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x16)),
+          BorderBrush = new SolidColorBrush(reg ? Color.FromRgb(0x2E, 0x4A, 0x38) : Color.FromRgb(0x52, 0x43, 0x22)),
+          BorderThickness = new Thickness(1),
+          CornerRadius = new CornerRadius(6),
+          Padding = new Thickness(9, 4, 9, 4),
+          Margin = new Thickness(0, 0, 8, 6),
+          ToolTip = host + (reg ? " — Registered (LBE governance active)" : " — Unregistered (discovery only, no LBE)")
+        };
+        pill.Child = sp;
+        wrap.Children.Add(pill);
+      }
     }
   }
 
@@ -891,7 +961,7 @@ class BirdEyeWindowHost {
     }
   }
 
-  static void RenderPathsList(StackPanel container, LocalPolicyData policy, Action onChanged, Action<string> setFooter) {
+  static void RenderPathsList(StackPanel container, LocalPolicyData policy, Action onChanged, Action<string> setFooter, bool saveLocal = true) {
     container.Children.Clear();
     if (policy.allowed_paths == null || policy.allowed_paths.Count == 0) {
       container.Children.Add(new TextBlock {
@@ -938,7 +1008,7 @@ class BirdEyeWindowHost {
       };
       string capturedPath = entry.path;
       lbeBtn.Click += delegate {
-        LocalAccessPolicy.TogglePathLbe(policy, capturedPath);
+        LocalAccessPolicy.TogglePathLbe(policy, capturedPath, saveLocal);
         setFooter("Updated LBE scope: " + capturedPath);
         onChanged();
       };
@@ -959,7 +1029,7 @@ class BirdEyeWindowHost {
         ToolTip = "Click to toggle Read-Only / Write"
       };
       permBtn.Click += delegate {
-        LocalAccessPolicy.TogglePathPermission(policy, capturedPath);
+        LocalAccessPolicy.TogglePathPermission(policy, capturedPath, saveLocal);
         setFooter("Updated permission: " + capturedPath);
         onChanged();
       };
@@ -976,7 +1046,7 @@ class BirdEyeWindowHost {
         ToolTip = "Remove workspace path"
       };
       rmBtn.Click += delegate {
-        LocalAccessPolicy.RemovePath(policy, capturedPath);
+        LocalAccessPolicy.RemovePath(policy, capturedPath, saveLocal);
         setFooter("Removed: " + capturedPath);
         onChanged();
       };
@@ -1145,6 +1215,12 @@ class BirdEyeWindowHost {
     var pathsList = (StackPanel)w.FindName("PathsList");
     var systemsWrap = (WrapPanel)w.FindName("SystemsWrap");
     var drivesWrap = (WrapPanel)w.FindName("DrivesWrap");
+    var drivesKicker = (TextBlock)w.FindName("DrivesKicker");
+    var pathsKicker = (TextBlock)w.FindName("PathsKicker");
+    var btnAddPath = (Button)w.FindName("BtnAddPath");
+    var remotePathRow = (Grid)w.FindName("RemotePathRow");
+    var txtRemotePath = (TextBox)w.FindName("TxtRemotePath");
+    var btnAddRemotePath = (Button)w.FindName("BtnAddRemotePath");
     var btnRegisterHost = (Button)w.FindName("BtnRegisterHost");
     var chkSystemAccess = (CheckBox)w.FindName("ChkSystemAccess");
     var chkPauseAll = (CheckBox)w.FindName("ChkPauseAll");
@@ -1233,31 +1309,141 @@ class BirdEyeWindowHost {
       }
     };
 
+    string selectedSystemId = LocalAccessPolicy.DefaultSmbUsername();
+    bool selectedIsLocal = true;
+    LocalPolicyData remotePolicy = null;
+
+    Action persistActivePolicy = null;
     Action rebuildPaths = null;
+    persistActivePolicy = () => {
+      if (selectedIsLocal) {
+        rebuildPaths();
+        return;
+      }
+      if (remotePolicy == null) return;
+      string targetId = selectedSystemId;
+      var snapshot = remotePolicy;
+      footer.Text = "Saving " + targetId.ToUpperInvariant() + " policy...";
+      rebuildPaths();
+      new Thread(() => {
+        string err;
+        bool ok = LocalAccessPolicy.SaveRemotePolicy(targetId, snapshot, out err);
+        SafeDispatch(w, () => {
+          footer.Text = ok
+            ? ("Saved " + targetId.ToUpperInvariant() + " workspace policy.")
+            : ("Save " + targetId.ToUpperInvariant() + " failed: " + err);
+        });
+      }) { IsBackground = true }.Start();
+    };
+
     rebuildPaths = () => {
-      RenderPathsList(pathsList, policy, () => rebuildPaths(), msg => { footer.Text = msg; });
+      var activePol = selectedIsLocal ? policy : remotePolicy;
+      if (activePol == null) {
+        pathsList.Children.Clear();
+        return;
+      }
+      RenderPathsList(pathsList, activePol, () => persistActivePolicy(), msg => { footer.Text = msg; }, selectedIsLocal);
     };
     rebuildPaths();
 
     Action<string> pickAndAddFolder = (initialDir) => {
+      if (!selectedIsLocal) {
+        if (!String.IsNullOrEmpty(initialDir)) {
+          txtRemotePath.Text = initialDir;
+          txtRemotePath.CaretIndex = txtRemotePath.Text.Length;
+        }
+        txtRemotePath.Focus();
+        return;
+      }
       using (var dlg = new Forms.FolderBrowserDialog()) {
         dlg.Description = "Approve a local workspace folder for BirdEye agents";
         dlg.ShowNewFolderButton = true;
         if (!String.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)) dlg.SelectedPath = initialDir;
         if (dlg.ShowDialog() == Forms.DialogResult.OK && !String.IsNullOrEmpty(dlg.SelectedPath)) {
-          LocalAccessPolicy.AddPath(policy, dlg.SelectedPath, "write_allowed");
+          LocalAccessPolicy.AddPath(policy, dlg.SelectedPath, "write_allowed", true);
           rebuildPaths();
           footer.Text = "Approved: " + dlg.SelectedPath;
         }
       }
     };
 
-    Action refreshWorkspaceDiscovery = () => {
+    Action addRemotePathAction = () => {
+      if (selectedIsLocal || remotePolicy == null) return;
+      string rawPath = (txtRemotePath.Text ?? "").Trim();
+      if (String.IsNullOrEmpty(rawPath)) {
+        footer.Text = "Enter a full folder path on " + selectedSystemId.ToUpperInvariant() + " (e.g. D:\\brew_chat_code_bundle_v2).";
+        return;
+      }
+      LocalAccessPolicy.AddPath(remotePolicy, rawPath, "write_allowed", false);
+      txtRemotePath.Text = "";
+      persistActivePolicy();
+    };
+    btnAddRemotePath.Click += delegate { addRemotePathAction(); };
+    txtRemotePath.KeyDown += delegate(object s, System.Windows.Input.KeyEventArgs e) {
+      if (e.Key == System.Windows.Input.Key.Enter) addRemotePathAction();
+    };
+
+    Action refreshWorkspaceDiscovery = null;
+    Action<string, bool> selectSystem = (sysId, isLocal) => {
+      selectedSystemId = sysId;
+      selectedIsLocal = isLocal;
+      string label = sysId.ToUpperInvariant();
+      drivesKicker.Text = isLocal ? "LOCAL DRIVES" : ("DRIVES · " + label);
+      pathsKicker.Text = isLocal ? "WORKSPACE PATHS & LBE SCOPE" : ("WORKSPACE PATHS & LBE SCOPE · " + label);
+      btnAddPath.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+      remotePathRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+      refreshWorkspaceDiscovery();
+      if (isLocal) {
+        RenderDrivesStrip(drivesWrap, LocalAccessPolicy.DiscoverLocalDrives(), dir => pickAndAddFolder(dir));
+        rebuildPaths();
+        footer.Text = "Managing local workspace paths (" + label + ").";
+      } else {
+        remotePolicy = null;
+        pathsList.Children.Clear();
+        pathsList.Children.Add(new TextBlock {
+          Text = "Loading approved paths from " + label + "...",
+          Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0x8E, 0x93)),
+          FontSize = 12,
+          Margin = new Thickness(2, 6, 2, 6)
+        });
+        drivesWrap.Children.Clear();
+        footer.Text = "Connecting to " + label + " via Oracle SSH...";
+        new Thread(() => {
+          LocalPolicyData loaded;
+          System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, string>> rDrives;
+          string err;
+          bool ok = LocalAccessPolicy.LoadRemotePolicy(sysId, out loaded, out rDrives, out err);
+          SafeDispatch(w, () => {
+            if (!String.Equals(selectedSystemId, sysId, StringComparison.OrdinalIgnoreCase)) return;
+            if (!ok) {
+              pathsList.Children.Clear();
+              pathsList.Children.Add(new TextBlock {
+                Text = "Could not load " + label + ": " + err,
+                Foreground = BrushBad,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(2, 6, 2, 6)
+              });
+              footer.Text = label + " load failed: " + err;
+              return;
+            }
+            remotePolicy = loaded;
+            RenderDrivesStrip(drivesWrap, rDrives, dir => pickAndAddFolder(dir));
+            rebuildPaths();
+            footer.Text = "Loaded " + loaded.allowed_paths.Count + " path(s) from " + label + " (" + (loaded.system_access ? "System Access" : "Workspace Only") + ").";
+          });
+        }) { IsBackground = true }.Start();
+      }
+    };
+
+    refreshWorkspaceDiscovery = () => {
       bool hostReg;
       var sysList = LocalAccessPolicy.DiscoverRegisteredSystems(out hostReg);
-      RenderSystemsStrip(systemsWrap, sysList);
+      RenderSystemsStrip(systemsWrap, sysList, selectedSystemId, (id, isCur) => selectSystem(id, isCur));
       btnRegisterHost.Visibility = hostReg ? Visibility.Collapsed : Visibility.Visible;
-      RenderDrivesStrip(drivesWrap, LocalAccessPolicy.DiscoverLocalDrives(), dir => pickAndAddFolder(dir));
+      if (selectedIsLocal) {
+        RenderDrivesStrip(drivesWrap, LocalAccessPolicy.DiscoverLocalDrives(), dir => pickAndAddFolder(dir));
+      }
     };
     refreshWorkspaceDiscovery();
     btnRegisterHost.Click += delegate {
