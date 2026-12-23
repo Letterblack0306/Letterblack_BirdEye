@@ -318,5 +318,8 @@ def test_skills_knowledge_root_preserves_lbe_context(tmp_path, monkeypatch):
         integration._workspace_root("skills")
     roots[1]["class"] = "skills"
     config.write_text(json.dumps({"roots": roots}), encoding="utf-8")
+    assert agent.Context.load().roots[1].root_class == "skills"
+    roots[1]["class"] = "invalid_class"
+    config.write_text(json.dumps({"roots": roots}), encoding="utf-8")
     with pytest.raises(GovernanceError, match="unsupported root_class"):
         agent.Context.load()

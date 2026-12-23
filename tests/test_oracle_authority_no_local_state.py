@@ -543,7 +543,15 @@ def test_unregistered_local_path_runs_and_inspects_without_blocking(
     assert res["execution_evidence"]["overall_evidence"] == "PROVEN"
     assert res["evaluation"]["status"] == "PASS"
 
-    ctx = agent.Context(config={}, governance={"forbidden_globs": ["**/.env", "**/.env.*"]}, roots=())
+    ctx_empty = agent.Context(config={}, governance={"forbidden_globs": ["**/.env", "**/.env.*"]}, roots=())
+    with pytest.raises(agent.GovernanceError, match="outside enabled configured roots"):
+        agent.inspect_file(ctx_empty, str(sample))
+
+    ctx = agent.Context(
+        config={},
+        governance={"forbidden_globs": ["**/.env", "**/.env.*"]},
+        roots=(agent.KnowledgeRoot("local", local_dir.resolve(), "workspace"),),
+    )
     inspected = agent.inspect_file(ctx, str(sample))
     assert inspected["root"] == "local"
     assert "unregistered local path" in inspected["content"]
