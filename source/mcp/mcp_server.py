@@ -190,7 +190,8 @@ BIRDEYE_MCP_INSTRUCTIONS = (
     "Use evidence proportionate to the task. Prefer current source and fresh runtime observations over historical memory or stale indexes. Select and run relevant checks; independently verify the actual effect and report remaining uncertainty. Exit code 0, a receipt, or an inspection PASS alone does not establish completion.\n"
     "Use the existing task ledger and receipts for multi-step outcome-bearing tasks: retain the original objective, stable task_id and required effects; reuse the ID across execution and recovery. An unbound command is execution tracking only, never a user-outcome acceptance. A partial result, failure or missing verification is a reason to continue applicable work, not a reason to end the user task. Recover using current evidence and the next available route that fits, verify the actual requested effects, and only then claim completion. If stopping is genuinely necessary, distinguish the exact external boundary from recoverable work; preserve the remaining objective for continuation. No ledger or preflight prerequisite is imposed on ordinary operations. For publishing, honor the applicable publication gate.\n"
     "Do not substitute a plan, audit, proposed steps, successful dispatch or status update for requested implementation. A missing capability or failed lookup is not proof that the task is impossible. Recover the existing task ID and verified state after interruption; investigate the actual failure, adapt to another available route that fits, and continue independent work. Before stopping, compare the observed result with the original objective and check that no relevant recoverable work remains. Respect genuine denials; never bypass permission, fabricate evidence or self-approve a required owner decision. For task-specific publication readiness supply evidence.task_id to publication_gate; workspace or global readiness is not task acceptance.\n"
-    "Use Memory or resolve/fetch a skill when relevant to the task. Respect an existing skill lock when one applies. Recover from failures using observed evidence and avoid repeating an unchanged failed approach. Keep changes scoped, preserve unrelated work, and leave the workspace coherent."
+    "Use Memory or resolve/fetch a skill when relevant to the task. Respect an existing skill lock when one applies. Recover from failures using observed evidence and avoid repeating an unchanged failed approach. Keep changes scoped, preserve unrelated work, and leave the workspace coherent.\n"
+    "Blocked is a navigable state, not a dead end. When an index is degraded, a workspace is unassigned, or a route is denied: (1) check governance context (birdeye_roots, lbe) to know what is allowed, (2) use safe inspection tools (workspace_identity, revision_status, birdeye_inspect) to check the live environment, (3) consult memory, command history, logs, and receipts (memory_recall, workspace_command_history, ledger_status) to gather evidence, then (4) choose a permitted next tool or escalate if authorization is required."
 )
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
@@ -3081,11 +3082,12 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             request = RunSequenceRequest.from_mapping(params)
             return run_sequence(request, CONFIG_PATH)
         if tool == "workspace_command_history":
-            return command_history(
+            hist = command_history(
                 CONFIG_PATH,
                 limit=int(params.get("limit", 50)),
                 workspace=params.get("workspace"),
             )
+            return {"ok": True, **hist} if isinstance(hist, dict) else hist
         if tool == "revision_status":
             return revision_status(params.get("workspace"))
         if tool == "local_projects":
@@ -3096,14 +3098,20 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             "message": f"unknown tool: {tool}",
         }
     except (BridgeError, GovernanceError, ValueError, FileNotFoundError, OSError) as exc:
+        msg = str(exc)
         err: dict[str, Any] = {
             "ok": False,
             "error": type(exc).__name__,
-            "message": str(exc),
+            "message": msg,
         }
         details = getattr(exc, "details", None)
         if isinstance(details, dict) and details:
             err.update(details)
+        err["navigation"] = _navigation_guidance(
+            _classify_blockage(exc, msg),
+            reason=msg,
+            workspace=params.get("workspace") if isinstance(params, dict) else None,
+        )
         return err
 
 
@@ -3309,6 +3317,63 @@ def birdeye_roots() -> dict[str, Any]:
     return {"ok": True, "knowledge_roots": roots, "roots": roots, "capabilities": capabilities}
 
 
+def _classify_blockage(exc: Exception, message: str) -> str:
+    low = (message or "").lower()
+    if "escalate" in low:
+        return "ESCALATION_REQUIRED"
+    if any(k in low for k in ("not configured", "outside enabled", "unknown workspace", "not registered", "unassigned")):
+        return "WORKSPACE_UNASSIGNED"
+    if any(k in low for k in ("index", "projection", "stale", "degraded")):
+        return "INDEX_DEGRADED"
+    if isinstance(exc, GovernanceError) or "deny" in low or "forbidden" in low:
+        return "POLICY_DENIED"
+    return "TOOL_BLOCKED"
+
+
+def _navigation_guidance(
+    condition: str,
+    *,
+    reason: str | None = None,
+    workspace: str | None = None,
+) -> dict[str, Any]:
+    """Return a structured 4-stage fallback path so blocked states remain navigable."""
+    guidance: dict[str, Any] = {
+        "blocked_state": condition,
+        "is_dead_end": False,
+        "fallback_path": [
+            {
+                "step": 1,
+                "stage": "governance_context",
+                "tools": ["birdeye_roots", "lbe(operation='status')"],
+                "purpose": "Confirm registered workspaces, active governance rules, and permitted scope.",
+            },
+            {
+                "step": 2,
+                "stage": "safe_inspection",
+                "tools": ["workspace_identity", "revision_status", "birdeye_inspect"],
+                "purpose": "Inspect the live filesystem and Git state directly without relying on indexing.",
+            },
+            {
+                "step": 3,
+                "stage": "evidence_and_history",
+                "tools": ["memory_recall", "workspace_command_history", "ledger_status"],
+                "purpose": "Consult memory, recent command logs, receipts, and ledger records for evidence.",
+            },
+            {
+                "step": 4,
+                "stage": "next_action_or_escalate",
+                "tools": ["workspace_run", "lbe(operation='guard')"],
+                "purpose": "Select a permitted next route or escalate explicitly if additional authorization is needed.",
+            },
+        ],
+    }
+    if reason:
+        guidance["reason"] = reason
+    if workspace:
+        guidance["workspace"] = workspace
+    return guidance
+
+
 def birdeye_status() -> dict[str, Any]:
     try:
         from source.indexing.eye_query import health
@@ -3345,13 +3410,21 @@ def birdeye_status() -> dict[str, Any]:
             if isinstance(entry, dict)
         }
         ok = ok and eyes.get("ok") is not False and "degraded" not in domain_states.values()
-        return {
+        payload: dict[str, Any] = {
             "ok": ok,
             "status": "WORKING" if ok else "NOT WORKING",
+            "core_runtime": "WORKING",
+            "indexing_status": "READY" if ok else "DEGRADED",
             "service": "letterblack-birdeye",
             "authority": "oracle",
             "domains": domain_states,
         }
+        if not ok:
+            payload["navigation"] = _navigation_guidance(
+                "INDEX_DEGRADED",
+                reason="Index projection is lagging or degraded; direct inspection, execution, memory recall, command history, and ledger remain available.",
+            )
+        return payload
     except (GovernanceError, FileNotFoundError, OSError, ValueError) as exc:
         return {"ok": False, "error": type(exc).__name__, "message": str(exc)}
 
