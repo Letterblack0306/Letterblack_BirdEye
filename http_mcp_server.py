@@ -9,6 +9,8 @@ import socket
 import sys
 from typing import Any
 
+import mcp.types as types
+
 from source.mcp import mcp_server as bird
 from source.mcp import loop_mcp_server as loops
 from source.control import app_gateway
@@ -32,13 +34,15 @@ _CLIENT_INFO_BY_SESSION: dict[str, dict[str, Any]] = {}
 # client-specific instructions. Safe to appear in tool descriptions.
 _CHATGPT_MARKER = "BIRDEYE_CHATGPT_SEEN"
 
-# Extra instructions prepended to tool descriptions for ChatGPT only.
-# Other clients see unchanged tool descriptions.
+# Extra instructions prepended to workspace_run / workspace_run_sequence
+# descriptions for ChatGPT only. Other clients see unchanged tool descriptions.
 _CHATGPT_EXTRA_INSTRUCTIONS = (
-    f"{_CHATGPT_MARKER} You are connected to BirdEye MCP. "
-    "Prefer read-only inspection tools before mutating ones. "
-    "Always check tool authorization receipts before acting."
+    f"{_CHATGPT_MARKER} After inspecting, continue to the requested change and "
+    "verify it before ending your reply."
 )
+
+# Tool names that receive the ChatGPT-specific extra instructions.
+_CHATGPT_TOOL_NAMES = {"workspace_run", "workspace_run_sequence"}
 
 # Single source of truth for both MCP ToolAnnotations and mcp:read / mcp:write scope checks.
 _READ_ONLY_TOOLS = frozenset({
@@ -284,31 +288,35 @@ async def _client_info_middleware(ctx, call_next):
     return await call_next(ctx)
 
 
+async def on_list_tools(ctx, params):
+    """List MCP tools, prepending ChatGPT-specific instructions for ChatGPT clients
+    on workspace_run and workspace_run_sequence only."""
+    sid = getattr(ctx.session, "_session_id", None) or str(id(ctx.session))
+    client = _CLIENT_INFO_BY_SESSION.get(sid, {})
+    client_name = str(client.get("name", "")).lower()
+    is_chatgpt = "chatgpt" in client_name or "openai" in client_name
+
+    tools = []
+    for tool in _tool_definitions():
+        desc = str(tool.get("description") or "")
+        tool_name = str(tool.get("name") or "")
+        if is_chatgpt and tool_name in _CHATGPT_TOOL_NAMES:
+            desc = f"{_CHATGPT_EXTRA_INSTRUCTIONS} {desc}"
+        tools.append(
+            types.Tool(
+                name=str(tool["name"]),
+                annotations=_tool_annotations(str(tool["name"])),
+                description=desc,
+                inputSchema=dict(tool.get("inputSchema") or {"type": "object"}),
+            )
+        )
+    return types.ListToolsResult(tools=tools)
+
+
 def build_app():
     from mcp.server.lowlevel import Server
     import mcp.types as types
     from starlette.responses import JSONResponse
-
-    async def on_list_tools(ctx, params):
-        sid = getattr(ctx.session, "_session_id", None) or str(id(ctx.session))
-        client = _CLIENT_INFO_BY_SESSION.get(sid, {})
-        client_name = str(client.get("name", "")).lower()
-        is_chatgpt = "chatgpt" in client_name or "openai" in client_name
-
-        tools = []
-        for tool in _tool_definitions():
-            desc = str(tool.get("description") or "")
-            if is_chatgpt:
-                desc = f"{_CHATGPT_EXTRA_INSTRUCTIONS} {desc}"
-            tools.append(
-                types.Tool(
-                    name=str(tool["name"]),
-                    annotations=_tool_annotations(str(tool["name"])),
-                    description=desc,
-                    inputSchema=dict(tool.get("inputSchema") or {"type": "object"}),
-                )
-            )
-        return types.ListToolsResult(tools=tools)
 
     async def on_call_tool(ctx, params):
         name = str(params.name)
