@@ -24,6 +24,7 @@ def test_birdeye_status_degraded_puts_reason_still_allowed_next_action_first(mon
     assert res["ok"] is False
     assert res["core_runtime"] == "WORKING"
     assert res["indexing_status"] == "DEGRADED"
+    assert "not an authorization restriction" in res["still_allowed"]
     assert res["next_action"] == {"tool": "birdeye_roots", "arguments": {}}
 
 
@@ -32,6 +33,8 @@ def test_missing_file_returns_birdeye_search_next_action_first():
     assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
     assert res["ok"] is False
     assert res["status"] == "FAILED"
+    assert "No authorization restriction" in res["still_allowed"]
+    assert "authority" not in res
     assert res["next_action"] == {"tool": "birdeye_search", "arguments": {"query": "does-not-exist-app.yaml"}}
 
 
@@ -40,6 +43,8 @@ def test_unassigned_workspace_returns_birdeye_roots_next_action_first():
     assert list(res.keys())[:3] == ["reason", "still_allowed", "next_action"]
     assert res["ok"] is False
     assert res["status"] == "FAILED"
+    assert "No global authorization restriction" in res["still_allowed"]
+    assert "authority" not in res
     assert res["next_action"] == {"tool": "birdeye_roots", "arguments": {}}
 
 

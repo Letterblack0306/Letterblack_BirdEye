@@ -111,16 +111,19 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
                 bird._memory_service = original
 
 
-def test_workspace_tools_include_verify_instruction():
-    """workspace_run and workspace_run_sequence descriptions include the verify-instruction for all clients."""
+def test_workspace_and_ui_tool_descriptions_are_capability_scoped():
+    """Tool descriptions describe capabilities and independent controls without task-level workflow directives."""
     mod = load_module()
     tools = mod._tool_definitions()
     by_name = {t["name"]: t.get("description", "") for t in tools}
-    instruction = "After inspecting, continue to the requested change and verify it before ending your reply."
-    assert "workspace_run" in by_name
-    assert instruction in by_name["workspace_run"]
-    assert "workspace_run_sequence" in by_name
-    assert instruction in by_name["workspace_run_sequence"]
+    for name in ("workspace_run", "workspace_run_sequence"):
+        assert name in by_name
+        assert "After inspecting, continue to the requested change" not in by_name[name]
+    for name in ("desktop_action", "browser_action"):
+        assert name in by_name
+        assert "if desktop access is paused or in Workspace-Only mode" not in by_name[name]
+        assert "if Chrome CDP is unavailable or in Workspace-Only mode" not in by_name[name]
+        assert "Workspace-Only mode scopes terminal/filesystem commands separately" in by_name[name]
 
 
 def test_build_app_returns_wsgi_app():

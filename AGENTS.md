@@ -15,7 +15,7 @@
 
 - Resolve the canonical Oracle workspace through the existing workspace-identity capability; do not assume the MAIN or MINI workspace aliases are the Oracle repository.
 - Read the current AGENTS.md, docs/ARCHITECTURE_CONTRACT.md, docs/CURRENT_STATUS.md, docs/LOCAL_COMPLETION_STATUS.md, and relevant planning sections through the existing read-only workspace inspection route. These repository-root documents are not necessarily members of the configured MAIN/MINI EYES roots.
-- Read `docs/CONSOLIDATED_PROBLEM_SOLUTION_CHART.md` before starting BirdEye development to avoid known architectural, code-quality, reasoning, governance, testing, and execution failure patterns.
+- Consult `docs/CONSOLIDATED_PROBLEM_SOLUTION_CHART.md` when relevant to BirdEye development as a reference for known architectural, code-quality, reasoning, governance, testing, and execution failure patterns.
 - Do not register a new knowledge root, enable an excluded EYES domain, or rebuild a projection merely to discover these files. An empty indexed search is not proof that a directly readable canonical file is absent.
 - Use Project Memory for owner decisions and planning authority; indexed agent sessions and session logs for working history; current source, Git and runtime for implementation truth; registered intent, test reports and execution receipts for accountability and verification.
 - Retrieve proportionately: provide compact task-relevant orientation first, then retrieve original records only where they materially affect a decision. Keep machine, workspace, task and authority provenance distinct.
@@ -91,7 +91,7 @@ Before terminating execution, establish:
 
 - Whether the original requested outcome has been achieved.
     
-- Whether all mandatory acceptance criteria have been independently verified.
+- Whether required user outcomes and applicable acceptance criteria have been independently verified (distinguishing required outcomes from advisory checks).
     
 - Whether unresolved failures have an available route that fits.
     

@@ -1,6 +1,6 @@
 # Consolidated problem–solution chart
 
-> **Pre-development reading:** Agents must read this document alongside `AGENTS.md` before starting BirdEye development.
+> **Reference guide:** Consult this document alongside `AGENTS.md` when relevant to BirdEye development to avoid recurring failure patterns.
 
 The 140 previously identified entries are grouped below by underlying engineering problem rather than treated as 140 independent defects. Each solution includes an acceptance condition to prevent superficial fixes.
 

@@ -182,7 +182,7 @@ def _check_local_workspace_policy(target_path):
         _msg = f"This machine is in Workspace-Only mode; specify one of the user's approved workspace folders ({_approved_hint}) or ask the user to add the folder in the BirdEye App."
         return {
             "reason": _msg,
-            "still_allowed": f"operations inside user-approved folders ({_approved_hint}) or read-only discovery",
+            "still_allowed": f"operations inside user-approved folders ({_approved_hint}), read-only discovery, and browser/desktop interaction under their own controls",
             "next_action": {"tool": "birdeye_roots", "arguments": {}},
             "ok": False,
             "status": "DENIED",
@@ -196,7 +196,7 @@ def _check_local_workspace_policy(target_path):
         _msg = f"Target path '{target_path}' could not be resolved under Workspace-Only policy (approved folders: {_approved_hint})."
         return {
             "reason": _msg,
-            "still_allowed": f"operations inside user-approved folders ({_approved_hint}) or read-only discovery",
+            "still_allowed": f"operations inside user-approved folders ({_approved_hint}), read-only discovery, and browser/desktop interaction under their own controls",
             "next_action": {"tool": "birdeye_roots", "arguments": {}},
             "ok": False,
             "status": "DENIED",
@@ -241,6 +241,7 @@ def _check_local_workspace_policy(target_path):
             "still_allowed": [
                 "Discover filesystem locations and registered workspaces",
                 f"Operate inside user-approved workspace folders ({_approved_hint})",
+                "Use browser or desktop interaction under their own independent controls (Pause, Read-Only Desktop, Display Lock, CDP)",
                 "Investigate governance rules and history via lbe or workspace_command_history",
             ],
             "next_action": _next,

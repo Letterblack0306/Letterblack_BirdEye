@@ -641,7 +641,7 @@ _REVISION_STATUS_SCHEMA = {
 
 _DESKTOP_ACTION_SCHEMA = {
     "name": "desktop_action",
-    "description": "Use when inspecting or interacting with a registered Windows desktop (use status or capture first; capture modes sha/diff omit images, full includes PNG). Fallback: if desktop access is paused or in Workspace-Only mode, use workspace_run or birdeye_inspect.",
+    "description": "Use when inspecting or interacting with a registered Windows desktop (capture modes sha/diff omit images; full includes PNG). Governed by its own desktop controls (Pause, Read-Only Desktop, Display Lock); Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if desktop access is paused or unavailable, use workspace_run or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -666,7 +666,7 @@ _DESKTOP_ACTION_SCHEMA = {
 
 _BROWSER_ACTION_SCHEMA = {
     "name": "browser_action",
-    "description": "Use when inspecting or automating Chrome on a registered Windows workspace via BirdEye Puppeteer (use status or tabs first; mutations require index, expected_url, and selector). Fallback: if Chrome CDP is unavailable or in Workspace-Only mode, use workspace_run or birdeye_inspect.",
+    "description": "Use when inspecting or automating Chrome on a registered Windows workspace via BirdEye Puppeteer (mutations require index, expected_url, and selector). Governed by its own browser/CDP and pause controls; Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if Chrome CDP is unavailable or paused, use workspace_run or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -690,7 +690,7 @@ _BROWSER_ACTION_SCHEMA = {
 
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
-    "description": "Use when inspecting a live target (read-only commands first), testing, implementing, or verifying changes via direct argv on a local workspace or configured LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. After inspecting, continue to the requested change and verify it before ending your reply. Fallback: if a command is denied by policy, keep the denial final and review rules/history with lbe or workspace_command_history.",
+    "description": "Use when running direct-argv commands for inspection, testing, implementation, or verification on a local workspace or configured LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. Fallback: if a command is denied by policy, the denial stands for that command; review applicable rules or history with lbe or workspace_command_history.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -710,7 +710,7 @@ _WORKSPACE_RUN_SCHEMA = {
 
 _WORKSPACE_RUN_SEQUENCE_SCHEMA = {
     "name": "workspace_run_sequence",
-    "description": "Use when running ordered commands on a local workspace or configured SSH target (stops on first failure by default). After inspecting, continue to the requested change and verify it before ending your reply. Fallback: use single workspace_run calls to isolate failures or workspace_command_history to inspect receipts.",
+    "description": "Use when running ordered direct-argv commands on a local workspace or configured SSH target (stops implicit dependents on failure by default; explicitly independent steps continue). Fallback: use single workspace_run calls to isolate failures or workspace_command_history to inspect receipts.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -3394,11 +3394,11 @@ def _blocked_response(
     extra: dict[str, Any] = {}
     if is_missing_file:
         query = Path(raw_path).name if raw_path else "README.md"
-        still_allowed = "read-only inspection and search"
+        still_allowed = "No authorization restriction was triggered by this lookup failure; applicable workspace policy remains in effect."
         next_action: dict[str, Any] = {"tool": "birdeye_search", "arguments": {"query": query}}
         status = "FAILED"
     elif is_unassigned_ws:
-        still_allowed = "workspace discovery and read-only inspection"
+        still_allowed = "No global authorization restriction was triggered by this workspace resolution failure; registered workspaces and discovery remain available under applicable policy."
         next_action = {"tool": "birdeye_roots", "arguments": {}}
         status = "FAILED"
     elif is_policy_deny:
@@ -3495,7 +3495,7 @@ def birdeye_status() -> dict[str, Any]:
         if not ok:
             return {
                 "reason": "One or more EYES index projections are lagging or degraded.",
-                "still_allowed": "read-only inspection, workspace_run, memory_recall, workspace_command_history, and ledger_status",
+                "still_allowed": "Index degradation is a health condition, not an authorization restriction; unaffected capabilities (workspace_run, birdeye_inspect, memory_recall, workspace_command_history, ledger_status) remain available under applicable policy.",
                 "next_action": {"tool": "birdeye_roots", "arguments": {}},
                 "ok": False,
                 "status": "NOT WORKING",

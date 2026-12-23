@@ -52,7 +52,7 @@ Required claim chain when applicable: **request → trusted identity → authori
 
 ## BirdEye-specific maintenance notes
 
-- Before changing BirdEye itself, follow the [Repository Guide](REPOSITORY_GUIDE.md) and inspect **live** `governance.json`; do not assume GitHub write permissions override machine-side policy.
+- When changing BirdEye itself, consult the [Repository Guide](REPOSITORY_GUIDE.md) and check **live** `governance.json` where applicable; do not assume GitHub write permissions override machine-side policy.
 - Preserve all unrelated local changes. Prefer canonical remote documentation edits and reconcile them safely with a dirty checkout rather than replacing modified source or blindly pulling.
 - This index does not assert all rules are simultaneously enforced. Enumerate actual active rules from the resolved policy and invoking path when a total or comprehensive audit is required.
 
