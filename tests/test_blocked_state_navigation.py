@@ -96,3 +96,21 @@ def test_instructions_and_main_tool_descriptions():
 def test_workspace_command_history_includes_ok_true():
     res = bird.invoke("workspace_command_history", {"limit": 1})
     assert res.get("ok") is True
+
+
+def test_remote_result_paths_stay_qualified_with_owning_machine():
+    from source.adapters.machine_ssh_target import _qualify_remote_result_paths
+
+    raw = {
+        "workspace": r"D:\Developments\40_AEP_Letterblack_GenAI\Letterblack_Gen_AI",
+        "next_action": {
+            "tool": "workspace_run",
+            "arguments": {
+                "workspace": r"D:\Developments\40_AEP_Letterblack_GenAI\Letterblack_Gen_AI",
+                "argv": ["git", "branch", "--list", "x"],
+            },
+        },
+    }
+    out = _qualify_remote_result_paths(raw, "main")
+    assert out["workspace"] == r"main:D:\Developments\40_AEP_Letterblack_GenAI\Letterblack_Gen_AI"
+    assert out["next_action"]["arguments"]["workspace"] == r"main:D:\Developments\40_AEP_Letterblack_GenAI\Letterblack_Gen_AI"

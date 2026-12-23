@@ -607,16 +607,42 @@ def _invoke_target(
     if not ssh_res.get("ok"):
         return ssh_res
     remote_host = str(ssh_res["hostname"])
-    result = dict(ssh_res["result"])
+    result = _qualify_remote_result_paths(dict(ssh_res["result"]), alias)
     result["execution_target"] = {
         "machine": alias,
         "hostname": remote_host,
         "host_address": address,
-        "workspace": target_workspace,
+        "workspace": _qualify_remote_path(alias, target_workspace),
         "transport": "lan-ssh",
         "verified": True,
         "authority": "remote-birdeye",
     }
+    return result
+
+
+def _qualify_remote_path(alias: str, value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    raw = value.strip()
+    if not raw or raw.lower().startswith(f"{alias.lower()}:"):
+        return value
+    if _is_windows_abs(raw) or _is_posix_abs(raw):
+        return f"{alias}:{raw}"
+    return value
+
+
+def _qualify_remote_result_paths(result: dict[str, Any], alias: str) -> dict[str, Any]:
+    """Ensure remote response paths stay bound to their owning registered system."""
+    if "workspace" in result:
+        result["workspace"] = _qualify_remote_path(alias, result["workspace"])
+    na = result.get("next_action")
+    if isinstance(na, dict):
+        args = na.get("arguments")
+        if isinstance(args, dict):
+            if "workspace" in args:
+                args["workspace"] = _qualify_remote_path(alias, args["workspace"])
+            if "path" in args:
+                args["path"] = _qualify_remote_path(alias, args["path"])
     return result
 
 
