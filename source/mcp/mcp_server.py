@@ -94,18 +94,27 @@ _LOADED_AT: str = datetime.now(timezone.utc).isoformat()
 
 def _detect_loaded_git_head() -> str | None:
     try:
-        res = subprocess.run(
-            ["git", "-C", str(BIRDEYE_DIR), "rev-parse", "--short=12", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        if res.returncode == 0 and res.stdout.strip():
-            return res.stdout.strip()
+        head_file = BIRDEYE_DIR / ".git" / "HEAD"
+        if not head_file.is_file():
+            return None
+        raw = head_file.read_text(encoding="utf-8").strip()
+        if raw.startswith("ref:"):
+            ref_path = BIRDEYE_DIR / ".git" / raw[4:].strip()
+            if ref_path.is_file():
+                sha = ref_path.read_text(encoding="utf-8").strip()
+                return sha[:12] if sha else None
+            packed = BIRDEYE_DIR / ".git" / "packed-refs"
+            if packed.is_file():
+                target_ref = raw[4:].strip()
+                for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not line.startswith("#") and " " in line:
+                        sha, ref = line.split(" ", 1)
+                        if ref.strip() == target_ref:
+                            return sha[:12]
+            return None
+        return raw[:12] if raw else None
     except Exception:
-        pass
-    return None
+        return None
 
 
 _LOADED_GIT_HEAD: str | None = _detect_loaded_git_head()
