@@ -704,7 +704,7 @@ _REMOTE_CONTROL_SCHEMA = {
 
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
-    "description": "Use when running direct-argv commands for inspection, testing, implementation, or verification on a local workspace or configured LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. Fallback: if a command is denied by policy, the denial stands for that command; review applicable rules or history with lbe or workspace_command_history.",
+    "description": "Use when inspecting live targets, running tests, implementing changes, or verifying outcomes via direct argv on a local workspace or configured LAN SSH target. Primary BirdEye tool for inspection, testing, and implementation; preserves original receipts without creating ledger tasks for unbound read-only inspections. Fallback: if a command is denied by policy, the denial stands for that command; review applicable rules or history with lbe or workspace_command_history.",
     "inputSchema": {
         "type": "object",
         "properties": {

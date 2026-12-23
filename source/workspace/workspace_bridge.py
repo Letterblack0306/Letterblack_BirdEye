@@ -713,8 +713,35 @@ def _is_read_only_command(argv: tuple[str, ...]) -> bool:
     if name in {"git", "git.exe"} and len(args) >= 3 and args[0] == "-C":
         return _is_read_only_command((argv[0], *args[2:]))
 
-    if name in {"hostname", "hostname.exe", "whoami", "whoami.exe", "pwd"}:
-        return not args
+    if name in {"hostname", "hostname.exe", "whoami", "whoami.exe", "pwd", "uname", "id", "uptime"}:
+        return not args or (name == "uname" and set(args) <= {"-a", "-s", "-n", "-r", "-m"})
+
+    if name in {"df", "free", "date"}:
+        return all(a in {"-h", "-m", "-g", "-k", "-u", "--utc"} or not a.startswith("-") for a in args)
+
+    if name in {"stat", "wc", "file", "readlink", "realpath", "cat", "head", "tail"}:
+        return all(
+            not a.startswith("-")
+            or a in {"-l", "-w", "-c", "-n", "-f", "-b", "--bytes", "--lines", "--format"}
+            or re.fullmatch(r"-[ncl][0-9]+", a) is not None
+            for a in args
+        ) and bool(args)
+
+    if name == "grep":
+        unsafe_grep = {"-O", "--output", "--pre", "--directories=recurse"}
+        return bool(args) and all(
+            a not in unsafe_grep and not a.startswith("--output=") and not a.startswith("--pre=")
+            for a in args
+        )
+
+    if name == "systemctl":
+        if not args or args[0] not in {"show", "status", "is-active", "is-enabled", "list-units", "list-unit-files"}:
+            return False
+        return all(not a.startswith("--output") for a in args[1:])
+
+    if name == "journalctl":
+        unsafe_j = {"--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--relinquish-var", "--setup-keys"}
+        return all(a not in unsafe_j and not any(a.startswith(u + "=") for u in unsafe_j) for a in args)
 
     if name in {"where", "where.exe", "which"}:
         return len(args) == 1 and not args[0].startswith(("-", "/"))
@@ -740,7 +767,11 @@ def _is_read_only_command(argv: tuple[str, ...]) -> bool:
         return rest in (("list",), ("list", "--porcelain"))
 
     if sub == "rev-parse":
-        return rest in (("HEAD",), ("--show-toplevel",), ("--abbrev-ref", "HEAD"))
+        if rest in (("HEAD",), ("--show-toplevel",), ("--abbrev-ref", "HEAD"), ("--is-inside-work-tree",)):
+            return True
+        if len(rest) == 2 and rest[1] == "HEAD" and (rest[0] == "--short" or re.fullmatch(r"--short=[0-9]+", rest[0]) is not None):
+            return True
+        return False
 
     if sub == "grep":
         # Only non-executing search flags; paths after -- are literal operands.
@@ -2441,7 +2472,8 @@ def run_command(request: RunRequest, config_path: Path) -> dict[str, Any]:
         ).encode()).hexdigest()
         if request.request_id else f"job-{history.execution_id}"
     )
-    if _is_ephemeral_client():
+    is_unbound_read_only = (not request.task_id) and _is_read_only_command(request.argv)
+    if _is_ephemeral_client() or is_unbound_read_only:
         ledger = None
         effective_task_id = request.task_id or tracking_id
     else:
@@ -2562,7 +2594,8 @@ def run_sequence(request: RunSequenceRequest, config_path: Path) -> dict[str, An
         ).encode()).hexdigest()
         if request.request_id else f"job-{history.execution_id}"
     )
-    if _is_ephemeral_client():
+    is_unbound_read_only = (not request.task_id) and _is_read_only_command(request.argv)
+    if _is_ephemeral_client() or is_unbound_read_only:
         ledger = None
         effective_task_id = request.task_id or tracking_id
     else:
