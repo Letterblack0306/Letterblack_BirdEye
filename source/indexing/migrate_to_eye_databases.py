@@ -20,10 +20,14 @@ def copy_db(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         target.unlink()
-    src = sqlite3.connect(str(source))
-    dst = sqlite3.connect(str(target))
+    src = sqlite3.connect(str(source), timeout=10)
+    dst = sqlite3.connect(str(target), timeout=10)
     try:
         src.backup(dst)
+        dst.commit()
+        check = dst.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise RuntimeError(f"SQLite backup integrity_check failed for {target}: {check}")
     finally:
         dst.close()
         src.close()

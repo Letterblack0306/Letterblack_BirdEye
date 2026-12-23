@@ -502,7 +502,11 @@ def start_watcher(ctx: Context, selected: set[str] | None = None):
     if not watch_paths:
         raise ValueError(f"no existing paths to watch. Available: {', '.join(r.name for r in ctx.roots)}")
 
-    state_root = Path(os.environ.get("BIRDEYE_STATE_ROOT", str(agent.STATE_DIR))).resolve()
+    state_root = Path(
+        os.environ.get("BIRDEYE_LOCAL_STATE_ROOT")
+        or os.environ.get("BIRDEYE_STATE_ROOT")
+        or str(agent.STATE_DIR)
+    ).resolve()
     lease = _WatcherLease(state_root)
     if not lease.acquire():
         return None

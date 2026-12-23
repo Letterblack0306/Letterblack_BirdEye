@@ -26,15 +26,19 @@ def path(domain: str, kind: str = "query", number: int = 1) -> Path:
 
 
 def backup_database(source: Path, destination: Path) -> None:
-    """Copy a SQLite database consistently, including committed WAL content."""
+    """Copy a SQLite database consistently, including committed WAL content, and verify integrity."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists():
         destination.unlink()
-    source_conn = sqlite3.connect(str(source), uri=False)
+    source_conn = sqlite3.connect(str(source), uri=False, timeout=10)
     try:
-        destination_conn = sqlite3.connect(str(destination), uri=False)
+        destination_conn = sqlite3.connect(str(destination), uri=False, timeout=10)
         try:
             source_conn.backup(destination_conn)
+            destination_conn.commit()
+            check = destination_conn.execute("PRAGMA integrity_check").fetchone()
+            if not check or check[0] != "ok":
+                raise RuntimeError(f"SQLite backup integrity_check failed for {destination}: {check}")
         finally:
             destination_conn.close()
     finally:
@@ -776,7 +780,7 @@ def _memory_root():
 
 
 def _memory_state_dir() -> Path:
-    explicit = os.environ.get("BIRDEYE_STATE_ROOT") or os.environ.get("BIRDEYE_LOCAL_STATE_ROOT")
+    explicit = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT")
     if explicit:
         return Path(explicit)
     installed_state = ROOT.parent / "state"
