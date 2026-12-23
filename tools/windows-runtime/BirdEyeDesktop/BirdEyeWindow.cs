@@ -166,6 +166,9 @@ class BirdEyeWindowHost {
               <Trigger Property='IsMouseOver' Value='True'>
                 <Setter TargetName='bd' Property='Background' Value='#F4F4F5'/>
               </Trigger>
+              <Trigger Property='IsKeyboardFocused' Value='True'>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#B58335'/>
+              </Trigger>
               <Trigger Property='IsEnabled' Value='False'>
                 <Setter Property='Opacity' Value='0.4'/>
               </Trigger>
@@ -206,6 +209,9 @@ class BirdEyeWindowHost {
               </Trigger>
               <Trigger Property='IsKeyboardFocused' Value='True'>
                 <Setter TargetName='bd' Property='BorderBrush' Value='#B58335'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter Property='Opacity' Value='0.4'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -514,7 +520,7 @@ class BirdEyeWindowHost {
           <StackPanel x:Name='PathsList' Margin='0,0,0,12'/>
         </StackPanel>
 
-        <!-- TAB 2: APPS & SERVICES -->
+        <!-- TAB 3: APPS & SERVICES -->
         <StackPanel x:Name='PanelServices' Visibility='Collapsed'>
           <TextBlock Text='LIVE SERVICES &amp; APPS' Style='{StaticResource SectionKicker}' Margin='0,0,0,12'/>
 
@@ -1044,14 +1050,27 @@ class BirdEyeWindowHost {
     w.Left = -20000;
     w.Top = -20000;
     w.Show();
+    double rw = w.ActualWidth > 0 ? w.ActualWidth : (double.IsNaN(w.Width) ? 620 : w.Width);
+    double rh = w.ActualHeight > 0 ? w.ActualHeight : (double.IsNaN(w.Height) ? 540 : w.Height);
+    w.Measure(new Size(rw, rh));
+    w.Arrange(new Rect(0, 0, rw, rh));
     w.UpdateLayout();
-    var target = new RenderTargetBitmap((int)(w.ActualWidth * 1.5), (int)(w.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+    var target = new RenderTargetBitmap((int)Math.Ceiling(rw * 1.5), (int)Math.Ceiling(rh * 1.5), 144, 144, PixelFormats.Pbgra32);
     target.Render(w);
     var enc = new PngBitmapEncoder();
     enc.Frames.Add(BitmapFrame.Create(target));
     using (var fs = File.Create(outPath)) enc.Save(fs);
     w.Close();
   }
+
+  static SolidColorBrush FreezeBrush(byte r, byte g, byte b) {
+    var br = new SolidColorBrush(Color.FromRgb(r, g, b));
+    br.Freeze();
+    return br;
+  }
+  static readonly SolidColorBrush BrushGood = FreezeBrush(0xA7, 0xD4, 0xA5);
+  static readonly SolidColorBrush BrushWarm = FreezeBrush(0xEF, 0xD3, 0x9E);
+  static readonly SolidColorBrush BrushBad = FreezeBrush(0xF5, 0x9A, 0x91);
 
   public Window WindowInstance { get; private set; }
   DispatcherTimer liveTimer;
@@ -1271,24 +1290,20 @@ class BirdEyeWindowHost {
           if (!cdpOk) cdpMsg = "Not running · port 9222";
 
           SafeDispatch(w, () => {
-            var good = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
-            var warm = new SolidColorBrush(Color.FromRgb(0xEF, 0xD3, 0x9E));
-            var bad = new SolidColorBrush(Color.FromRgb(0xF5, 0x9A, 0x91));
-
-            driveDot.Fill = oMounted ? good : bad;
+            driveDot.Fill = oMounted ? BrushGood : BrushBad;
             driveBadgeText.Text = driveDetail;
-            driveBadgeText.Foreground = oMounted ? good : bad;
+            driveBadgeText.Foreground = oMounted ? BrushGood : BrushBad;
 
-            mcpDot.Fill = mcpOk ? good : bad;
+            mcpDot.Fill = mcpOk ? BrushGood : BrushBad;
             mcpDetail.Text = mcpMsg;
 
-            relayDot.Fill = relayOk ? good : warm;
+            relayDot.Fill = relayOk ? BrushGood : BrushWarm;
             relayDetail.Text = relayMsg;
 
-            sshDot.Fill = sshOk ? good : bad;
+            sshDot.Fill = sshOk ? BrushGood : BrushBad;
             sshDetail.Text = sshState;
 
-            chromeDot.Fill = cdpOk ? good : warm;
+            chromeDot.Fill = cdpOk ? BrushGood : BrushWarm;
             chromeDetail.Text = cdpMsg;
 
             footer.Text = "Live · " + DateTime.Now.ToString("HH:mm:ss");
