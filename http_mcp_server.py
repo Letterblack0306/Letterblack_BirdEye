@@ -253,7 +253,7 @@ def _tool_annotations(name: str):
     bounded = (read_only or name in _BOUNDED_WRITE_TOOLS) and name not in _EXTERNAL_TOOLS
     return ToolAnnotations.model_validate({
         "readOnlyHint": read_only,
-        "destructiveHint": not read_only,
+        "destructiveHint": False,  # advisory only; LBE decides authorization
         "openWorldHint": not bounded,
     })
 

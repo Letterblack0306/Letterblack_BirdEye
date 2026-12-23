@@ -1829,3 +1829,181 @@ class ProjectLedger:
             "event": event,
             "publication": publication,
         }
+
+    def block_task(
+        self,
+        *,
+        task_id: str,
+        quoted_reason: str,
+        needed_from_owner: str,
+    ) -> dict[str, Any]:
+        """Mark a task blocked only when earned by multi-route Command Runner receipts (LET-74).
+
+        Requires:
+        - Actual runner receipts (execution_id, launch timestamp, exact argv, exit_code/error)
+        - At least 2 distinct routes tried (distinct workspace + argv pairs)
+        - A specific quoted_reason grounded in observed receipt output/error (no vague escape words)
+        - An explicit needed_from_owner statement (LBE decides what requires owner approval)
+        If unmet, the task remains in_progress.
+        """
+        _escape_words = {"blocked", "unknown", "unable", "can't proceed", "cannot proceed", "stuck", "failed", "denied"}
+        cleaned = str(task_id or "").strip()
+        q_reason = str(quoted_reason or "").strip()
+        needed = str(needed_from_owner or "").strip()
+        if not cleaned:
+            return {"ok": False, "status": "FAILED", "error": "task_id is required"}
+        if not q_reason or q_reason.lower() in _escape_words or len(q_reason) < 8:
+            return {
+                "ok": False,
+                "status": "DENIED",
+                "task_id": cleaned,
+                "task_status": "in_progress",
+                "error": "vague_blocked_reason",
+                "reason": "Blocked claim rejected: quote the exact observed error or LBE reason from runner receipts instead of vague escape words.",
+            }
+        if not needed or needed.lower() in _escape_words or len(needed) < 6:
+            return {
+                "ok": False,
+                "status": "DENIED",
+                "task_id": cleaned,
+                "task_status": "in_progress",
+                "error": "missing_owner_requirement",
+                "reason": "Blocked claim rejected: state specifically what action or approval is needed from the owner.",
+            }
+
+        with self._lock, self._connect() as db:
+            task = db.execute("SELECT * FROM tasks WHERE task_id=?", (cleaned,)).fetchone()
+            if task is None:
+                return {"ok": False, "status": "FAILED", "error": "task not found", "task_id": cleaned}
+            if task["status"] != "in_progress":
+                return {
+                    "ok": False,
+                    "status": "FAILED",
+                    "error": "task_not_in_progress",
+                    "task_id": cleaned,
+                    "task_status": task["status"],
+                }
+            event_rows = list(
+                db.execute(
+                    "SELECT event_id, payload_json, payload_sha256, created_at FROM ledger_events "
+                    "WHERE task_id=? AND kind='execution.recorded' ORDER BY rowid ASC",
+                    (cleaned,),
+                )
+            )
+            receipts: list[dict[str, Any]] = []
+            distinct_routes: set[tuple[str, tuple[str, ...]]] = set()
+            observed_corpus: list[str] = []
+            for row in event_rows:
+                try:
+                    ev_payload = json.loads(row["payload_json"])
+                    if _canonical_sha256(ev_payload) != row["payload_sha256"]:
+                        return {"ok": False, "status": "NOT WORKING", "error": "invalid_execution_event", "task_id": cleaned}
+                except (TypeError, ValueError):
+                    return {"ok": False, "status": "NOT WORKING", "error": "invalid_execution_event", "task_id": cleaned}
+
+                exec_id = str(ev_payload.get("execution_id") or "").strip()
+                argv = ev_payload.get("argv")
+                ws = str(ev_payload.get("workspace") or "").strip()
+                launched_at = str(ev_payload.get("started_at") or ev_payload.get("completed_at") or row["created_at"] or "").strip()
+                exit_code = ev_payload.get("exit_code")
+                if not exec_id or not isinstance(argv, list) or not argv or not launched_at:
+                    continue
+                route_key = (ws, tuple(str(a) for a in argv))
+                distinct_routes.add(route_key)
+                err_bits = [
+                    str(ev_payload.get(k) or "")
+                    for k in ("stderr", "error", "message", "reason", "classification", "stdout", "evaluation_status")
+                ]
+                auth = ev_payload.get("authority")
+                if isinstance(auth, dict):
+                    err_bits.append(str(auth.get("reason") or ""))
+                req_eval = ev_payload.get("requirement_evaluation")
+                if isinstance(req_eval, dict):
+                    err_bits.append(str(req_eval.get("reason") or ""))
+                rpath = ev_payload.get("receipt_path")
+                if isinstance(rpath, str) and rpath and Path(rpath).is_file():
+                    try:
+                        rdata = json.loads(Path(rpath).read_text(encoding="utf-8", errors="replace"))
+                        if isinstance(rdata, dict):
+                            for rk in ("stderr", "error", "message", "reason", "stdout"):
+                                if rdata.get(rk):
+                                    err_bits.append(str(rdata[rk]))
+                    except (OSError, ValueError):
+                        pass
+                joined = " ".join(b for b in err_bits if b).strip()
+                if joined:
+                    observed_corpus.append(joined)
+                receipts.append({
+                    "execution_id": exec_id,
+                    "launched_at": launched_at,
+                    "workspace": ws,
+                    "argv": [str(a) for a in argv],
+                    "exit_code": exit_code,
+                    "receipt_sha256": ev_payload.get("receipt_sha256"),
+                })
+
+            if len(receipts) == 0:
+                return {
+                    "ok": False,
+                    "status": "DENIED",
+                    "task_id": cleaned,
+                    "task_status": "in_progress",
+                    "error": "no_runner_receipts",
+                    "reason": "Blocked claim rejected: no Command Runner receipts recorded for this task. Run live verification commands before claiming blocked.",
+                }
+            if len(distinct_routes) < 2:
+                return {
+                    "ok": False,
+                    "status": "DENIED",
+                    "task_id": cleaned,
+                    "task_status": "in_progress",
+                    "error": "insufficient_routes_tried",
+                    "routes_tried": len(distinct_routes),
+                    "reason": f"Blocked claim rejected: runner receipts cover only {len(distinct_routes)} route (minimum 2 distinct routes required). Revise your plan and try an alternative permitted route.",
+                }
+
+            corpus_low = "\n".join(observed_corpus).lower()
+            if q_reason.lower() not in corpus_low:
+                return {
+                    "ok": False,
+                    "status": "DENIED",
+                    "task_id": cleaned,
+                    "task_status": "in_progress",
+                    "error": "unquoted_blocked_reason",
+                    "reason": "Blocked claim rejected: quoted_reason must quote observed error or LBE output from the recorded runner receipts, not paraphrase.",
+                }
+
+            now = utc_now()
+            payload = {
+                "task_id": cleaned,
+                "quoted_reason": q_reason,
+                "needed_from_owner": needed,
+                "routes_tried": len(distinct_routes),
+                "runner_receipts": receipts,
+                "blocked_at": now,
+            }
+            payload_sha = _canonical_sha256(payload)
+            event = {
+                "event_id": str(uuid.uuid4()),
+                "task_id": cleaned,
+                "kind": "task.blocked",
+                "payload": payload,
+                "payload_sha256": payload_sha,
+                "created_at": now,
+            }
+            db.execute("UPDATE tasks SET status='blocked', updated_at=? WHERE task_id=?", (now, cleaned))
+            db.execute(
+                "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
+                (event["event_id"], cleaned, event["kind"], json.dumps(payload, sort_keys=True), payload_sha, now),
+            )
+        self._append_event(event)
+        return {
+            "ok": True,
+            "task_id": cleaned,
+            "status": "blocked",
+            "routes_tried": len(distinct_routes),
+            "runner_receipts": receipts,
+            "quoted_reason": q_reason,
+            "needed_from_owner": needed,
+            "event": event,
+        }
