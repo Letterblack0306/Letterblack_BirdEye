@@ -676,7 +676,7 @@ _REMOTE_CONTROL_SCHEMA = {
         "type": "object",
         "properties": {
             "surface": {"type": "string", "enum": ["browser", "desktop"], "description": "Optional target surface ('browser' or 'desktop'). Auto-detected from action when omitted; 'status' returns both."},
-            "action": {"type": "string", "enum": ["status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press", "capture", "cursor", "move", "type"]},
+            "action": {"type": "string", "enum": ["status", "describe", "start", "stop", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press", "capture", "cursor", "move", "type"]},
             "workspace": {"type": "string", "minLength": 1},
             "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
             "index": {"type": "integer", "minimum": 0},

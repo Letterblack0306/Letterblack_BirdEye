@@ -15,11 +15,11 @@ from source.adapters.machine_ssh_target import _route, run_ssh_program
 from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET, REMOTE_RESOLVE_SNIPPET
 
 ROOT = Path(__file__).resolve().parents[2]
-ACTIONS = ("status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press")
+ACTIONS = ("status", "describe", "start", "stop", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press")
 READ_ACTIONS = frozenset({"status", "describe", "tabs", "snapshot", "screenshot"})
 
 REMOTE = REMOTE_RESOLVE_SNIPPET + REMOTE_LOCAL_POLICY_SNIPPET + r'''
-import base64, hashlib, json, os, shutil, socket, subprocess, tempfile, urllib.request
+import base64, hashlib, json, os, shutil, socket, subprocess, tempfile, time, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -48,6 +48,61 @@ def _probe_cdp():
     except Exception:
         return False, None
 
+def _find_chrome():
+    for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", "")):
+        if not base:
+            continue
+        cand = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        if cand.is_file():
+            return str(cand)
+    return shutil.which("chrome") or shutil.which("chrome.exe")
+
+def _automation_profile():
+    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    prof = Path(local_app) / "BirdEye" / "chrome-automation"
+    prof.mkdir(parents=True, exist_ok=True)
+    return str(prof)
+
+def _launch_automation_chrome():
+    chrome = _find_chrome()
+    if not chrome:
+        return False, None, "Google Chrome executable not found on this host."
+    port = parsed_ep.port or 9222
+    profile = _automation_profile()
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(
+        [
+            chrome,
+            f"--remote-debugging-port={port}",
+            f"--user-data-dir={profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "about:blank",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        shell=False,
+    )
+    deadline = time.time() + 6.0
+    while time.time() < deadline:
+        ok, info = _probe_cdp()
+        if ok:
+            return True, info, None
+        time.sleep(0.25)
+    return False, None, f"Automation Chrome launched but CDP did not respond on {cdp_url} within 6s."
+
+def _stop_automation_chrome():
+    profile = _automation_profile().replace("'", "''")
+    ps = (
+        "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+        f"Where-Object {{ $_.CommandLine -and $_.CommandLine.IndexOf('{profile}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }} | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+    )
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), shell=False)
+    return {"ok": True, "state": "STOPPED", "cdp_connected": False, "endpoint": cdp_url, "host": socket.gethostname(), "message": "Automation Chrome stopped."}
+
 try:
     if action == "describe":
         return {
@@ -55,10 +110,13 @@ try:
             "state": "READY",
             "host": socket.gethostname(),
             "platform": "win32",
-            "actions": ["status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"],
+            "actions": ["status", "describe", "start", "stop", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"],
             "endpoint": cdp_url,
             "bridge_root": str(bridge_root),
         }
+
+    if action == "stop":
+        return _stop_automation_chrome()
 
     cdp_ok, cdp_info = _probe_cdp()
     if action == "status":
@@ -72,11 +130,24 @@ try:
             "message": "Automation Chrome connected." if cdp_ok else f"No automation Chrome listening on {cdp_url}.",
         }
 
+    auto_started = False
     if not cdp_ok:
-        msg = f"No automation Chrome listening on {cdp_url}."
-        if action == "tabs":
-            return {"ok": True, "state": "NOT_RUNNING", "cdp_connected": False, "endpoint": cdp_url, "tabs": [], "host": socket.gethostname(), "message": msg}
-        return {"ok": False, "state": "NOT_RUNNING", "cdp_connected": False, "endpoint": cdp_url, "host": socket.gethostname(), "error": msg}
+        cdp_ok, cdp_info, launch_err = _launch_automation_chrome()
+        if not cdp_ok:
+            return {"ok": False, "state": "NOT_RUNNING", "cdp_connected": False, "endpoint": cdp_url, "host": socket.gethostname(), "error": launch_err}
+        auto_started = True
+
+    if action == "start":
+        return {
+            "ok": True,
+            "state": "READY",
+            "cdp_connected": True,
+            "auto_started": auto_started,
+            "endpoint": cdp_url,
+            "browser": (cdp_info or {}).get("Browser"),
+            "host": socket.gethostname(),
+            "message": "Automation Chrome started." if auto_started else "Automation Chrome was already running.",
+        }
 
     cmd = [node, str(script), action, "--endpoint", cdp_url]
     if index is not None:
