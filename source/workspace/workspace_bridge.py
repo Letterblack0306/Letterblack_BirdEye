@@ -681,6 +681,35 @@ def _is_read_only_command(argv: tuple[str, ...]) -> bool:
     name = argv[0].lower()
     args = argv[1:]
 
+    if name == "ls":
+        return all(not a.startswith("-") or a == "--" or
+                   (not a.startswith("--") and set(a[1:]) <= set("laAhtrSdF1")) for a in args)
+
+    if name == "sed":
+        return (len(args) >= 3 and args[0] == "-n"
+                and re.fullmatch(r"[0-9]+(?:,[0-9]+)?p", args[1]) is not None
+                and all(not a.startswith("-") for a in args[2:]))
+
+    # Only the running trusted Python interpreter may use literal print probes.
+    if argv[0] == sys.executable:
+        if args == ("--version",):
+            return True
+        if len(args) == 3 and args[:2] == ("-B", "-c"):
+            import ast
+            try:
+                tree = ast.parse(args[2])
+            except SyntaxError:
+                return False
+            return (len(tree.body) == 1 and isinstance(tree.body[0], ast.Expr)
+                    and isinstance(tree.body[0].value, ast.Call)
+                    and isinstance(tree.body[0].value.func, ast.Name)
+                    and tree.body[0].value.func.id == "print"
+                    and not tree.body[0].value.keywords
+                    and all(isinstance(a, ast.Constant) for a in tree.body[0].value.args))
+
+    if name in {"git", "git.exe"} and len(args) >= 3 and args[0] == "-C":
+        return _is_read_only_command((argv[0], *args[2:]))
+
     if name in {"hostname", "hostname.exe", "whoami", "whoami.exe", "pwd"}:
         return not args
 
@@ -711,16 +740,32 @@ def _is_read_only_command(argv: tuple[str, ...]) -> bool:
         return rest in (("HEAD",), ("--show-toplevel",), ("--abbrev-ref", "HEAD"))
 
     if sub == "grep":
-        flags, operands = rest[:-1], rest[-1:]
-        return bool(operands) and not operands[0].startswith("-") and set(flags) <= {"-n", "-i", "-l"}
+        # Only non-executing search flags; paths after -- are literal operands.
+        search, sep, paths = rest, False, ()
+        if "--" in rest:
+            i = rest.index("--")
+            search, sep, paths = rest[:i], True, rest[i + 1:]
+        flags, operands = search[:-1], search[-1:]
+        return (
+            bool(operands) and not operands[0].startswith("-")
+            and set(flags) <= {"-n", "-i", "-l", "-E", "-F", "-G", "-w", "-v", "-c"}
+            and (not sep or bool(paths))
+        )
 
     if sub == "branch":
         list_flags = {"--list", "--all", "-a", "--remotes", "-r", "-v", "-vv", "--show-current"}
         return set(rest) <= list_flags
 
     if sub in {"status", "diff", "log", "show", "ls-files"}:
-        if any(a == "--output" or a.startswith("--output=") for a in rest):
-            return False
+        # Reject output-file options, abbreviated long options and executable helpers.
+        unsafe = {"--output", "--ext-diff", "--textconv", "--exec", "--open-files-in-pager"}
+        for a in rest:
+            if a == "--":
+                break
+            if a.startswith("--"):
+                option = a.split("=", 1)[0]
+                if any(flag.startswith(option) for flag in unsafe):
+                    return False
         return True
 
     return False
@@ -1659,6 +1704,13 @@ def _governed_execute(
             if verdict == "ESCALATE"
             else f"argv={list(argv)}, permission={inputs['workspace'].permission}"
         )
+        if not recovery:
+            recovery = (
+                f"Review rule {rule_name} for workspace '{gate['workspace']}'. "
+                f"Use a permitted command or resolve the stated authorization requirement "
+                f"through the configured owner authority (operation {op_id})."
+            )
+            gate["recovery"] = recovery
         exec_hist: dict[str, Any] | None = None
         ledger_recorded = False
         if history is not None and state_dir is not None:

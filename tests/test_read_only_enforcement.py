@@ -52,3 +52,29 @@ def test_read_only_workspace_is_unchanged(command, tmp_path, monkeypatch):
 def test_status_still_runs(tmp_path, monkeypatch):
     _, config = _setup(tmp_path, monkeypatch)
     assert run_command(RunRequest(workspace="ro", argv=("git", "status")), config)["exit_code"] == 0
+
+
+@pytest.mark.parametrize("argv", [("git", "grep", "-n", "-E", "pattern", "--", "source"), ("git", "grep", "-F", "pattern")])
+def test_safe_search_forms(argv):
+    assert _is_read_only_command(argv)
+
+@pytest.mark.parametrize("argv", [("git", "diff", "--out=result"), ("git", "diff", "--ext-diff"), ("git", "show", "--textconv"), ("git", "grep", "-Ocat", "pattern", "--", "source")])
+def test_unsafe_helper_forms(argv):
+    assert not _is_read_only_command(argv)
+
+def test_denial_has_actionable_recovery(tmp_path, monkeypatch):
+    _, config = _setup(tmp_path, monkeypatch)
+    with pytest.raises(Exception, match="LBE (DENY|ESCALATE)") as exc:
+        run_command(RunRequest(workspace="ro", argv=("git", "branch", "-D", "victim")), config)
+    assert "recovery: None" not in str(exc.value)
+    assert "operation" in str(exc.value)
+    assert "receipt" in str(exc.value)
+
+
+@pytest.mark.parametrize("argv", [("ls", "-la", "."), ("sed", "-n", "1,20p", "file.py")])
+def test_read_only_inspection(argv):
+    assert _is_read_only_command(argv)
+
+@pytest.mark.parametrize("argv", [("ls", "--output=x"), ("sed", "-i", "s/a/b/", "file"), ("sed", "-n", "1w output", "file"), ("sed", "-n", "1e id", "file"), ("rm", "file"), ("sh", "-c", "ls > output"), ("git", "-C", ".", "branch", "-D", "old")])
+def test_mutating_inspection_variants(argv):
+    assert not _is_read_only_command(argv)
