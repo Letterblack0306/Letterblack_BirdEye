@@ -71,11 +71,19 @@ def test_workspace_only_enforces_approved_paths_and_permissions(tmp_path, monkey
     )
     check_ws, check_sys = _load_policy_helpers()
 
-    # Unapproved path denied
+    # Unapproved path denied with clear top-level reason, structured reason_detail (with stable machine_id), and actionable next_action
     deny, _ = check_ws(str(unapproved))
     assert deny is not None and deny["error"] == "LOCAL_WORKSPACE_POLICY_DENY"
+    assert list(deny.keys())[:4] == ["reason", "reason_detail", "still_allowed", "next_action"]
     assert deny["status"] == "DENIED"
     assert deny["authority"]["decision"] == "DENY"
+    assert "Workspace-Only mode" in deny["reason"]
+    assert str(approved_rw) in deny["reason"]
+    assert deny["reason_detail"]["code"] == "WORKSPACE_NOT_APPROVED"
+    assert deny["reason_detail"]["machine_id"].startswith("machine-")
+    assert deny["reason_detail"]["policy"] == "WORKSPACE_ONLY"
+    assert isinstance(deny["still_allowed"], list) and len(deny["still_allowed"]) >= 2
+    assert deny["next_action"]["tool"] == "workspace_identity"
 
     # Approved RW path + nested subdir allowed as write_allowed with LBE enabled
     nested = approved_rw / "sub"

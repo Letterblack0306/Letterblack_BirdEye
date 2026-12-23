@@ -112,6 +112,26 @@ def _resolve_windows_runtime(_birdeye_root):
 '''
 
 REMOTE_LOCAL_POLICY_SNIPPET = r'''
+def _load_or_create_machine_identity():
+    import socket, uuid
+    _base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "BirdEye"
+    _idfile = _base / "machine-identity.json"
+    _host = socket.gethostname()
+    try:
+        if _idfile.is_file():
+            _d = json.loads(_idfile.read_text(encoding="utf-8-sig"))
+            if isinstance(_d, dict) and isinstance(_d.get("machine_id"), str) and _d["machine_id"].strip():
+                return _d["machine_id"].strip(), _host
+    except Exception:
+        pass
+    _mid = f"machine-{uuid.uuid4().hex[:8]}"
+    try:
+        _base.mkdir(parents=True, exist_ok=True)
+        _idfile.write_text(json.dumps({"machine_id": _mid, "hostname": _host}, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    return _mid, _host
+
 def _load_local_access_policy():
     _base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "BirdEye"
     _pfile = _base / "local-access-policy.json"
@@ -130,18 +150,60 @@ def _check_local_workspace_policy(target_path):
     if _pol is None:
         return None, None
     if _pol.get("_corrupt"):
-        return {"ok": False, "status": "DENIED", "error": "LOCAL_POLICY_CORRUPT", "authority": {"decision": "DENY", "reason": "local-access-policy.json is unreadable; open BirdEye App to repair"}}, None
+        _msg = "local-access-policy.json on this machine is unreadable; open the BirdEye App to repair it."
+        return {
+            "reason": _msg,
+            "still_allowed": "workspace discovery and status checks",
+            "next_action": {"tool": "birdeye_roots", "arguments": {}},
+            "ok": False,
+            "status": "DENIED",
+            "error": "LOCAL_POLICY_CORRUPT",
+            "message": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
+        }, None
     if _pol.get("paused"):
-        return {"ok": False, "status": "DENIED", "error": "LOCAL_USER_PAUSED", "authority": {"decision": "DENY", "reason": "Paused by local user in BirdEye App"}}, None
+        _msg = "All remote agent actions on this machine are currently paused by the local user in the BirdEye App."
+        return {
+            "reason": _msg,
+            "still_allowed": "status checks until the user resumes agents in the BirdEye App",
+            "next_action": {"tool": "birdeye_status", "arguments": {}},
+            "ok": False,
+            "status": "DENIED",
+            "error": "LOCAL_USER_PAUSED",
+            "message": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
+        }, None
     if _pol.get("system_access"):
         return None, {"policy": _pol, "permission": "write_allowed"}
     _raw_allowed = [e for e in (_pol.get("allowed_paths") or []) if isinstance(e, dict) and e.get("path")]
+    _approved_list = [str(e["path"]) for e in _raw_allowed]
+    _approved_hint = ", ".join(_approved_list[:5]) if _approved_list else "none"
     if not target_path or not isinstance(target_path, str):
-        return {"ok": False, "status": "DENIED", "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Machine is in Workspace-Only mode; specify an approved local folder or enable System-Level Access in BirdEye App"}}, None
+        _msg = f"This machine is in Workspace-Only mode; specify one of the user's approved workspace folders ({_approved_hint}) or ask the user to add the folder in the BirdEye App."
+        return {
+            "reason": _msg,
+            "still_allowed": f"operations inside user-approved folders ({_approved_hint}) or read-only discovery",
+            "next_action": {"tool": "birdeye_roots", "arguments": {}},
+            "ok": False,
+            "status": "DENIED",
+            "error": "LOCAL_WORKSPACE_POLICY_DENY",
+            "message": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
+        }, None
     try:
         _target_norm = os.path.normcase(os.path.abspath(target_path))
     except Exception:
-        return {"ok": False, "status": "DENIED", "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Invalid target path under Workspace-Only policy"}}, None
+        _msg = f"Target path '{target_path}' could not be resolved under Workspace-Only policy (approved folders: {_approved_hint})."
+        return {
+            "reason": _msg,
+            "still_allowed": f"operations inside user-approved folders ({_approved_hint}) or read-only discovery",
+            "next_action": {"tool": "birdeye_roots", "arguments": {}},
+            "ok": False,
+            "status": "DENIED",
+            "error": "LOCAL_WORKSPACE_POLICY_DENY",
+            "message": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
+        }, None
     _matched_perm = None
     _matched_lbe = True
     for _entry in _raw_allowed:
@@ -154,15 +216,39 @@ def _check_local_workspace_policy(target_path):
         except ValueError:
             continue
     if _matched_perm is None:
+        _mid, _host = _load_or_create_machine_identity()
+        _msg = (
+            f"Machine {_mid} ({_host}): Path '{target_path}' is outside the user's approved BirdEye App workspace folders "
+            f"(Workspace-Only mode; approved: {_approved_hint}). "
+            "Investigate within existing permissions or ask the user to register this folder in the BirdEye App's Workspace tab."
+        )
+        _next = (
+            {"tool": "workspace_identity", "arguments": {"workspace": _approved_list[0]}}
+            if _approved_list
+            else {"tool": "birdeye_roots", "arguments": {}}
+        )
         return {
+            "reason": _msg,
+            "reason_detail": {
+                "code": "WORKSPACE_NOT_APPROVED",
+                "message": _msg,
+                "machine_id": _mid,
+                "hostname": _host,
+                "requested_path": target_path,
+                "policy": "WORKSPACE_ONLY",
+                "scope": "LOCAL_WORKSPACE_POLICY",
+            },
+            "still_allowed": [
+                "Discover filesystem locations and registered workspaces",
+                f"Operate inside user-approved workspace folders ({_approved_hint})",
+                "Investigate governance rules and history via lbe or workspace_command_history",
+            ],
+            "next_action": _next,
             "ok": False,
             "status": "DENIED",
             "error": "LOCAL_WORKSPACE_POLICY_DENY",
-            "authority": {
-                "decision": "DENY",
-                "reason": f"Path '{target_path}' is not in the user's approved BirdEye App workspace folders (Workspace-Only mode).",
-            },
-            "recovery": "Add this folder in the BirdEye Desktop App under the 'Workspace' tab or enable 'Allow System-Level Access'.",
+            "message": _msg,
+            "authority": {"decision": "DENY", "reason": _msg},
         }, None
     return None, {"policy": _pol, "permission": _matched_perm, "lbe_enabled": _matched_lbe}
 
