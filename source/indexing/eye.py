@@ -366,7 +366,7 @@ def load_config() -> dict[str, Any]:
         raise EyeConfigError("eye_skills.json root must be an object or null")
 
     workspace_roots = [
-        {**root, "path": str(_configured_path(root["path"]))}
+        {**root, "path": root["path"].strip() if root["path"].strip().startswith("ssh://") else str(_configured_path(root["path"]))}
         if isinstance(root, dict) and isinstance(root.get("path"), str) and root["path"].strip()
         else root
         for root in workspace_roots

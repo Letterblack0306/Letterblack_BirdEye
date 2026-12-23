@@ -152,8 +152,11 @@ def load_workspaces(config_path: Path) -> tuple[Workspace, ...]:
             continue
         name = _required_text(item.get(root_name_key), f"{root_name_key}").strip().lower()
         raw_path = _required_text(item.get("path"), f"roots[{name}].path")
-        raw_candidate = Path(raw_path).expanduser()
-        path = raw_candidate.resolve() if raw_candidate.is_absolute() else (_runtime_root(config_path) / raw_candidate).resolve()
+        if raw_path.startswith("ssh://"):
+            path = Path(raw_path)
+        else:
+            raw_candidate = Path(raw_path).expanduser()
+            path = raw_candidate.resolve() if raw_candidate.is_absolute() else (_runtime_root(config_path) / raw_candidate).resolve()
         # Unrelated roots may live on drives not present on this machine
         # (removable/mapped drives). They must not block execution in the
         # requested workspace; existence is enforced in resolve_workspace.
@@ -2342,7 +2345,10 @@ def _execution_workspace_inner(config_path: Path, name: str) -> Workspace:
         raise BridgeError("Cannot establish configured workspace boundaries")
     matches = []
     for item in roots:
-        raw_item_path = Path(item["path"]).expanduser()
+        raw_path_str = str(item.get("path") or "").strip()
+        if not raw_path_str or raw_path_str.startswith("ssh://"):
+            continue
+        raw_item_path = Path(raw_path_str).expanduser()
         parent = raw_item_path.resolve() if raw_item_path.is_absolute() else (_runtime_root(config_path) / raw_item_path).resolve()
         if not resolved.is_relative_to(parent):
             continue

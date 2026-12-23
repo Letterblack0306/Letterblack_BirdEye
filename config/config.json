@@ -13,7 +13,7 @@
   "roots": [
     {
       "id": "main",
-      "path": "systems/main",
+      "path": "ssh://main",
       "machine": "Letterblack",
       "remote_id": "main",
       "class": "workspace",
@@ -26,7 +26,7 @@
     },
     {
       "id": "mini",
-      "path": "systems/mini",
+      "path": "ssh://mini",
       "machine": "LetterBlack_Min",
       "remote_id": "mini",
       "class": "workspace",

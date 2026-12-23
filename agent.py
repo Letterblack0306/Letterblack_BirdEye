@@ -380,7 +380,7 @@ class Context:
             raw_path = str(item.get("path", "")).strip()
             if not raw_path:
                 raise GovernanceError(f"Knowledge root '{name}' has no path")
-            path = configured_path(raw_path)
+            path = Path(raw_path) if raw_path.startswith("ssh://") else configured_path(raw_path)
             if name in names:
                 raise GovernanceError(f"Duplicate knowledge root name: {name}")
             key = str(path).casefold()
