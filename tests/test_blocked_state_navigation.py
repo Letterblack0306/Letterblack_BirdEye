@@ -26,12 +26,13 @@ def test_birdeye_status_separates_core_runtime_and_provides_fallback_when_index_
     nav = res["navigation"]
     assert nav["blocked_state"] == "INDEX_DEGRADED"
     assert nav["is_dead_end"] is False
+    assert nav["deny_is_final_for_route"] is True
     stages = [step["stage"] for step in nav["fallback_path"]]
     assert stages == [
-        "governance_context",
-        "safe_inspection",
-        "evidence_and_history",
-        "next_action_or_escalate",
+        "live_inspection",
+        "memory_and_history",
+        "logs_and_reports",
+        "plan_and_execute_or_escalate",
     ]
 
 
@@ -46,7 +47,14 @@ def test_unassigned_workspace_error_returns_navigable_fallback_path():
 
 
 def test_instructions_define_navigable_blocked_state():
-    assert "Blocked is a navigable state, not a dead end." in bird.BIRDEYE_MCP_INSTRUCTIONS
+    expected_prefix = (
+        "For troubleshooting or find-the-problem tasks: (1) inspect the live target with workspace_run, "
+        "read-only commands first; (2) search memory and past history; (3) check logs and reports; "
+        "(4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs."
+    )
+    assert bird.BIRDEYE_MCP_INSTRUCTIONS.startswith(expected_prefix)
+    assert "Outside the troubleshooting order above, the agent independently decides" in bird.BIRDEYE_MCP_INSTRUCTIONS
+    assert "Blocked is a navigable state, not a dead end (a DENY remains final for that route" in bird.BIRDEYE_MCP_INSTRUCTIONS
 
 
 def test_workspace_command_history_includes_ok_true():

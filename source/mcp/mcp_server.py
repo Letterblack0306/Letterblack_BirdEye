@@ -182,16 +182,17 @@ def refresh_live_runtime(
 
 
 BIRDEYE_MCP_INSTRUCTIONS = (
+    "For troubleshooting or find-the-problem tasks: (1) inspect the live target with workspace_run, read-only commands first; (2) search memory and past history; (3) check logs and reports; (4) plan, then use the tools the plan needs. For simple questions or other tasks, use only what the task needs.\n"
     "BirdEye is an independent local MCP gateway for workspace evidence, capabilities, governed execution, and user-configured Memory, Skills, and knowledge roots. Reused LBE functionality is embedded as BirdEye-owned capability; BirdEye does not require the separate original LBE or Brew product at runtime.\n"
     "At task entry, recover the original user objective, acceptance requirements, applicable active rules, relevant prior decisions, corrections, already verified progress and known failures from existing evidence. Discover actual available capabilities and resolve target identity before consequential decisions. Retrieve progressively; do not require exhaustive lookup or a fixed preflight. Distinguish requirements, constraints, assumptions and implementation choices. Trace causes, dependencies and consequences before selecting a repair.\n"
-    "At task entry, understand the user's objective and discover BirdEye's available tools. The agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output neither allows an operation nor proves task completion.\n"
+    "At task entry, understand the user's objective and discover BirdEye's available tools. Outside the troubleshooting order above, the agent independently decides which capabilities are relevant and how to sequence them. The single `lbe` tool exposes optional inspection and intelligence operations; use capabilities, status, context, profile, evidence, guard, or historical memory when useful. LBE inspection and preflight are not mandatory prerequisites for ordinary actions, and inspection output neither allows an operation nor proves task completion.\n"
     "Use the appropriate BirdEye tool for local files, repositories, workspaces, history, and commands instead of asking the user to provide information BirdEye can access. Supply the resolved registered workspace ID, an allowed local absolute path, or explicitly configured machine-qualified target as appropriate; never guess a workspace, impose unnecessary registration, or switch machines after a remote failure.\n"
     "Policy is enforced by the tool itself: authorization means only the decision field returned by the tool (ALLOW or DENY with a reason). ALLOW means proceed. DENY ends that route - read its reason and adapt to the next available route that fits. Do not guess permission or treat a missing DENY as a block; stop only when every suitable route returns a real DENY with a receipt. Tool availability and workspace registration alone do not grant permission; do not create approval, ledger, or preflight prerequisites that the active contract does not require.\n"
     "Use evidence proportionate to the task. Prefer current source and fresh runtime observations over historical memory or stale indexes. Select and run relevant checks; independently verify the actual effect and report remaining uncertainty. Exit code 0, a receipt, or an inspection PASS alone does not establish completion.\n"
     "Use the existing task ledger and receipts for multi-step outcome-bearing tasks: retain the original objective, stable task_id and required effects; reuse the ID across execution and recovery. An unbound command is execution tracking only, never a user-outcome acceptance. A partial result, failure or missing verification is a reason to continue applicable work, not a reason to end the user task. Recover using current evidence and the next available route that fits, verify the actual requested effects, and only then claim completion. If stopping is genuinely necessary, distinguish the exact external boundary from recoverable work; preserve the remaining objective for continuation. No ledger or preflight prerequisite is imposed on ordinary operations. For publishing, honor the applicable publication gate.\n"
     "Do not substitute a plan, audit, proposed steps, successful dispatch or status update for requested implementation. A missing capability or failed lookup is not proof that the task is impossible. Recover the existing task ID and verified state after interruption; investigate the actual failure, adapt to another available route that fits, and continue independent work. Before stopping, compare the observed result with the original objective and check that no relevant recoverable work remains. Respect genuine denials; never bypass permission, fabricate evidence or self-approve a required owner decision. For task-specific publication readiness supply evidence.task_id to publication_gate; workspace or global readiness is not task acceptance.\n"
     "Use Memory or resolve/fetch a skill when relevant to the task. Respect an existing skill lock when one applies. Recover from failures using observed evidence and avoid repeating an unchanged failed approach. Keep changes scoped, preserve unrelated work, and leave the workspace coherent.\n"
-    "Blocked is a navigable state, not a dead end. When an index is degraded, a workspace is unassigned, or a route is denied: (1) check governance context (birdeye_roots, lbe) to know what is allowed, (2) use safe inspection tools (workspace_identity, revision_status, birdeye_inspect) to check the live environment, (3) consult memory, command history, logs, and receipts (memory_recall, workspace_command_history, ledger_status) to gather evidence, then (4) choose a permitted next tool or escalate if authorization is required."
+    "Blocked is a navigable state, not a dead end (a DENY remains final for that route; adapt to another permitted route). When an index is degraded, a workspace is unassigned, or a route is denied: (1) inspect the live target with workspace_run (read-only commands first) and safe inspection (workspace_identity, revision_status, birdeye_inspect, birdeye_roots, lbe); (2) search memory and past history (memory_recall, memory_search); (3) check logs, command history, receipts, and reports (workspace_command_history, ledger_status); (4) plan, then use the permitted tools the plan needs or escalate if authorization is required."
 )
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
@@ -3340,30 +3341,31 @@ def _navigation_guidance(
     guidance: dict[str, Any] = {
         "blocked_state": condition,
         "is_dead_end": False,
+        "deny_is_final_for_route": True,
         "fallback_path": [
             {
                 "step": 1,
-                "stage": "governance_context",
-                "tools": ["birdeye_roots", "lbe(operation='status')"],
-                "purpose": "Confirm registered workspaces, active governance rules, and permitted scope.",
+                "stage": "live_inspection",
+                "tools": ["workspace_run", "workspace_identity", "revision_status", "birdeye_inspect", "birdeye_roots", "lbe(operation='status')"],
+                "purpose": "Inspect the live target with workspace_run (read-only commands first) and safe inspection to verify active scope and state without relying on indexing.",
             },
             {
                 "step": 2,
-                "stage": "safe_inspection",
-                "tools": ["workspace_identity", "revision_status", "birdeye_inspect"],
-                "purpose": "Inspect the live filesystem and Git state directly without relying on indexing.",
+                "stage": "memory_and_history",
+                "tools": ["memory_recall", "memory_search", "memory_timeline"],
+                "purpose": "Search memory and past history for prior decisions, known failures, and context.",
             },
             {
                 "step": 3,
-                "stage": "evidence_and_history",
-                "tools": ["memory_recall", "workspace_command_history", "ledger_status"],
-                "purpose": "Consult memory, recent command logs, receipts, and ledger records for evidence.",
+                "stage": "logs_and_reports",
+                "tools": ["workspace_command_history", "ledger_status"],
+                "purpose": "Check logs, recent command history, receipts, and ledger reports for evidence.",
             },
             {
                 "step": 4,
-                "stage": "next_action_or_escalate",
+                "stage": "plan_and_execute_or_escalate",
                 "tools": ["workspace_run", "lbe(operation='guard')"],
-                "purpose": "Select a permitted next route or escalate explicitly if additional authorization is needed.",
+                "purpose": "Plan, then use the permitted tools the plan needs or escalate if authorization is required; a DENY remains final for that route.",
             },
         ],
     }
