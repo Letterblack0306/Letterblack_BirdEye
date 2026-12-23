@@ -10,6 +10,7 @@ using System.Web.Script.Serialization;
 class AllowedWorkspaceEntry {
   public string path { get; set; }
   public string permission { get; set; } // "read_only" or "write_allowed"
+  public bool? lbe_enabled { get; set; } // default true: LBE governance/guards apply to this workspace
 }
 
 class LocalPolicyData {
@@ -85,9 +86,21 @@ static class LocalAccessPolicy {
     string perm = (permission == "write_allowed") ? "write_allowed" : "read_only";
     if (existing != null) {
       existing.permission = perm;
+      if (!existing.lbe_enabled.HasValue) existing.lbe_enabled = true;
     } else {
-      policy.allowed_paths.Add(new AllowedWorkspaceEntry { path = full, permission = perm });
+      policy.allowed_paths.Add(new AllowedWorkspaceEntry { path = full, permission = perm, lbe_enabled = true });
     }
+    Save(policy);
+    return true;
+  }
+
+  public static bool TogglePathLbe(LocalPolicyData policy, string folderPath) {
+    if (policy.allowed_paths == null) return false;
+    var entry = policy.allowed_paths.FirstOrDefault(e =>
+      e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
+    if (entry == null) return false;
+    bool cur = entry.lbe_enabled.HasValue ? entry.lbe_enabled.Value : true;
+    entry.lbe_enabled = !cur;
     Save(policy);
     return true;
   }

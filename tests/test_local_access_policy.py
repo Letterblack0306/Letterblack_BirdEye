@@ -63,8 +63,8 @@ def test_workspace_only_enforces_approved_paths_and_permissions(tmp_path, monkey
             "system_access": False,
             "paused": False,
             "allowed_paths": [
-                {"path": str(approved_rw), "permission": "write_allowed"},
-                {"path": str(approved_ro), "permission": "read_only"},
+                {"path": str(approved_rw), "permission": "write_allowed", "lbe_enabled": True},
+                {"path": str(approved_ro), "permission": "read_only", "lbe_enabled": False},
             ],
         },
     )
@@ -75,15 +75,15 @@ def test_workspace_only_enforces_approved_paths_and_permissions(tmp_path, monkey
     assert deny is not None and deny["error"] == "LOCAL_WORKSPACE_POLICY_DENY"
     assert deny["authority"]["decision"] == "DENY"
 
-    # Approved RW path + nested subdir allowed as write_allowed
+    # Approved RW path + nested subdir allowed as write_allowed with LBE enabled
     nested = approved_rw / "sub"
     nested.mkdir()
     deny_rw, ctx_rw = check_ws(str(nested))
-    assert deny_rw is None and ctx_rw["permission"] == "write_allowed"
+    assert deny_rw is None and ctx_rw["permission"] == "write_allowed" and ctx_rw["lbe_enabled"] is True
 
-    # Approved RO path allowed as read_only
+    # Approved RO path allowed as read_only with LBE disabled
     deny_ro, ctx_ro = check_ws(str(approved_ro))
-    assert deny_ro is None and ctx_ro["permission"] == "read_only"
+    assert deny_ro is None and ctx_ro["permission"] == "read_only" and ctx_ro["lbe_enabled"] is False
 
     # Desktop/Browser system actions denied, status allowed
     deny_sys, summary = check_sys(is_status=False)

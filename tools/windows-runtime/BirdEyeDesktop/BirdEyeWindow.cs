@@ -372,6 +372,7 @@ class BirdEyeWindowHost {
       <Border Grid.Row='1' BorderBrush='#1F1F22' BorderThickness='0,0,0,1' Padding='22,0'>
         <StackPanel Orientation='Horizontal'>
           <Button x:Name='TabAccess' Content='Access' Style='{StaticResource NavTab}'/>
+          <Button x:Name='TabWorkspace' Content='Workspace' Style='{StaticResource NavTab}'/>
           <Button x:Name='TabServices' Content='Apps &amp; Services' Style='{StaticResource NavTab}'/>
           <Button x:Name='TabDisplay' Content='Display' Style='{StaticResource NavTab}'/>
         </StackPanel>
@@ -437,26 +438,9 @@ class BirdEyeWindowHost {
             <Button x:Name='BtnDisconnectO' Grid.Column='6' Content='Unmount' Style='{StaticResource BtnGhost}'/>
           </Grid>
 
-          <Border Height='1' Background='#1F1F22' Margin='0,0,0,16'/>
-
-          <!-- Section 2: Approved Workspace Paths -->
-          <Grid Margin='0,0,0,10'>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width='*'/>
-              <ColumnDefinition Width='Auto'/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation='Horizontal'>
-              <TextBlock Text='APPROVED WORKSPACES' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
-              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='In Workspace-Only mode, BirdEye agents can only read or modify folders you explicitly add here. Click Read-Only / Write on any folder to change its permission.'/>
-            </StackPanel>
-            <Button x:Name='BtnAddPath' Grid.Column='1' Content='+ Add Folder' Style='{StaticResource BtnPrimary}'/>
-          </Grid>
-
-          <StackPanel x:Name='PathsList' Margin='0,0,0,16'/>
-
           <Border Height='1' Background='#1F1F22' Margin='0,0,0,14'/>
 
-          <!-- Section 3: System Boundary Toggles -->
+          <!-- Section 2: System Boundary Toggles -->
           <TextBlock Text='ACCESS CONTROL' Style='{StaticResource SectionKicker}' Margin='0,0,0,10'/>
 
           <Grid Margin='0,0,0,12'>
@@ -482,6 +466,23 @@ class BirdEyeWindowHost {
             </StackPanel>
             <CheckBox x:Name='ChkPauseAll' Grid.Column='1' Style='{StaticResource PillToggle}'/>
           </Grid>
+        </StackPanel>
+
+        <!-- TAB 2: WORKSPACE -->
+        <StackPanel x:Name='PanelWorkspace' Visibility='Collapsed'>
+          <Grid Margin='0,0,0,12'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='Auto'/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
+              <TextBlock Text='WORKSPACE PATHS &amp; LBE SCOPE' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Add or remove local workspace paths that BirdEye agents can access. Toggle Write / Read-Only and LBE On / Off per folder to control where LBE governance and guards take effect.'/>
+            </StackPanel>
+            <Button x:Name='BtnAddPath' Grid.Column='1' Content='+ Add Path' Style='{StaticResource BtnPrimary}'/>
+          </Grid>
+
+          <StackPanel x:Name='PathsList' Margin='0,0,0,12'/>
         </StackPanel>
 
         <!-- TAB 2: APPS & SERVICES -->
@@ -759,8 +760,9 @@ class BirdEyeWindowHost {
     }
 
     foreach (var entry in policy.allowed_paths.ToList()) {
-      var g = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+      var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
       g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
       g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
       g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -776,6 +778,28 @@ class BirdEyeWindowHost {
       };
       Grid.SetColumn(pathText, 0);
 
+      bool lbeOn = !entry.lbe_enabled.HasValue || entry.lbe_enabled.Value;
+      var lbeBtn = new Button {
+        Content = lbeOn ? "LBE: ON" : "LBE: OFF",
+        FontFamily = new FontFamily("Consolas"),
+        FontSize = 11,
+        Padding = new Thickness(8, 3, 8, 3),
+        Margin = new Thickness(0, 0, 6, 0),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        Background = Brushes.Transparent,
+        BorderBrush = new SolidColorBrush(lbeOn ? Color.FromRgb(0x3A, 0x52, 0x6B) : Color.FromRgb(0x3A, 0x3A, 0x3F)),
+        BorderThickness = new Thickness(1),
+        Foreground = new SolidColorBrush(lbeOn ? Color.FromRgb(0x9E, 0xC8, 0xF5) : Color.FromRgb(0x8E, 0x8E, 0x93)),
+        ToolTip = "Click to toggle whether LBE governance and guards apply to this workspace path"
+      };
+      string capturedPath = entry.path;
+      lbeBtn.Click += delegate {
+        LocalAccessPolicy.TogglePathLbe(policy, capturedPath);
+        setFooter("Updated LBE scope: " + capturedPath);
+        onChanged();
+      };
+      Grid.SetColumn(lbeBtn, 1);
+
       bool isWrite = String.Equals(entry.permission, "write_allowed", StringComparison.OrdinalIgnoreCase);
       var permBtn = new Button {
         Content = isWrite ? "Write" : "Read-Only",
@@ -790,13 +814,12 @@ class BirdEyeWindowHost {
         Foreground = new SolidColorBrush(isWrite ? Color.FromRgb(0xA7, 0xD4, 0xA5) : Color.FromRgb(0xEF, 0xD3, 0x9E)),
         ToolTip = "Click to toggle Read-Only / Write"
       };
-      string capturedPath = entry.path;
       permBtn.Click += delegate {
         LocalAccessPolicy.TogglePathPermission(policy, capturedPath);
         setFooter("Updated permission: " + capturedPath);
         onChanged();
       };
-      Grid.SetColumn(permBtn, 1);
+      Grid.SetColumn(permBtn, 2);
 
       var rmBtn = new Button {
         Content = "×",
@@ -806,16 +829,17 @@ class BirdEyeWindowHost {
         Background = Brushes.Transparent,
         BorderBrush = Brushes.Transparent,
         Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0x8E, 0x93)),
-        ToolTip = "Remove folder"
+        ToolTip = "Remove workspace path"
       };
       rmBtn.Click += delegate {
         LocalAccessPolicy.RemovePath(policy, capturedPath);
         setFooter("Removed: " + capturedPath);
         onChanged();
       };
-      Grid.SetColumn(rmBtn, 2);
+      Grid.SetColumn(rmBtn, 3);
 
       g.Children.Add(pathText);
+      g.Children.Add(lbeBtn);
       g.Children.Add(permBtn);
       g.Children.Add(rmBtn);
       container.Children.Add(g);
@@ -829,14 +853,17 @@ class BirdEyeWindowHost {
     ((TextBlock)w.FindName("HeaderTitle")).Text = "BirdEye  ·  " + host;
 
     var tAccess = (Button)w.FindName("TabAccess");
+    var tWs = (Button)w.FindName("TabWorkspace");
     var tServ = (Button)w.FindName("TabServices");
     var tDisp = (Button)w.FindName("TabDisplay");
     var pAccess = (StackPanel)w.FindName("PanelAccess");
+    var pWs = (StackPanel)w.FindName("PanelWorkspace");
     var pServ = (StackPanel)w.FindName("PanelServices");
     var pDisp = (StackPanel)w.FindName("PanelDisplay");
-    if (tabIndex == 1) SelectTab(tServ, new[] { tAccess, tDisp }, pServ, new UIElement[] { pAccess, pDisp });
-    else if (tabIndex == 2) SelectTab(tDisp, new[] { tAccess, tServ }, pDisp, new UIElement[] { pAccess, pServ });
-    else SelectTab(tAccess, new[] { tServ, tDisp }, pAccess, new UIElement[] { pServ, pDisp });
+    if (tabIndex == 1) SelectTab(tWs, new[] { tAccess, tServ, tDisp }, pWs, new UIElement[] { pAccess, pServ, pDisp });
+    else if (tabIndex == 2) SelectTab(tServ, new[] { tAccess, tWs, tDisp }, pServ, new UIElement[] { pAccess, pWs, pDisp });
+    else if (tabIndex == 3) SelectTab(tDisp, new[] { tAccess, tWs, tServ }, pDisp, new UIElement[] { pAccess, pWs, pServ });
+    else SelectTab(tAccess, new[] { tWs, tServ, tDisp }, pAccess, new UIElement[] { pWs, pServ, pDisp });
 
     ((System.Windows.Shapes.Ellipse)w.FindName("DriveDot")).Fill = new SolidColorBrush(Color.FromRgb(0xA7, 0xD4, 0xA5));
     ((TextBlock)w.FindName("DriveBadgeText")).Text = @"Mounted · O:\current";
@@ -848,8 +875,8 @@ class BirdEyeWindowHost {
       system_access = false,
       paused = false,
       allowed_paths = new System.Collections.Generic.List<AllowedWorkspaceEntry> {
-        new AllowedWorkspaceEntry { path = @"C:\Users\Letterblack\Projects\BirdEyeApp", permission = "write_allowed" },
-        new AllowedWorkspaceEntry { path = @"D:\Assets\BrandKit", permission = "read_only" }
+        new AllowedWorkspaceEntry { path = @"C:\Users\Letterblack\Projects\BirdEyeApp", permission = "write_allowed", lbe_enabled = true },
+        new AllowedWorkspaceEntry { path = @"D:\Assets\BrandKit", permission = "read_only", lbe_enabled = false }
       }
     };
     RenderPathsList((StackPanel)w.FindName("PathsList"), samplePolicy, () => { }, _ => { });
@@ -931,16 +958,19 @@ class BirdEyeWindowHost {
     }
 
     var tAccess = (Button)w.FindName("TabAccess");
+    var tWs = (Button)w.FindName("TabWorkspace");
     var tServ = (Button)w.FindName("TabServices");
     var tDisp = (Button)w.FindName("TabDisplay");
     var pAccess = (StackPanel)w.FindName("PanelAccess");
+    var pWs = (StackPanel)w.FindName("PanelWorkspace");
     var pServ = (StackPanel)w.FindName("PanelServices");
     var pDisp = (StackPanel)w.FindName("PanelDisplay");
-    SelectTab(tAccess, new[] { tServ, tDisp }, pAccess, new UIElement[] { pServ, pDisp });
+    SelectTab(tAccess, new[] { tWs, tServ, tDisp }, pAccess, new UIElement[] { pWs, pServ, pDisp });
 
-    tAccess.Click += delegate { SelectTab(tAccess, new[] { tServ, tDisp }, pAccess, new UIElement[] { pServ, pDisp }); };
-    tServ.Click += delegate { SelectTab(tServ, new[] { tAccess, tDisp }, pServ, new UIElement[] { pAccess, pDisp }); };
-    tDisp.Click += delegate { SelectTab(tDisp, new[] { tAccess, tServ }, pDisp, new UIElement[] { pAccess, pServ }); };
+    tAccess.Click += delegate { SelectTab(tAccess, new[] { tWs, tServ, tDisp }, pAccess, new UIElement[] { pWs, pServ, pDisp }); };
+    tWs.Click += delegate { SelectTab(tWs, new[] { tAccess, tServ, tDisp }, pWs, new UIElement[] { pAccess, pServ, pDisp }); };
+    tServ.Click += delegate { SelectTab(tServ, new[] { tAccess, tWs, tDisp }, pServ, new UIElement[] { pAccess, pWs, pDisp }); };
+    tDisp.Click += delegate { SelectTab(tDisp, new[] { tAccess, tWs, tServ }, pDisp, new UIElement[] { pAccess, pWs, pServ }); };
 
     var scopeDot = (System.Windows.Shapes.Ellipse)w.FindName("ScopeDot");
     var scopeText = (TextBlock)w.FindName("ScopeText");

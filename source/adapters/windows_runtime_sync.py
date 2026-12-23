@@ -143,11 +143,13 @@ def _check_local_workspace_policy(target_path):
     except Exception:
         return {"ok": False, "error": "LOCAL_WORKSPACE_POLICY_DENY", "authority": {"decision": "DENY", "reason": "Invalid target path under Workspace-Only policy"}}, None
     _matched_perm = None
+    _matched_lbe = True
     for _entry in _raw_allowed:
         try:
             _allowed_norm = os.path.normcase(os.path.abspath(str(_entry["path"])))
             if os.path.commonpath([_target_norm, _allowed_norm]) == _allowed_norm:
                 _matched_perm = str(_entry.get("permission") or "read_only").strip().lower()
+                _matched_lbe = bool(_entry.get("lbe_enabled", True))
                 break
         except ValueError:
             continue
@@ -159,9 +161,9 @@ def _check_local_workspace_policy(target_path):
                 "decision": "DENY",
                 "reason": f"Path '{target_path}' is not in the user's approved BirdEye App workspace folders (Workspace-Only mode).",
             },
-            "recovery": "Add this folder in the BirdEye Desktop App under 'Approved Workspace Paths' or enable 'Allow System-Level Access'.",
+            "recovery": "Add this folder in the BirdEye Desktop App under the 'Workspace' tab or enable 'Allow System-Level Access'.",
         }, None
-    return None, {"policy": _pol, "permission": _matched_perm}
+    return None, {"policy": _pol, "permission": _matched_perm, "lbe_enabled": _matched_lbe}
 
 def _check_local_system_policy(is_status=False):
     _pol = _load_local_access_policy()
