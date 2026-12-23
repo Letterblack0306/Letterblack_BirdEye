@@ -2,8 +2,8 @@
 name: sqlite-wal-safe-operations
 description: SQLite WAL-mode backup, snapshot, and migration for BirdEye state databases. Uses the online .backup API, VACUUM INTO hot snapshot, and safe restore with -wal/-shm clearing. Never raw-file-copy a live database; never mount writable SQLite across SSHFS.
 license: MIT
-compatibility: 'sqlite3 3.27+, sqlite3 3.47+'
 metadata:
+  compatibility: 'sqlite3 3.27+, sqlite3 3.47+'
   source: "Official sqlite.org, LET-60 Oct 25 lock failure, practitioner reports"
   observed_date: "2026-12-20"
   maturity: "READY_TO_AUTHOR"

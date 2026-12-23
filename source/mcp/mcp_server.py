@@ -1753,40 +1753,20 @@ def _agent_skill_metadata(rel: str, content: str) -> dict[str, str] | None:
     """
     if Path(rel).name != "SKILL.md":
         return None
+    from tools.skills.quick_validate import validate_skill_frontmatter
+
+    valid, _reason = validate_skill_frontmatter(content, expected_dir_name=Path(rel).parent.name)
+    if not valid:
+        return None
     lines = content.lstrip("\ufeff").splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None
-    try:
-        end = lines.index("---", 1)
-    except ValueError:
-        return None
-    # Parse real YAML rather than approximating the standard with colon splits.
-    # A malformed or nonconforming skill stays discoverable as documentation,
-    # but must not be selected as an executable task skill.
-    try:
-        import yaml
-        parsed = yaml.safe_load("\n".join(lines[1:end]))
-    except Exception:
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    name = parsed.get("name")
-    description = parsed.get("description")
-    if (not isinstance(name, str) or not isinstance(description, str)
-        or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
-        or len(name) > 64 or Path(rel).parent.name != name
-        or not description.strip() or len(description) > 1024):
-        return None
-    compatibility = parsed.get("compatibility")
-    if compatibility is not None and (not isinstance(compatibility, str)
-                                      or not 1 <= len(compatibility) <= 500):
-        return None
-    metadata = parsed.get("metadata")
-    if metadata is not None and (not isinstance(metadata, dict)
-                                 or not all(isinstance(k, str) and isinstance(v, str)
-                                            for k, v in metadata.items())):
-        return None
-    return {"name": name, "description": description, "format": "agent-skills"}
+    end = lines.index("---", 1)
+    import yaml
+    parsed = yaml.safe_load("\n".join(lines[1:end]))
+    return {
+        "name": str(parsed["name"]).strip(),
+        "description": str(parsed["description"]).strip(),
+        "format": "agent-skills",
+    }
 
 
 def _skills_catalog(query: str, prefix: str, max_results: int, offset: int) -> dict[str, Any]:

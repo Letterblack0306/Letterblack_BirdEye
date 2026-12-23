@@ -2,8 +2,8 @@
 name: ae-render-and-verify-async
 description: After Effects saveFrameToPng asynchronous frame verification for AEP_Chat+Gen. Unique per-invocation export paths, bounded file-readiness poll covering the ~450 ms flush window, PNG signature/IEND integrity check, frame_sha256 computation only after readiness, durable receipts with immutable task IDs.
 license: MIT
-compatibility: 'After Effects CEP/ExtendScript, Node.js'
 metadata:
+  compatibility: 'After Effects CEP/ExtendScript, Node.js'
   source: "LET-147, aftereffects-mcp repo (single source mirrored on Glama)"
   observed_date: "2026-12-20"
   maturity: "EXPERIMENTAL"

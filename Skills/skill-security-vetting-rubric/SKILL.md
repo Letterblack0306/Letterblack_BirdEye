@@ -2,8 +2,8 @@
 name: skill-security-vetting-rubric
 description: Third-party skill supply-chain intake gate. Enumerate full directory tree before import, audit frontmatter allowed-tools, screen for prompt injection and authority escalation, normalize lowercase hyphenated identifiers, record provenance (source URL/commit SHA, license, observed date, SHA-256 hash). Mandatory before importing any external skill folder into Letterblack. Skills never grant execution authority.
 license: MIT
-compatibility: 'agentskills.io spec, any skill folder'
 metadata:
+  compatibility: 'agentskills.io spec, any skill folder'
   source: "agentskills.io, arXiv:2602.12430v3, arXiv:2606.16287v2, Safeguard, addyosmani/agent-skills"
   observed_date: "2026-12-20"
   maturity: "MANDATORY_BEFORE_IMPORT"
