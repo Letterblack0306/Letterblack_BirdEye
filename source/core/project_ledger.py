@@ -25,6 +25,8 @@ _EVIDENCE_EVENT_KINDS = {
     "integration.evidence": "integration.evidence",
     "runtime": "runtime.evidence",
     "runtime.evidence": "runtime.evidence",
+    "consumer": "consumer.acceptance",
+    "consumer.acceptance": "consumer.acceptance",
 }
 
 
@@ -562,8 +564,8 @@ class ProjectLedger:
                 "status": "OPEN",
                 "task_status": "in_progress",
                 "error": "invalid_evidence_kind",
-                "needs": ["evidence_kind set to 'test.evidence', 'integration.evidence', or 'runtime.evidence'"],
-                "reason": "Task remains open — evidence_kind needs to be one of: test.evidence, integration.evidence, runtime.evidence.",
+                "needs": ["evidence_kind set to 'test.evidence', 'integration.evidence', 'runtime.evidence', or 'consumer.acceptance'"],
+                "reason": "Task remains open — evidence_kind needs to be one of: test.evidence, integration.evidence, runtime.evidence, consumer.acceptance.",
                 "task_id": cleaned_task,
             }
         cleaned_summary = str(summary or "").strip()
@@ -593,6 +595,18 @@ class ProjectLedger:
                 "task_id": cleaned_task,
             }
         details_obj = dict(details or {}) if isinstance(details, dict) else {}
+        if normalized_kind == "consumer.acceptance":
+            consumer_name = str(details_obj.get("consumer") or "").strip()
+            if not consumer_name or _is_vague_placeholder(consumer_name):
+                return {
+                    "ok": False,
+                    "status": "OPEN",
+                    "task_status": "in_progress",
+                    "error": "missing_consumer_identity",
+                    "needs": ["evidence.consumer naming the consuming product or independent verifier accepting this delivery"],
+                    "reason": "Task remains open — consumer.acceptance needs evidence.consumer identifying who independently verified the delivered artifact.",
+                    "task_id": cleaned_task,
+                }
         now = utc_now()
         with self._lock, self._connect() as db:
             task = db.execute("SELECT task_id, workspace FROM tasks WHERE task_id=?", (cleaned_task,)).fetchone()
@@ -783,6 +797,7 @@ class ProjectLedger:
             "test.evidence": [],
             "integration.evidence": [],
             "runtime.evidence": [],
+            "consumer.acceptance": [],
         }
         for row in event_rows:
             if row["kind"] in evidence_receipts:
@@ -2084,6 +2099,44 @@ class ProjectLedger:
                 "task_id": cleaned,
                 "execution_id": latest.get("execution_id"),
             }
+        required_consumer = str(task_evidence.get("required_consumer") or "").strip()
+        needs_consumer = bool(required_consumer or task_evidence.get("consumer_acceptance_required") is True)
+        if needs_consumer:
+            with self._lock, self._connect() as db:
+                consumer_rows = list(
+                    db.execute(
+                        "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='consumer.acceptance' ORDER BY rowid DESC",
+                        (cleaned,),
+                    )
+                )
+            matched_consumer = False
+            for crow in consumer_rows:
+                try:
+                    cp = json.loads(crow["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                if (
+                    str(cp.get("execution_id") or "").strip() == str(latest.get("execution_id") or "").strip()
+                    and str(cp.get("receipt_sha256") or "").strip() == str(latest.get("receipt_sha256") or "").strip()
+                ):
+                    c_name = str((cp.get("details") or {}).get("consumer") or "").strip()
+                    if not required_consumer or c_name.lower() == required_consumer.lower():
+                        matched_consumer = True
+                        break
+            if not matched_consumer:
+                who = required_consumer or "an independent consumer/verifier"
+                return {
+                    "ok": False,
+                    "status": "OPEN",
+                    "task_status": "in_progress",
+                    "error": "missing_consumer_acceptance",
+                    "needs": [
+                        f"record consumer.acceptance from {who} via ledger_record(task_id={cleaned!r}, evidence_kind='consumer.acceptance', summary=..., evidence={{'consumer': {required_consumer or 'verifier'!r}, 'execution_id': {latest.get('execution_id')!r}, 'receipt_sha256': {latest.get('receipt_sha256')!r}}})"
+                    ],
+                    "reason": f"Task remains open — producer execution is verified, but bidirectional consumer.acceptance from {who} is still needed.",
+                    "task_id": cleaned,
+                    "execution_id": latest.get("execution_id"),
+                }
         if not execution_tracking:
             acceptance_error = self._contract_acceptance_error(
                 task_id=cleaned,

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import os
 import subprocess
 import threading
 import time
@@ -79,18 +80,20 @@ class EvidenceCaptureError(RuntimeError):
 def _git(root: Path, *args: str, timeout: int = 30) -> tuple[int, str]:
     proc = None
     try:
-        proc = subprocess.Popen(
-            ["git", "-C", str(root), *args],
-            cwd=str(root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            shell=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        popen_kwargs: dict[str, Any] = {
+            "cwd": str(root),
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "shell": False,
+            "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(["git", "-C", str(root), *args], **popen_kwargs)
         stdout, _ = proc.communicate(timeout=timeout)
         return proc.returncode, stdout
     except subprocess.TimeoutExpired as exc:
@@ -113,7 +116,7 @@ def _required_git(root: Path, *args: str) -> str:
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
-    """Kill git and its children (the Windows git.exe shim spawns a child)."""
+    """Kill a subprocess and its descendant tree on Windows and POSIX."""
     if proc.poll() is not None:
         return
     if hasattr(subprocess, "CREATE_NO_WINDOW"):
@@ -124,6 +127,12 @@ def _kill_tree(proc: subprocess.Popen) -> None:
                 creationflags=subprocess.CREATE_NO_WINDOW, timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired):
+            pass
+    elif os.name != "nt":
+        import signal
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
             pass
     try:
         proc.kill()
@@ -349,11 +358,12 @@ def build_execution_receipt(
     command_hash = _canonical_sha256({"argv": list(argv)})
     stdout_sha = _sha256_text(stdout)
     stderr_sha = _sha256_text(stderr)
-    changed_by_command = (
+    observed_change = (
         before.get("diff_state_sha256") != after.get("diff_state_sha256")
         or bool(introduced)
         or bool(removed)
     )
+    changed_by_command = observed_change
 
     evidence_verified = all(
         state.get("verified") is True and state.get("is_repository") is True
@@ -386,6 +396,31 @@ def build_execution_receipt(
         "preexisting_changed_paths_count": len(before_paths),
         "changed_paths_after": sorted(after_paths)[:_MAX_RECEIPT_PATHS],
         "changed_paths_after_count": len(after_paths),
+        "workspace_changed_during_execution": observed_change,
+        "observed_introduced_paths": introduced,
+        "observed_removed_paths": removed,
+        "mutation_attribution": "observed_unattributed" if observed_change else "none_observed",
+        "concurrent_dirty_state_detected": bool(before_paths),
+        **(
+            {
+                "mutation_attribution_note": (
+                    "Before/after Git snapshots establish only that the workspace changed during "
+                    "the execution window, not causal attribution to this command; concurrent edits may be present."
+                ),
+                **(
+                    {
+                        "concurrent_change_warning": (
+                            f"Workspace already had {len(before_paths)} preexisting dirty path(s) before execution "
+                            f"and changed during the window; verify which changes belong to this command vs concurrent edits."
+                        )
+                    }
+                    if before_paths
+                    else {}
+                ),
+            }
+            if observed_change
+            else {}
+        ),
         "overall_evidence": (
             "UNVERIFIED" if not evidence_verified
             else "FAILED" if timed_out or exit_code != 0
@@ -851,6 +886,18 @@ def sequence_receipt(results: list[dict[str, Any]]) -> dict[str, Any]:
         "exit_code": (failed or results[-1])["exit_code"],
         "timed_out": any(s["timed_out"] for s in steps),
         "workspace_changed_by_command": changed,
+        "workspace_changed_during_execution": changed,
+        "mutation_attribution": "observed_unattributed" if changed else "none_observed",
+        **(
+            {
+                "mutation_attribution_note": (
+                    "Before/after Git snapshots establish only that the workspace changed during "
+                    "the execution window, not causal attribution to this sequence; concurrent edits may be present."
+                )
+            }
+            if changed
+            else {}
+        ),
         "evidence_status": "VERIFIED" if verified else "UNVERIFIED",
         "overall_evidence": ("FAILED" if failed else "UNVERIFIED" if summary["status"] != "PASS"
                              else "REVIEW" if changed else "PROVEN"),

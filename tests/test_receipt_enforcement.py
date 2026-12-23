@@ -214,3 +214,104 @@ def test_workspace_run_timeout_sets_completion_allowed_false(monkeypatch):
     assert res["completion_allowed"] is False
     assert res["needs"] and "timed out" in res["needs"][0]
     assert "Task remains open" in res["continuity_note"]
+
+
+def test_bidirectional_consumer_acceptance_enforced(tmp_path: Path):
+    ledger = ProjectLedger(tmp_path)
+    ledger.record_task(
+        task_id="job-bidir",
+        title="Deliver asset to consumer",
+        workspace="main",
+        intent="deliver verified artifact",
+        evidence={"required_consumer": "LBE Creative Engine"},
+    )
+    exec_id, final = _make_verified_receipt(tmp_path, "job-bidir")
+    ledger.record_execution(
+        task_id="job-bidir",
+        workspace="main",
+        execution_id=exec_id,
+        argv=["python", "build.py"],
+        exit_code=0,
+        timed_out=False,
+        overall_evidence="PROVEN",
+        evaluation_status="PASS",
+        requirement_status="WORKING",
+        receipt_path=final["receipt_path"],
+        receipt_sha256=final["receipt_sha256"],
+        event_history_sha256=final["event_history_sha256"],
+    )
+
+    # Producer alone cannot close task when consumer acceptance is required
+    early = ledger.complete_task(task_id="job-bidir", summary="producer built artifact")
+    assert early["ok"] is False
+    assert early["status"] == "OPEN"
+    assert early["task_status"] == "in_progress"
+    assert early["error"] == "missing_consumer_acceptance"
+    assert early["needs"] and "LBE Creative Engine" in early["needs"][0]
+
+    # Missing consumer identity rejected
+    no_consumer = ledger.record_evidence(
+        task_id="job-bidir",
+        kind="consumer.acceptance",
+        summary="accepted output",
+        execution_id=exec_id,
+        receipt_sha256=final["receipt_sha256"],
+        details={},
+    )
+    assert no_consumer["ok"] is False and no_consumer["error"] == "missing_consumer_identity"
+
+    # Consumer acceptance recorded -> task can now close
+    accepted = ledger.record_evidence(
+        task_id="job-bidir",
+        kind="consumer.acceptance",
+        summary="LBE Creative Engine loaded and validated artifact",
+        execution_id=exec_id,
+        receipt_sha256=final["receipt_sha256"],
+        details={"consumer": "LBE Creative Engine"},
+    )
+    assert accepted["ok"] is True
+
+    digest = ledger.task_continuity_digest("job-bidir")
+    assert len(digest["evidence_receipts"]["consumer.acceptance"]) == 1
+
+    closed = ledger.complete_task(task_id="job-bidir", summary="producer and consumer verified")
+    assert closed["ok"] is True and closed["status"] == "completed"
+
+
+def test_concurrent_change_attribution_warning(tmp_path: Path):
+    from source.evidence.execution_evidence import build_execution_receipt
+
+    before = {
+        "is_repository": True,
+        "verified": True,
+        "error": None,
+        "head": "abc123",
+        "branch": "master",
+        "changed_paths": ["other_agent_file.py"],
+        "dirty_file_sha256": {"other_agent_file.py": "1" * 64},
+        "dirty_file_hashes_truncated": False,
+        "untracked_truncated": False,
+        "diff_state_sha256": "a" * 64,
+    }
+    after = {
+        **before,
+        "changed_paths": ["other_agent_file.py", "concurrent_edit.py"],
+        "dirty_file_sha256": {"other_agent_file.py": "1" * 64, "concurrent_edit.py": "2" * 64},
+        "diff_state_sha256": "b" * 64,
+    }
+    rec = build_execution_receipt(
+        root=tmp_path,
+        argv=["git", "status"],
+        exit_code=0,
+        timed_out=False,
+        stdout="",
+        stderr="",
+        started_at="2026-12-23T00:00:00+00:00",
+        completed_at="2026-12-23T00:00:01+00:00",
+        elapsed_seconds=1.0,
+        before=before,
+        after=after,
+    )
+    assert rec["concurrent_dirty_state_detected"] is True
+    assert rec["mutation_attribution"] == "observed_unattributed"
+    assert "preexisting dirty path(s)" in rec["concurrent_change_warning"]

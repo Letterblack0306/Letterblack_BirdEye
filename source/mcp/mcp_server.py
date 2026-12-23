@@ -584,7 +584,7 @@ _LEDGER_STATUS_SCHEMA = {
 
 _LEDGER_RECORD_SCHEMA = {
     "name": "ledger_record",
-    "description": "Use when creating or updating a tracked job's intent, requirements, and evidence in the project ledger, or recording typed verification evidence (evidence_kind='test.evidence'|'integration.evidence'|'runtime.evidence') bound to a verified execution receipt. Fallback: use ledger_status to inspect existing task_ids first.",
+    "description": "Use when creating or updating a tracked job's intent, requirements, and evidence in the project ledger, or recording typed verification/acceptance evidence (evidence_kind='test.evidence'|'integration.evidence'|'runtime.evidence'|'consumer.acceptance') bound to a verified execution receipt. Fallback: use ledger_status to inspect existing task_ids first.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -597,7 +597,10 @@ _LEDGER_RECORD_SCHEMA = {
             "evidence": {"type": "object"},
             "evidence_kind": {
                 "type": "string",
-                "enum": ["test.evidence", "integration.evidence", "runtime.evidence", "test", "integration", "runtime"],
+                "enum": [
+                    "test.evidence", "integration.evidence", "runtime.evidence", "consumer.acceptance",
+                    "test", "integration", "runtime", "consumer",
+                ],
             },
             "summary": {"type": "string"},
         },
