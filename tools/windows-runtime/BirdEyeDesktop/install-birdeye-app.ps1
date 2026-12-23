@@ -51,6 +51,7 @@ $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $exePath
 $shortcut.Arguments = '--open'
 $shortcut.WorkingDirectory = $desktopDst
+$shortcut.IconLocation = "$exePath,0"
 $shortcut.Description = 'BirdEye — Host Workspace Agent & Control'
 $shortcut.Save()
 
