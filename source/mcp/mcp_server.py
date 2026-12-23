@@ -83,7 +83,7 @@ def validate_runtime_config() -> dict[str, str]:
 
 MEMORY_ROOT = _root_from_config("memory")
 _INITIAL_MEMORY_ROOT = MEMORY_ROOT
-SHARED_VECTOR_INDEX = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state"))) / "vectors" / "semantic.db"
+SHARED_VECTOR_INDEX = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT") or str(BIRDEYE_DIR / "state")) / "vectors" / "semantic.db"
 EYE_DATABASE_DIR = Path(os.environ.get("BIRDEYE_EYE_DATA_DIR", str(Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state"))).parent / "eye_Databa")))
 MEMORY_QUERY_INDEX = EYE_DATABASE_DIR / "eye_memory_query_01.db"
 SKILLS_QUERY_INDEX = EYE_DATABASE_DIR / "eye_skills_query_01.db"
@@ -689,7 +689,7 @@ _BROWSER_ACTION_SCHEMA = {
 
 _WORKSPACE_RUN_SCHEMA = {
     "name": "workspace_run",
-    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority.",
+    "description": "Execute direct argv in a local workspace or a configured machine-qualified LAN SSH target for runtime investigation, verification, testing, implementation, and recovery. Remote execution uses the target BirdEye and preserves its original receipts. This BirdEye MCP request is the execution authority.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -2093,7 +2093,7 @@ def _idempotency_key_lock(key: str) -> threading.Lock:
             lock = threading.Lock()
             _IDEMPOTENCY_KEY_LOCKS[key] = lock
         return lock
-_IDEMPOTENCY_CACHE_PATH = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state"))) / "idempotency-cache.json"
+_IDEMPOTENCY_CACHE_PATH = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT") or str(BIRDEYE_DIR / "state")) / "idempotency-cache.json"
 
 
 def _idempotency_cache() -> dict[str, Any]:
@@ -2131,7 +2131,7 @@ def _execute_control_plane_argv(
     task_id: str | None = None,
 ) -> dict[str, Any]:
     from source.evidence.execution_evidence import ExecutionHistory
-    state_dir = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT", str(BIRDEYE_DIR / "state")))
+    state_dir = Path(os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT") or str(BIRDEYE_DIR / "state"))
     ws = Workspace(name=workspace_id, path=BIRDEYE_DIR, permission="write_allowed")
     cmd = tuple(str(item) for item in argv)
     history = ExecutionHistory(state_dir, workspace_id, cmd)
@@ -3332,7 +3332,7 @@ def birdeye_status() -> dict[str, Any]:
         domain_states = {
             domain: (
                 "degraded"
-                if eyes.get("ok") is False or (entry.get("lag") or 0) > 0 or entry.get("status") == "DEGRADED"
+                if (entry.get("lag") or 0) > 0 or entry.get("status") == "DEGRADED"
                 else "ready"
                 if entry.get("local_projection_enabled") and entry.get("schema_valid")
                 else "error"

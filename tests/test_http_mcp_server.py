@@ -113,3 +113,38 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_global_eyes_failure_preserves_healthy_domain_states(monkeypatch):
+    from source.indexing import eye_query
+    domains = {
+        "workspace": {"local_projection_enabled": True, "schema_valid": True, "lag": 0},
+        "memory": {"local_projection_enabled": True, "schema_valid": True, "lag": 0},
+        "skills": {"local_projection_enabled": False, "lag": 0},
+    }
+    monkeypatch.setattr(eye_query, "health", lambda: {"ok": False, "domains": domains})
+    result = bird.birdeye_status()
+    assert result["ok"] is False
+    assert result["status"] == "NOT WORKING"
+    assert result["domains"] == {"workspace": "ready", "memory": "ready", "skills": "optional"}
+
+
+def test_state_root_fallback_resolves_existing_cache_and_vector_paths(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "idempotency-cache.json").write_text("{}")
+    (state / "vectors").mkdir()
+    (state / "vectors" / "semantic.db").touch()
+    monkeypatch.delenv("BIRDEYE_LOCAL_STATE_ROOT", raising=False)
+    monkeypatch.setenv("BIRDEYE_STATE_ROOT", str(state))
+    code = (
+        "from source.mcp import mcp_server as b; "
+        "assert b._IDEMPOTENCY_CACHE_PATH.is_file(); "
+        "assert b.SHARED_VECTOR_INDEX.is_file(); "
+        "assert b._idempotency_cache() == {}"
+    )
+    result = subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
