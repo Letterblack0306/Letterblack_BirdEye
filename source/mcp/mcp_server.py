@@ -3280,7 +3280,10 @@ def knowledge_read(reference: str) -> dict[str, Any]:
 
 
 def _clean_root_entry(root: Any) -> dict[str, Any]:
-    available = root.path.is_dir()
+    raw_path = str(root.path)
+    is_remote_ssh = raw_path.startswith("ssh:")
+    display_path = ("ssh://" + raw_path[4:].lstrip("/")) if is_remote_ssh else raw_path
+    available = True if is_remote_ssh else root.path.is_dir()
     if not root.enabled:
         status = "DISABLED"
     elif available:
@@ -3290,10 +3293,10 @@ def _clean_root_entry(root: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "id": root.name,
         "name": root.name,
-        "path": str(root.path),
+        "path": display_path,
         "root_class": root.root_class,
         "enabled": bool(root.enabled),
-        "mode": "indexed" if root.index_enabled else "live",
+        "mode": "remote-ssh" if is_remote_ssh else ("indexed" if root.index_enabled else "live"),
         "hash_policy": root.hash_policy,
         "git_enabled": bool(root.git_enabled),
         "authority": root.authority,
