@@ -145,6 +145,8 @@ class BirdEyeWindowHost {
       </Setter>
     </Style>
 
+    <Style TargetType='Button' BasedOn='{StaticResource BtnGhost}'/>
+
     <Style x:Key='BtnPrimary' TargetType='Button' BasedOn='{StaticResource BtnGhost}'>
       <Setter Property='Background' Value='#E4E4E7'/>
       <Setter Property='Foreground' Value='#111113'/>
@@ -157,11 +159,12 @@ class BirdEyeWindowHost {
                     BorderBrush='{TemplateBinding BorderBrush}'
                     BorderThickness='{TemplateBinding BorderThickness}'
                     CornerRadius='6' Padding='{TemplateBinding Padding}'>
-              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+              <ContentPresenter TextElement.Foreground='{TemplateBinding Foreground}'
+                                HorizontalAlignment='Center' VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'>
-                <Setter TargetName='bd' Property='Background' Value='#FFFFFF'/>
+                <Setter TargetName='bd' Property='Background' Value='#F4F4F5'/>
               </Trigger>
               <Trigger Property='IsEnabled' Value='False'>
                 <Setter Property='Opacity' Value='0.4'/>
