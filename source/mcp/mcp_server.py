@@ -668,38 +668,14 @@ _REVISION_STATUS_SCHEMA = {
     },
 }
 
-_DESKTOP_ACTION_SCHEMA = {
-    "name": "desktop_action",
-    "description": "Use when inspecting or interacting with a registered Windows desktop (capture modes sha/diff omit images; full includes PNG). Governed by its own desktop controls (Pause, Read-Only Desktop, Display Lock); Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if desktop access is paused or unavailable, use workspace_run or birdeye_inspect.",
+_REMOTE_CONTROL_SCHEMA = {
+    "name": "remote_control",
+    "description": "Use when inspecting or interacting with Chrome (browser) or the Windows desktop (screen/mouse/keyboard) on a registered Windows host via BirdEye's unified remote control. Pass surface='browser' or surface='desktop' (or omit surface to auto-detect from action; action='status' without surface returns both). Governed by its own controls (Pause, Read-Only Desktop, Display Lock, CDP); Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if remote control is paused or unavailable, use workspace_run or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["capture", "cursor", "move", "click", "type", "status"]},
-            "workspace": {"type":"string","minLength":1},
-            "display": {"type":"integer","minimum":0},
-            "mode": {"type":"string","enum":["full","diff","sha","crop","last","lastcrop"]},
-            "x": {"type": "integer"},
-            "y": {"type": "integer"},
-            "button": {"type": "string", "enum": ["left", "right", "middle"]},
-            "text": {"type": "string", "maxLength": 1000},
-            "max_width": {"type": "integer", "minimum": 64, "maximum": 1920},
-            "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
-            "reference_id": {"type": "string"},
-            "force_full": {"type": "boolean"},
-            "request_id": {"type": "string"}
-        },
-        "required": ["action"],
-        "additionalProperties": False
-    }
-}
-
-_BROWSER_ACTION_SCHEMA = {
-    "name": "browser_action",
-    "description": "Use when inspecting or automating Chrome on a registered Windows workspace via BirdEye Puppeteer (mutations require index, expected_url, and selector). Governed by its own browser/CDP and pause controls; Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if Chrome CDP is unavailable or paused, use workspace_run or birdeye_inspect.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": ["status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"]},
+            "surface": {"type": "string", "enum": ["browser", "desktop"], "description": "Optional target surface ('browser' or 'desktop'). Auto-detected from action when omitted; 'status' returns both."},
+            "action": {"type": "string", "enum": ["status", "describe", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press", "capture", "cursor", "move", "type"]},
             "workspace": {"type": "string", "minLength": 1},
             "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
             "index": {"type": "integer", "minimum": 0},
@@ -710,11 +686,20 @@ _BROWSER_ACTION_SCHEMA = {
             "key": {"type": "string"},
             "max_chars": {"type": "integer", "minimum": 500, "maximum": 50000},
             "endpoint": {"type": "string"},
-            "request_id": {"type": "string"}
+            "display": {"type": "integer", "minimum": 0},
+            "mode": {"type": "string", "enum": ["full", "diff", "sha", "crop", "last", "lastcrop"]},
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "text": {"type": "string", "maxLength": 1000},
+            "max_width": {"type": "integer", "minimum": 64, "maximum": 1920},
+            "reference_id": {"type": "string"},
+            "force_full": {"type": "boolean"},
+            "request_id": {"type": "string"},
         },
         "required": ["action"],
-        "additionalProperties": False
-    }
+        "additionalProperties": False,
+    },
 }
 
 _WORKSPACE_RUN_SCHEMA = {
@@ -953,8 +938,7 @@ _TOOL_DEFINITIONS = [
     _IMAGE_GENERATE_SCHEMA,
     _IMAGE_DELIVER_SCHEMA,
     _WORKSPACE_RUN_SCHEMA,
-    _DESKTOP_ACTION_SCHEMA,
-    _BROWSER_ACTION_SCHEMA,
+    _REMOTE_CONTROL_SCHEMA,
     _WORKSPACE_RUN_SEQUENCE_SCHEMA,
     _WORKSPACE_COMMAND_HISTORY_SCHEMA,
     _REVISION_STATUS_SCHEMA,
@@ -998,6 +982,7 @@ _TOOL_REGISTRY = {
     "publication_gate": ("target", "evidence"),
     "skills": ("operation", "prefix", "rel", "max_bytes"),
     "workspace_identity": ("workspace",),
+    "remote_control": ("surface", "workspace", "action", "index", "url", "expected_url", "selector", "value", "key", "max_chars", "endpoint", "display", "mode", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full", "request_id"),
     "desktop_action": ("workspace", "display", "mode", "action", "x", "y", "button", "text", "max_width", "client_id", "reference_id", "force_full", "request_id"),
     "browser_action": ("workspace", "action", "index", "url", "expected_url", "selector", "value", "key", "max_chars", "endpoint", "client_id", "request_id"),
     "image_generate": ("prompt", "provider", "model", "size", "destination", "request_id"),
@@ -1019,6 +1004,7 @@ _MUTATION_TOOLS = {
     "ledger_owed",
     "ledger_complete",
     "skills",
+    "remote_control",
     "desktop_action",
     "browser_action",
     "image_generate",
@@ -2848,6 +2834,42 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             return _skills_call(**params)
         if tool == "workspace_identity":
             return workspace_identity(params.get("workspace"))
+        if tool == "remote_control":
+            from source.adapters.remote_control import resolve_surface as _resolve_rc_surface
+            surface = _resolve_rc_surface(params)
+            if surface == "both":
+                if not (params.get("workspace") or params.get("client_id")):
+                    raise ValueError("Specify the registered Windows workspace via workspace or client_id")
+                argv = [
+                    sys.executable,
+                    "-m",
+                    "source.adapters.remote_control",
+                    json.dumps(params, ensure_ascii=True),
+                    "",
+                ]
+                gate, receipt = governed_tool_invoke(
+                    CONFIG_PATH,
+                    tool_id="remote_control.status",
+                    capability="inspect",
+                    arguments={"surface": "both", "action": "status", "params": {k: v for k, v in params.items() if k != "request_id"}},
+                    runner=lambda _gate: _execute_control_plane_argv(
+                        argv,
+                        timeout_seconds=45,
+                        workspace_id="birdeye-remote-control",
+                    ),
+                    workspace_id="birdeye-remote-control",
+                    workspace_root=BIRDEYE_DIR,
+                    operation_id=params.get("request_id"),
+                    approval_granted=False,
+                )
+                if not receipt.get("ok"):
+                    return {**receipt, "authority": gate}
+                output = json.loads(receipt.get("stdout", "{}"))
+                output["execution_receipt_path"] = receipt.get("execution_history", {}).get("receipt_path")
+                output["authority"] = gate
+                return output
+            tool = "browser_action" if surface == "browser" else "desktop_action"
+            params = {k: v for k, v in params.items() if k != "surface"}
         if tool == "desktop_action":
             action = params.get("action")
             if action not in ("capture", "cursor", "move", "click", "type", "status"):

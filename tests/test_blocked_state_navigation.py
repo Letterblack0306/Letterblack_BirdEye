@@ -89,7 +89,7 @@ def test_instructions_and_main_tool_descriptions():
         "birdeye_search", "birdeye_inspect", "birdeye_roots", "birdeye_status",
         "memory_recall", "memory_search", "skills", "lbe", "ledger_status",
         "workspace_identity", "revision_status", "workspace_run",
-        "workspace_run_sequence", "workspace_command_history", "desktop_action", "browser_action",
+        "workspace_run_sequence", "workspace_command_history", "remote_control",
     }
     by_name = {t["name"]: t["description"] for t in bird._TOOL_DEFINITIONS}
     for name in main_tools:

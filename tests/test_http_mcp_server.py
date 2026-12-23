@@ -119,11 +119,10 @@ def test_workspace_and_ui_tool_descriptions_are_capability_scoped():
     for name in ("workspace_run", "workspace_run_sequence"):
         assert name in by_name
         assert "After inspecting, continue to the requested change" not in by_name[name]
-    for name in ("desktop_action", "browser_action"):
-        assert name in by_name
-        assert "if desktop access is paused or in Workspace-Only mode" not in by_name[name]
-        assert "if Chrome CDP is unavailable or in Workspace-Only mode" not in by_name[name]
-        assert "Workspace-Only mode scopes terminal/filesystem commands separately" in by_name[name]
+    assert "remote_control" in by_name
+    assert "desktop_action" not in by_name
+    assert "browser_action" not in by_name
+    assert "Workspace-Only mode scopes terminal/filesystem commands separately" in by_name["remote_control"]
 
 
 def test_build_app_returns_wsgi_app():

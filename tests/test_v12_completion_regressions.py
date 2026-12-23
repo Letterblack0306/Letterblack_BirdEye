@@ -139,7 +139,7 @@ def test_b2_governed_tools_with_empty_registry_and_image_boundary(
     cfg.write_text(json.dumps({"schema_version": 2, "roots": [], "ssh_targets": []}), encoding="utf-8")
     monkeypatch.setattr(bird, "CONFIG_PATH", cfg)
 
-    desktop_res = bird.invoke("desktop_action", {"action": "cursor"})
+    desktop_res = bird.invoke("remote_control", {"action": "cursor"})
     assert desktop_res["ok"] is False, desktop_res
     assert "Specify the registered Windows workspace" in desktop_res["message"]
 
