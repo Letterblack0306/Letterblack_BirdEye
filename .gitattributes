@@ -1,0 +1,2 @@
+# Windows runtime bridge files use CRLF line endings
+tools/windows-runtime/** text eol=crlf whitespace=-cr-at-eol

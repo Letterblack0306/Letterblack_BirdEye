@@ -584,7 +584,7 @@ _LEDGER_STATUS_SCHEMA = {
 
 _LEDGER_RECORD_SCHEMA = {
     "name": "ledger_record",
-    "description": "Use when creating or updating a tracked job's intent, requirements, and evidence in the project ledger. Fallback: use ledger_status to inspect existing task_ids first.",
+    "description": "Use when creating or updating a tracked job's intent, requirements, and evidence in the project ledger, or recording typed verification evidence (evidence_kind='test.evidence'|'integration.evidence'|'runtime.evidence') bound to a verified execution receipt. Fallback: use ledger_status to inspect existing task_ids first.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -595,8 +595,13 @@ _LEDGER_RECORD_SCHEMA = {
             "intent": {"type": "string"},
             "requirements": {"type": "array", "items": {"type": "string"}},
             "evidence": {"type": "object"},
+            "evidence_kind": {
+                "type": "string",
+                "enum": ["test.evidence", "integration.evidence", "runtime.evidence", "test", "integration", "runtime"],
+            },
+            "summary": {"type": "string"},
         },
-        "required": ["title"],
+        "required": [],
     },
 }
 
@@ -1553,9 +1558,9 @@ def _skills_locked_resource(
     import base64
     if not 1 <= max_bytes <= 1048576:
         raise GovernanceError("resource max_bytes must be between 1 and 1048576")
-    parts = rel.replace("\\\\", "/").split("/")
+    parts = rel.replace("\\", "/").split("/")
     if (not rel.strip() or any(part in {"", ".", ".."} for part in parts)
-            or ":" in rel or rel.startswith(("/", "\\\\"))):
+            or ":" in rel or rel.startswith(("/", "\\"))):
         raise GovernanceError("resource must be a relative path within the locked skill directory")
     workspace = _skills_workspace_root(workspace_root)
     normalized_domain = _skills_domain(domain)
@@ -1772,7 +1777,7 @@ def _skills_catalog(query: str, prefix: str, max_results: int, offset: int) -> d
     if not 1 <= max_results <= 50 or offset < 0:
         raise GovernanceError("catalog max_results must be 1..50 and offset non-negative")
     _skills_refresh()
-    root_prefix = prefix.replace("\\\\", "/")
+    root_prefix = prefix.replace("\\", "/")
     terms = [term for term in re.findall(r"[a-z0-9_-]+", query.lower()) if term]
     conn = _skills_db()
     try:
@@ -2468,6 +2473,28 @@ def _evaluate_deferred_remote_requirement(
     }
 
 
+def _publish_immutable_execution_artifact(path: Path, payload: bytes) -> None:
+    """Publish complete evidence without replacing an existing execution artifact."""
+    fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            if path.read_bytes() != payload:
+                raise GovernanceError(f"conflicting execution artifact: {path.name}")
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        os.unlink(temporary)
+
+
 def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """Persist verified remote SSH receipts and record executions in the gateway's ProjectLedger."""
     # Keep the remote receipt immutable. Query historical references on Oracle only.
@@ -2501,20 +2528,25 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             if not folder.is_relative_to(exec_base):
                 return
             folder.mkdir(parents=True, exist_ok=True)
-            if isinstance(art.get("events"), str):
-                ev_path = folder / "events.jsonl"
-                ev_path.write_bytes(art["events"].encode("utf-8"))
-                hist["events_path"] = str(ev_path)
-            if isinstance(art.get("receipt"), str):
-                rp_path = folder / "receipt.json"
-                rp_path.write_bytes(art["receipt"].encode("utf-8"))
-                hist["receipt_path"] = str(rp_path)
+            pending = [
+                (folder / filename, art[key].encode("utf-8"), field)
+                for key, filename, field in (
+                    ("events", "events.jsonl", "events_path"),
+                    ("receipt", "receipt.json", "receipt_path"),
+                )
+                if isinstance(art.get(key), str)
+            ]
+            for path, payload, _ in pending:
+                if path.exists() and path.read_bytes() != payload:
+                    raise GovernanceError(f"conflicting execution artifact: {path.name}")
+            for path, payload, field in pending:
+                _publish_immutable_execution_artifact(path, payload)
+                hist[field] = str(path)
 
         _write_hist(result.get("execution_history"))
         for cmd in (result.get("commands") or []):
             if isinstance(cmd, dict):
                 _write_hist(cmd.get("execution_history"))
-    result.pop("_remote_artifacts", None)
 
     if tool in {"workspace_run", "workspace_run_sequence"} and isinstance(result.get("execution_history"), dict):
         hist = result["execution_history"]
@@ -2609,6 +2641,7 @@ def _ingest_remote_execution_receipt(tool: str, params: dict[str, Any], result: 
             error=str(result.get("error") or result.get("message") or "remote transport failure"),
             receipt_id=None,
         )
+    result.pop("_remote_artifacts", None)
     return result
 
 
@@ -2762,6 +2795,16 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             view = str(params.get("view") or "summary")
             return _active_project_ledger().status(task_id=params.get("task_id"), view=view)
         if tool == "ledger_record":
+            if params.get("evidence_kind"):
+                ev = params.get("evidence") if isinstance(params.get("evidence"), dict) else {}
+                return _active_project_ledger().record_evidence(
+                    task_id=str(params.get("task_id") or "").strip(),
+                    kind=str(params.get("evidence_kind") or "").strip(),
+                    summary=str(params.get("summary") or params.get("title") or "").strip(),
+                    execution_id=str(ev.get("execution_id") or "").strip(),
+                    receipt_sha256=str(ev.get("receipt_sha256") or "").strip(),
+                    details=ev,
+                )
             if not str(params.get("title") or "").strip():
                 raise GovernanceError("title is required")
             return _active_project_ledger().record_task(
@@ -3204,6 +3247,18 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 result["task_continuation"] = {"task_id": task_id, "outcome_accepted": False,
                     "state": "continuity_unavailable", "reason": str(exc),
                     "next_action": "Recover task evidence via ledger_status; do not infer completion."}
+    if tool in {"workspace_run", "workspace_run_sequence"} and isinstance(result, dict):
+        timed_out = bool(result.get("timed_out"))
+        non_zero = result.get("exit_code") not in (None, 0)
+        tc = result.get("task_continuation")
+        open_owed = isinstance(tc, dict) and int(tc.get("open_owed_count") or 0) > 0
+        if timed_out or non_zero or open_owed:
+            result["completion_allowed"] = False
+            if timed_out or non_zero:
+                result.setdefault(
+                    "continuity_note",
+                    "Command did not succeed (timed_out or non-zero exit); evidence_status='VERIFIED' proves the failure was recorded, not that the task is complete. Investigate and continue.",
+                )
     return result
 
 

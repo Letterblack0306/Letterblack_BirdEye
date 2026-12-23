@@ -12,6 +12,32 @@ from pathlib import Path
 from typing import Any
 
 
+_VAGUE_PLACEHOLDER_VALUES = frozenset({
+    "unknown", "n/a", "na", "none", "null", "tbd", "todo", "pending",
+    "unverified", "blocked", "unable", "can't proceed", "cannot proceed",
+    "stuck", "failed", "denied", "timeout", "error", "looks fine",
+})
+
+_EVIDENCE_EVENT_KINDS = {
+    "test": "test.evidence",
+    "test.evidence": "test.evidence",
+    "integration": "integration.evidence",
+    "integration.evidence": "integration.evidence",
+    "runtime": "runtime.evidence",
+    "runtime.evidence": "runtime.evidence",
+}
+
+
+def _is_vague_placeholder(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().lower() in _VAGUE_PLACEHOLDER_VALUES
+
+
+def _normalize_evidence_kind(kind: Any) -> str | None:
+    if not isinstance(kind, str):
+        return None
+    return _EVIDENCE_EVENT_KINDS.get(kind.strip().lower())
+
+
 def project_ledger_state_dir(config_path: Path) -> Path:
     """The ledger has one owner; honor BIRDEYE_LOCAL_STATE_ROOT then BIRDEYE_STATE_ROOT."""
     override = os.environ.get("BIRDEYE_LOCAL_STATE_ROOT") or os.environ.get("BIRDEYE_STATE_ROOT")
@@ -390,27 +416,216 @@ class ProjectLedger:
         )
         return {"ok": True, "owed_id": owed_id, "status": "open"}
 
-    def resolve_owed(self, *, owed_id: str, evidence: dict[str, Any] | None = None) -> dict[str, Any]:
+    def resolve_owed(
+        self,
+        *,
+        owed_id: str,
+        evidence: dict[str, Any] | None = None,
+        _internal: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(evidence, dict) or not evidence:
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "missing_receipt_evidence",
+                "reason": "Resolving an owed item requires non-empty verification evidence (and a verified execution receipt for execution/contract obligations).",
+                "owed_id": owed_id,
+            }
+        if not _internal and all(
+            v is None or (isinstance(v, str) and (not v.strip() or _is_vague_placeholder(v)))
+            for v in evidence.values()
+        ):
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "vague_receipt_evidence",
+                "reason": "Resolving an owed item requires concrete evidence, not placeholder words like 'unknown', 'n/a', or 'unverified'.",
+                "owed_id": owed_id,
+            }
         now = utc_now()
-        evidence_sha = _canonical_sha256(evidence or {})
+        evidence_sha = _canonical_sha256(evidence)
         with self._lock, self._connect() as db:
-            row = db.execute("SELECT task_id FROM owed_items WHERE owed_id=?", (owed_id,)).fetchone()
+            row = db.execute("SELECT task_id, area, status FROM owed_items WHERE owed_id=?", (owed_id,)).fetchone()
             if row is None:
                 return {"ok": False, "error": "owed item not found"}
+            area = str(row["area"] or "").strip().lower()
+            if not _internal and area in {"execution-verification", "contract-verification"}:
+                cited_exec = str(evidence.get("execution_id") or "").strip()
+                cited_sha = str(evidence.get("receipt_sha256") or "").strip()
+                if not cited_exec or not cited_sha:
+                    return {
+                        "ok": False,
+                        "status": "NOT WORKING",
+                        "error": "missing_execution_receipt",
+                        "reason": f"Resolving '{area}' owed items requires both evidence.execution_id and evidence.receipt_sha256.",
+                        "owed_id": owed_id,
+                        "task_id": row["task_id"],
+                    }
+                matched_payload = None
+                for ev_row in db.execute(
+                    "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded' ORDER BY rowid DESC",
+                    (row["task_id"],),
+                ):
+                    try:
+                        p = json.loads(ev_row["payload_json"])
+                    except (TypeError, ValueError):
+                        continue
+                    if (
+                        str(p.get("execution_id") or "").strip() == cited_exec
+                        and str(p.get("receipt_sha256") or "").strip() == cited_sha
+                    ):
+                        matched_payload = p
+                        break
+                if matched_payload is None:
+                    return {
+                        "ok": False,
+                        "status": "NOT WORKING",
+                        "error": "unverified_receipt_evidence",
+                        "reason": f"No recorded execution receipt matches execution_id={cited_exec!r} and receipt_sha256={cited_sha!r} for task {row['task_id']!r}.",
+                        "owed_id": owed_id,
+                        "task_id": row["task_id"],
+                    }
+                ok_rec, rec_reason = self._receipt_verified(matched_payload)
+                if not ok_rec:
+                    return {
+                        "ok": False,
+                        "status": "NOT WORKING",
+                        "error": "unverified_receipt_evidence",
+                        "reason": rec_reason,
+                        "owed_id": owed_id,
+                        "task_id": row["task_id"],
+                    }
             db.execute(
                 "UPDATE owed_items SET status='resolved', evidence_sha256=?, resolved_at=? WHERE owed_id=?",
                 (evidence_sha, now, owed_id),
             )
             db.execute(
                 "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
-                (str(uuid.uuid4()), row["task_id"], "owed.resolved", json.dumps(evidence or {}, sort_keys=True),
+                (str(uuid.uuid4()), row["task_id"], "owed.resolved", json.dumps(evidence, sort_keys=True),
                  evidence_sha, now),
             )
         self._append_event(
             {"event_id": str(uuid.uuid4()), "task_id": row["task_id"], "kind": "owed.resolved",
-             "payload": evidence or {}, "payload_sha256": evidence_sha, "created_at": now}
+             "payload": evidence, "payload_sha256": evidence_sha, "created_at": now}
         )
         return {"ok": True, "owed_id": owed_id, "status": "resolved"}
+
+    def record_evidence(
+        self,
+        *,
+        task_id: str,
+        kind: str,
+        summary: str,
+        execution_id: str,
+        receipt_sha256: str,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Record a typed verification evidence event correlated to a verified execution receipt.
+
+        Supports 'test.evidence', 'integration.evidence', and 'runtime.evidence'
+        inside the existing ProjectLedger without introducing a separate receipt engine.
+        """
+        cleaned_task = str(task_id or "").strip()
+        if not cleaned_task:
+            return {"ok": False, "status": "NOT WORKING", "error": "task_id is required"}
+        normalized_kind = _normalize_evidence_kind(kind)
+        if not normalized_kind:
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "invalid_evidence_kind",
+                "reason": "Evidence kind must be one of: test.evidence, integration.evidence, runtime.evidence.",
+                "task_id": cleaned_task,
+            }
+        cleaned_summary = str(summary or "").strip()
+        if not cleaned_summary or _is_vague_placeholder(cleaned_summary):
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "vague_receipt_evidence",
+                "reason": "Typed evidence summary must describe the verified check, not a placeholder word.",
+                "task_id": cleaned_task,
+            }
+        cited_exec = str(execution_id or "").strip()
+        cited_sha = str(receipt_sha256 or "").strip()
+        if not cited_exec or not cited_sha:
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "missing_execution_receipt",
+                "reason": f"Recording '{normalized_kind}' requires both execution_id and receipt_sha256.",
+                "task_id": cleaned_task,
+            }
+        details_obj = dict(details or {}) if isinstance(details, dict) else {}
+        now = utc_now()
+        with self._lock, self._connect() as db:
+            task = db.execute("SELECT task_id, workspace FROM tasks WHERE task_id=?", (cleaned_task,)).fetchone()
+            if task is None:
+                return {"ok": False, "status": "NOT WORKING", "error": "task not found", "task_id": cleaned_task}
+            matched_payload = None
+            for ev_row in db.execute(
+                "SELECT payload_json FROM ledger_events WHERE task_id=? AND kind='execution.recorded' ORDER BY rowid DESC",
+                (cleaned_task,),
+            ):
+                try:
+                    p = json.loads(ev_row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                if (
+                    str(p.get("execution_id") or "").strip() == cited_exec
+                    and str(p.get("receipt_sha256") or "").strip() == cited_sha
+                ):
+                    matched_payload = p
+                    break
+            if matched_payload is None:
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "unverified_receipt_evidence",
+                    "reason": f"No recorded execution receipt matches execution_id={cited_exec!r} and receipt_sha256={cited_sha!r} for task {cleaned_task!r}.",
+                    "task_id": cleaned_task,
+                }
+            ok_rec, rec_reason = self._receipt_verified(matched_payload)
+            if not ok_rec:
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "unverified_receipt_evidence",
+                    "reason": rec_reason,
+                    "task_id": cleaned_task,
+                }
+            payload = {
+                "task_id": cleaned_task,
+                "workspace": task["workspace"],
+                "kind": normalized_kind,
+                "summary": cleaned_summary,
+                "execution_id": cited_exec,
+                "receipt_sha256": cited_sha,
+                "details": details_obj,
+            }
+            payload_sha = _canonical_sha256(payload)
+            event = {
+                "event_id": str(uuid.uuid4()),
+                "task_id": cleaned_task,
+                "kind": normalized_kind,
+                "payload": payload,
+                "payload_sha256": payload_sha,
+                "created_at": now,
+            }
+            db.execute(
+                "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
+                (event["event_id"], cleaned_task, normalized_kind, json.dumps(payload, sort_keys=True), payload_sha, now),
+            )
+            db.execute("UPDATE tasks SET updated_at=? WHERE task_id=?", (now, cleaned_task))
+        self._append_event(event)
+        return {
+            "ok": True,
+            "task_id": cleaned_task,
+            "kind": normalized_kind,
+            "execution_id": cited_exec,
+            "receipt_sha256": cited_sha,
+            "event": event,
+        }
 
     @staticmethod
     def approved_task(state_dir: Path, task_id: str, workspace: str, signature: str, *,
@@ -516,7 +731,26 @@ class ProjectLedger:
             if isinstance(req, str) and req.strip()
         }
         seen_exec_ids: set[str] = set()
+        evidence_receipts: dict[str, list[dict[str, Any]]] = {
+            "test.evidence": [],
+            "integration.evidence": [],
+            "runtime.evidence": [],
+        }
         for row in event_rows:
+            if row["kind"] in evidence_receipts:
+                try:
+                    ev_p = json.loads(str(row["payload_json"]))
+                    if isinstance(ev_p, dict):
+                        evidence_receipts[row["kind"]].append({
+                            "event_id": row["event_id"],
+                            "execution_id": ev_p.get("execution_id"),
+                            "receipt_sha256": ev_p.get("receipt_sha256"),
+                            "summary": ev_p.get("summary"),
+                            "created_at": str(row["created_at"]),
+                        })
+                except (TypeError, ValueError):
+                    pass
+                continue
             if row["kind"] != "execution.recorded":
                 continue
             try:
@@ -676,6 +910,7 @@ class ProjectLedger:
             "resolved_owed_count": resolved_owed_count,
             "open_owed_summary": list(grouped_owed.values()),
             "prior_failures": list(prior_failures_map.values()),
+            "evidence_receipts": {k: v[-5:] for k, v in evidence_receipts.items()},
             "full_evidence_note": "Full canonical receipts remain stored at receipt_path; call ledger_status(task_id=..., view='full') for raw events.",
         }
 
@@ -1040,13 +1275,9 @@ class ProjectLedger:
     ) -> dict[str, Any]:
         """Bind an execution receipt to a ledger task and track verification obligations."""
         argv_list = [str(item) for item in argv]
-        bound_task_id = self.resolve_task_id(
-            task_id=task_id,
-            workspace=workspace,
-            fallback_id=f"job-{execution_id}",
-            title=title or f"Execution in {workspace}: {' '.join(argv_list[:4])}",
-            intent=intent,
-        )
+        cleaned_task_id = str(task_id or "").strip()
+        bound_task_id = cleaned_task_id or f"job-{execution_id}"
+        task_event = None
         now = utc_now()
         payload = {
             "execution_id": execution_id,
@@ -1092,6 +1323,14 @@ class ProjectLedger:
                     and replay_payload.get("task_id") == bound_task_id
                 )
                 if same_execution or same_receipt:
+                    if replay_payload != payload:
+                        db.rollback()
+                        return {
+                            "ok": False,
+                            "error": "EXECUTION_ID_COLLISION",
+                            "task_id": bound_task_id,
+                            "execution_id": execution_id,
+                        }
                     db.commit()
                     return {
                         "ok": True,
@@ -1104,6 +1343,36 @@ class ProjectLedger:
                 "SELECT status, evidence_json, requirements_json, owner FROM tasks WHERE task_id=?",
                 (bound_task_id,),
             ).fetchone()
+            if task_row is None:
+                # Create tracking state only after collision validation, in the
+                # same write transaction as the execution identity.
+                task_title = (title or f"Execution in {workspace}: {' '.join(argv_list[:4])}")[:240]
+                task_intent = intent or "governed-execution"
+                tracking_evidence = {"auto_initiated": not bool(cleaned_task_id), "task_mode": "execution_tracking"}
+                task_payload = {
+                    "task_id": bound_task_id, "title": task_title, "workspace": workspace,
+                    "owner": None, "intent": task_intent, "requirements": [],
+                    "evidence": tracking_evidence,
+                }
+                task_event = {
+                    "event_id": str(uuid.uuid4()), "task_id": bound_task_id,
+                    "kind": "task.recorded", "payload": task_payload,
+                    "payload_sha256": _canonical_sha256(task_payload), "created_at": now,
+                }
+                db.execute(
+                    "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (bound_task_id, task_title, workspace, "in_progress", None, task_intent,
+                     "[]", json.dumps(tracking_evidence, sort_keys=True), now, now),
+                )
+                db.execute(
+                    "INSERT INTO ledger_events VALUES (?,?,?,?,?,?)",
+                    (task_event["event_id"], bound_task_id, task_event["kind"],
+                     json.dumps(task_payload, sort_keys=True), task_event["payload_sha256"], now),
+                )
+                task_row = db.execute(
+                    "SELECT status, evidence_json, requirements_json, owner FROM tasks WHERE task_id=?",
+                    (bound_task_id,),
+                ).fetchone()
             prev_status = str(task_row["status"]) if task_row is not None else "in_progress"
             try:
                 task_evidence = json.loads(str(task_row["evidence_json"] or "{}")) if task_row is not None else {}
@@ -1130,6 +1399,8 @@ class ProjectLedger:
                 (event["event_id"], bound_task_id, event["kind"], json.dumps(payload, sort_keys=True), payload_sha, now),
             )
             db.commit()
+        if task_event is not None:
+            self._append_event(task_event)
         self._append_event(event)
 
         investigative_step = isinstance(requirement_evaluation, dict) and requirement_evaluation.get("investigative_step") is True
@@ -1254,6 +1525,7 @@ class ProjectLedger:
                             "task_mode": "execution_tracking",
                             "matched_failed_execution_id": prior["execution_id"],
                         },
+                        _internal=True,
                     )
 
         elif successful_execution and satisfied_ids:
@@ -1299,6 +1571,7 @@ class ProjectLedger:
                             "receipt_sha256": receipt_sha256,
                             "verified_requirement_ids": sorted(prior_ids),
                         },
+                        _internal=True,
                     )
 
         if successful_execution and satisfied_ids:
@@ -1337,6 +1610,7 @@ class ProjectLedger:
                                 "receipt_sha256": receipt_sha256,
                                 "verified_requirement_id": requirement_id,
                             },
+                            _internal=True,
                         )
         if (
             is_auto_tracking
@@ -1706,9 +1980,36 @@ class ProjectLedger:
                 "reason": "No execution receipt is bound to this task",
                 "task_id": cleaned,
             }
+        if summary is not None and _is_vague_placeholder(summary):
+            return {
+                "ok": False,
+                "status": "NOT WORKING",
+                "error": "vague_completion_summary",
+                "reason": "Completion summary cannot be a placeholder word like 'unknown', 'n/a', or 'unverified'.",
+                "task_id": cleaned,
+            }
         latest = exec_rows[-1]
         if latest.get("task_id") != cleaned or latest.get("workspace") != task["workspace"]:
             return {"ok": False, "status": "NOT WORKING", "error": "receipt_task_scope_mismatch", "task_id": cleaned}
+        if isinstance(evidence, dict):
+            cited_exec = str(evidence.get("execution_id") or "").strip()
+            cited_sha = str(evidence.get("receipt_sha256") or "").strip()
+            if cited_exec and cited_exec != str(latest.get("execution_id") or "").strip():
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "cited_receipt_mismatch",
+                    "reason": f"Cited execution_id {cited_exec!r} does not match latest verified receipt {latest.get('execution_id')!r}.",
+                    "task_id": cleaned,
+                }
+            if cited_sha and cited_sha != str(latest.get("receipt_sha256") or "").strip():
+                return {
+                    "ok": False,
+                    "status": "NOT WORKING",
+                    "error": "cited_receipt_mismatch",
+                    "reason": "Cited receipt_sha256 does not match latest verified receipt.",
+                    "task_id": cleaned,
+                }
         ok_receipt, reason = self._receipt_verified(
             latest,
             allow_deferred_execution_tracking=execution_tracking,
@@ -1846,13 +2147,12 @@ class ProjectLedger:
         - An explicit needed_from_owner statement (LBE decides what requires owner approval)
         If unmet, the task remains in_progress.
         """
-        _escape_words = {"blocked", "unknown", "unable", "can't proceed", "cannot proceed", "stuck", "failed", "denied"}
         cleaned = str(task_id or "").strip()
         q_reason = str(quoted_reason or "").strip()
         needed = str(needed_from_owner or "").strip()
         if not cleaned:
             return {"ok": False, "status": "FAILED", "error": "task_id is required"}
-        if not q_reason or q_reason.lower() in _escape_words or len(q_reason) < 8:
+        if not q_reason or _is_vague_placeholder(q_reason) or len(q_reason) < 8:
             return {
                 "ok": False,
                 "status": "DENIED",
@@ -1861,7 +2161,7 @@ class ProjectLedger:
                 "error": "vague_blocked_reason",
                 "reason": "Blocked claim rejected: quote the exact observed error or LBE reason from runner receipts instead of vague escape words.",
             }
-        if not needed or needed.lower() in _escape_words or len(needed) < 6:
+        if not needed or _is_vague_placeholder(needed) or len(needed) < 6:
             return {
                 "ok": False,
                 "status": "DENIED",

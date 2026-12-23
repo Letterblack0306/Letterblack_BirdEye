@@ -34,7 +34,7 @@ AREAS = {
 }
 TOP = {
     "agent.py", "http_mcp_server.py", "verify.py", "README.md", "AGENTS.md",
-    ".gitignore", ".env.example", "pytest.ini",
+    ".gitignore", ".gitattributes", ".env.example", "pytest.ini",
 }
 CONFIG = {
     "config.json", "eye_workspace.json", "eye_memory.json", "eye_skills.json",

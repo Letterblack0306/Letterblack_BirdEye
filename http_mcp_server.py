@@ -272,15 +272,38 @@ async def on_list_tools(ctx, params):
     )
 
 
+def _resolve_request_principal(ctx: Any, server: Any) -> dict[str, Any] | None:
+    """Resolve authenticated principal from ContextVar or ASGI request scope fallback."""
+    principal = _AUTHENTICATED_PRINCIPAL.get()
+    if isinstance(principal, dict):
+        return principal
+    for carrier in (ctx, server):
+        if carrier is None:
+            continue
+        try:
+            req_ctx = getattr(carrier, "request_context", None)
+        except LookupError:
+            req_ctx = None
+        request = getattr(req_ctx, "request", None) if req_ctx is not None else getattr(carrier, "request", None)
+        scope = getattr(request, "scope", None)
+        if isinstance(scope, dict):
+            scoped_principal = scope.get("birdeye_principal")
+            if isinstance(scoped_principal, dict):
+                return scoped_principal
+    return None
+
+
 def build_app():
     from mcp.server.lowlevel import Server
     import mcp.types as types
     from starlette.responses import JSONResponse
 
+    server_ref: list[Any] = []
+
     async def on_call_tool(ctx, params):
         name = str(params.name)
         arguments = dict(params.arguments or {})
-        principal = _AUTHENTICATED_PRINCIPAL.get()
+        principal = _resolve_request_principal(ctx, server_ref[0] if server_ref else None)
         result = await asyncio.to_thread(_invoke_tool, name, arguments, principal)
         image_data = result.get("_image_base64") if isinstance(result, dict) else None
         if image_data:
@@ -298,6 +321,7 @@ def build_app():
         version="1.0",
         instructions=bird.BIRDEYE_MCP_INSTRUCTIONS,
     )
+    server_ref.append(server)
     if hasattr(server, "list_tools"):
         from contextlib import asynccontextmanager
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -339,6 +363,7 @@ def build_app():
             on_list_tools=on_list_tools,
             on_call_tool=on_call_tool,
         )
+        server_ref.append(server)
         app = server.streamable_http_app(streamable_http_path=MCP_PATH)
 
     from source.control import auth_manager
