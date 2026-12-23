@@ -23,7 +23,7 @@
 
 ## 2. Establish the actual problem
 
-- Prefer the Command Runner (`workspace_run`) as the primary tool for reading files, finding and searching code, running tests, implementing changes, and verifying pass/fail outcomes directly against the live workspace.
+- Prefer the Command Runner (`workspace_run`) as the primary tool for reading files, finding and searching code, running tests, implementing changes, and verifying pass/fail outcomes directly against the live workspace; its `execution_id` and `receipt_sha256` provide verifiable supporting proof for receipts and completion claims.
 
 - Inspect authoritative source, live runtime, existing capabilities, dependencies and execution evidence.
     
