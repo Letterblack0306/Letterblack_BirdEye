@@ -323,3 +323,66 @@ def test_skills_knowledge_root_preserves_lbe_context(tmp_path, monkeypatch):
     config.write_text(json.dumps({"roots": roots}), encoding="utf-8")
     with pytest.raises(GovernanceError, match="unsupported root_class"):
         agent.Context.load()
+
+
+def test_absolute_workspace_context_reuses_identity(tmp_path, monkeypatch):
+    ctx = _context(tmp_path)
+    monkeypatch.setattr(integration, "_load_context", lambda: ctx)
+    result = integration.lbe_lifecycle_context(str(tmp_path), "inspect")
+    assert result["ok"]
+    with pytest.raises(GovernanceError):
+        integration._workspace_root(str(tmp_path / "missing"))
+
+
+def test_ensure_lbe_import_path_handles_none_file_without_polluting_sys_path(monkeypatch):
+    import sys
+    import types
+
+    stub = types.ModuleType("lbe_guard_inspector")
+    stub.__file__ = None
+    monkeypatch.setitem(sys.modules, "lbe_guard_inspector", stub)
+    before = list(sys.path)
+    with pytest.raises(GovernanceError, match="different LBE installation"):
+        integration._ensure_lbe_import_path()
+    assert sys.path == before
+
+
+def test_execution_context_sanitizes_absolute_workspace_and_degrades_on_import_error(tmp_path, monkeypatch):
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    policy = {"allowed_read_paths": ["."], "forbidden_globs": []}
+    res = integration.execution_context(str(tmp_path), tmp_path, policy, "Fix Snapshot", ephemeral=True)
+    assert res["advisory"] is True
+    assert res["profile"] == "profiled"
+    assert "python" in res["project_types"]
+
+    # Missing LBE source directory degrades cleanly to advisory unavailable instead of crashing
+    monkeypatch.setattr(integration, "LBE_SOURCE_DIR", tmp_path / "missing_lbe_source")
+    degraded = integration.execution_context(str(tmp_path), tmp_path, policy, "Fix Snapshot", ephemeral=True)
+    assert degraded["advisory"] is True
+    assert degraded["profile"] == "unavailable"
+
+
+def test_scoped_history_matches_mixed_case_intent(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_path = tmp_path / "source-workspace.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE snapshot_metadata(host TEXT)")
+    conn.execute("INSERT INTO snapshot_metadata VALUES('test-host')")
+    conn.execute(
+        "CREATE TABLE workspace_memory("
+        "memory_id TEXT, canonical_workspace_root TEXT, validation_status TEXT, "
+        "superseded_by TEXT, subject TEXT, predicate TEXT, updated_at TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO workspace_memory VALUES("
+        "'m1', '/opt/demo', 'verified', NULL, 'Snapshot Verification', 'check large files', '2026-12-24T00:00:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(integration, "LBE_MEMORY_ARCHIVE", db_path)
+    rows, status = integration.scoped_history("/opt/demo", "Snapshot", ephemeral=False, host="test-host")
+    assert status == "matched"
+    assert len(rows) == 1
+    assert rows[0]["memory_id"] == "m1"

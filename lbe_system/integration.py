@@ -39,11 +39,19 @@ def _memory_statuses() -> frozenset[str]:
 def _ensure_lbe_import_path() -> None:
     if not LBE_SOURCE_DIR.is_dir():
         raise FileNotFoundError(f"LBE source package is missing: {LBE_SOURCE_DIR}")
-    source_path = str(LBE_SOURCE_DIR)
-    if source_path not in sys.path:
+    resolved_source = LBE_SOURCE_DIR.resolve()
+    existing = sys.modules.get("lbe_guard_inspector")
+    if existing is not None:
+        existing_file = getattr(existing, "__file__", None)
+        if not existing_file or not Path(existing_file).resolve().is_relative_to(resolved_source):
+            raise GovernanceError("A different LBE installation is already loaded")
+        return
+    source_path = str(resolved_source)
+    if not any(Path(entry).resolve() == resolved_source for entry in sys.path if entry):
         sys.path.insert(0, source_path)
     import lbe_guard_inspector
-    if not Path(lbe_guard_inspector.__file__).resolve().is_relative_to(LBE_SOURCE_DIR.resolve()):
+    loaded_file = getattr(lbe_guard_inspector, "__file__", None)
+    if not loaded_file or not Path(loaded_file).resolve().is_relative_to(resolved_source):
         raise GovernanceError("A different LBE installation is already loaded")
 
 
@@ -127,7 +135,8 @@ def _profile_workspace(
 
 def scoped_history(canonical_path: str, intent: str, *, ephemeral: bool, host: str = ""):
     """Match verified references only. A host alias alone is never a project identity."""
-    if not canonical_path or not intent.strip():
+    needle = intent.strip().lower()
+    if not canonical_path or not needle:
         return [], "no_scoped_match"
     history = []
     archive_status = "oracle_only" if ephemeral else "unavailable"
@@ -142,7 +151,7 @@ def scoped_history(canonical_path: str, intent: str, *, ephemeral: bool, host: s
                     "SELECT memory_id,subject,predicate FROM workspace_memory "
                     "WHERE canonical_workspace_root=? AND validation_status='verified' "
                     "AND superseded_by IS NULL AND (instr(lower(subject),?) OR instr(lower(predicate),?)) "
-                    "ORDER BY updated_at DESC LIMIT 5", (canonical_path, intent, intent))
+                    "ORDER BY updated_at DESC LIMIT 5", (canonical_path, needle, needle))
                 history = [dict(row, source="historical_only") for row in rows]
                 archive_status = "matched" if history else "no_scoped_match"
         except (sqlite3.Error, OSError, GovernanceError):
@@ -154,18 +163,25 @@ def execution_context(workspace: str, path: Path, policy: dict[str, Any],
                       intent: str, *, ephemeral: bool) -> dict[str, Any]:
     """Advisory project signals. Never issue approval or satisfy task acceptance."""
     import socket
-    _ensure_lbe_import_path()
-    from lbe_guard_inspector.runtime.context_assembly import assemble_reasoning_context
-
-    root = KnowledgeRoot(workspace, path, "workspace")
-    ctx = Context(config={}, governance=policy, roots=(root,))
     try:
+        _ensure_lbe_import_path()
+        from lbe_guard_inspector.runtime.context_assembly import assemble_reasoning_context
+
+        resolved_path = Path(path).expanduser().resolve()
+        root = KnowledgeRoot(safe_root_name(workspace), resolved_path, "workspace")
+        try:
+            base_config = dict(_load_context().config)
+        except Exception:
+            base_config = {}
+        ctx = Context(config=base_config, governance=policy, roots=(root,))
         profile, catalog = _profile_workspace(ctx, root)
-    except (OSError, ValueError, GovernanceError) as exc:
+    except (OSError, ValueError, ImportError, GovernanceError) as exc:
         return {"profile": "unavailable", "reason": type(exc).__name__, "advisory": True}
     signals = [{"workspace_id": profile["workspace_id"], "path": s["path"],
                 "hash": s["sha256"], "source": "current_workspace"} for s in profile["signals"]]
-    history, archive_status = scoped_history(path.as_posix(), intent, ephemeral=ephemeral, host=socket.gethostname())
+    history, archive_status = scoped_history(
+        resolved_path.as_posix(), intent, ephemeral=ephemeral, host=socket.gethostname()
+    )
     references = assemble_reasoning_context(
         request_context=[{"workspace": workspace, "intent": intent}, *signals],
         current_workspace_evidence=signals, indexed_reference_evidence=history)
