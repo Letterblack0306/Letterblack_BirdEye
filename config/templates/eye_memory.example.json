@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "eye_memory",
+  "description": "Optional local historical Memory root. Register machine-specific sources through Control Center when needed.",
+  "root": {
+    "id": "memory",
+    "path": "../chat_&_Session",
+    "class": "memory",
+    "source_class": "historical-memory",
+    "authority": "historical",
+    "enabled": true,
+    "index": true,
+    "git": false,
+    "sources": [
+      {
+        "id": "control-plane-project-ledger",
+        "path": "state/project_ledger.sqlite3",
+        "machine": "oracle",
+        "agent": "birdeye",
+        "source_category": "birdeye-operational",
+        "source_class": "decision-ledger",
+        "enabled": true
+      }
+    ]
+  }
+}

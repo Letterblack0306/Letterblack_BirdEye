@@ -47,10 +47,11 @@
       const settingsPanel = panel("OAuth & Access Enforcement", "Control authentication mode, OAuth endpoints, owner consent passphrase, and legacy Bearer compatibility.", "AUTHENTICATION");
       const oauthPanel = panel("Pending OAuth Approvals & Clients", "Approve or deny incoming OAuth client authorization requests and revoke issued tokens.", "OAUTH 2.1");
       const usersPanel = panel("Users", "Create users with roles (owner, member, readonly) and scopes.", "USERS");
+      const profilesPanel = panel("Named User Profiles (<user_name>.config)", "Manage per-user preferences stored outside Git. Installation security policies always override user preferences.", "USER PROFILES");
       const keysPanel = panel("Per-User API Keys", "Generate scoped Bearer keys per user. Only SHA-256 hashes are persisted.", "API KEYS");
       const pcsPanel = panel("Registered PCs & Activation", "Register machines, generate one-time activation codes, activate/suspend/revoke PCs, and issue device keys.", "DEVICES / PCS");
-      append(host, revealSlot, settingsPanel.outer, oauthPanel.outer, usersPanel.outer, keysPanel.outer, pcsPanel.outer);
-      [settingsPanel, oauthPanel, usersPanel, keysPanel, pcsPanel].forEach((p) => loadText(p.body));
+      append(host, revealSlot, settingsPanel.outer, oauthPanel.outer, usersPanel.outer, profilesPanel.outer, keysPanel.outer, pcsPanel.outer);
+      [settingsPanel, oauthPanel, usersPanel, profilesPanel, keysPanel, pcsPanel].forEach((p) => loadText(p.body));
 
       function showOnce(title, value, detail) {
         revealSlot.replaceChildren(secretBanner(title, value, detail));
@@ -568,7 +569,75 @@
           }
         }
       }
+      async function loadProfiles(selectedUser) {
+        try {
+          const qs = selectedUser ? ("?user=" + encodeURIComponent(selectedUser)) : "";
+          const pdata = await shell.api.get("/control/api/user-profiles" + qs);
+          if (shell.state.isStale(token)) return;
+          profilesPanel.body.replaceChildren();
+          const names = pdata.profiles || [];
+          const active = pdata.profile || {};
+          const picker = el("select", "field");
+          const newOpt = el("option", "", "-- Create / select profile --");
+          newOpt.value = "";
+          picker.append(newOpt);
+          names.forEach((n) => {
+            const opt = el("option", "", n + ".config");
+            opt.value = n;
+            if (selectedUser && selectedUser === n) opt.selected = true;
+            picker.append(opt);
+          });
+          picker.onchange = () => { if (picker.value) loadProfiles(picker.value); };
+
+          const form = el("form", "config-form");
+          const uidIn = el("input", "field"); uidIn.required = true; uidIn.placeholder = "alice"; uidIn.value = active.user_id || selectedUser || "";
+          const dnIn = el("input", "field"); dnIn.placeholder = "Display Name"; dnIn.value = active.display_name || "";
+          const wsIn = el("input", "field"); wsIn.placeholder = "main"; wsIn.value = active.preferred_workspace || "";
+          const mIn = el("input", "field"); mIn.placeholder = "main"; mIn.value = active.preferred_machine || "";
+          const themeSel = el("select", "field");
+          ["dark", "light", "system"].forEach((t) => {
+            const o = el("option", "", t); o.value = t;
+            if ((active.ui_preferences && active.ui_preferences.theme) === t) o.selected = true;
+            themeSel.append(o);
+          });
+          const saveBtn = el("button", "primary-button", "Save Profile"); saveBtn.type = "submit";
+          append(
+            form,
+            fieldLabel("Existing profiles (" + names.length + ")", picker),
+            fieldLabel("Profile name (<user_name>)", uidIn),
+            fieldLabel("Display name", dnIn),
+            fieldLabel("Preferred workspace", wsIn),
+            fieldLabel("Preferred machine", mIn),
+            fieldLabel("UI theme", themeSel),
+            el("div", "form-actions")
+          );
+          form.lastChild.append(saveBtn);
+          form.onsubmit = async (ev) => {
+            ev.preventDefault(); saveBtn.disabled = true; error("");
+            try {
+              const uid = uidIn.value.trim();
+              const res = await shell.api.post("/control/api/user-profiles", {
+                action: "save",
+                user_id: uid,
+                profile: {
+                  display_name: dnIn.value.trim() || uid,
+                  preferred_workspace: wsIn.value.trim(),
+                  preferred_machine: mIn.value.trim(),
+                  ui_preferences: { theme: themeSel.value },
+                },
+              });
+              showToast("Saved " + (res.saved || (uid + ".config")));
+              loadProfiles(uid);
+            } catch (e) { error(e.message); } finally { saveBtn.disabled = false; }
+          };
+          profilesPanel.body.append(note("Stored outside Git in: " + (pdata.storage_dir || "<install_root>/config/users")), form);
+        } catch (e) {
+          if (!shell.state.isStale(token)) empty(profilesPanel.body, "User profiles unavailable", e.message);
+        }
+      }
+
       load();
+      loadProfiles("");
     },
   });
 })();

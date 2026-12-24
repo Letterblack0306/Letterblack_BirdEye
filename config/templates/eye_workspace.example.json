@@ -1,0 +1,16 @@
+{
+  "roots": [
+    {
+      "id": "workstation-a",
+      "path": "ssh://workstation-a",
+      "machine": "EXAMPLE-WORKSTATION-A",
+      "remote_id": "workstation-a",
+      "class": "workspace",
+      "permission": "read_only",
+      "allow_external_paths": false,
+      "enabled": true,
+      "index": false,
+      "git": false
+    }
+  ]
+}

@@ -22,6 +22,8 @@ archive/
 # Local-only configuration
 config.json
 /config/config.json
+/config/eye_memory.json
+/config/eye_workspace.json
 /INSTALLATION_MANIFEST.json
 
 # Named user configuration profiles (always stored outside Git; template only is tracked)

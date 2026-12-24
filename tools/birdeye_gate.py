@@ -323,6 +323,8 @@ def check_manifest_and_live(root: Path, live: bool) -> dict[str, Any]:
 FORBIDDEN_COMMIT_PATHS = (
     re.compile(r"(^|/)config/config\.json$", re.IGNORECASE),
     re.compile(r"(^|/)config/auth\.json$", re.IGNORECASE),
+    re.compile(r"(^|/)config/eye_memory\.json$", re.IGNORECASE),
+    re.compile(r"(^|/)config/eye_workspace\.json$", re.IGNORECASE),
     re.compile(r"(^|/)\.env(\.[^/]+)?$", re.IGNORECASE),
     re.compile(r"\.(sqlite3?|db)(-wal|-shm)?$", re.IGNORECASE),
     re.compile(r"\.config$", re.IGNORECASE),
@@ -381,6 +383,8 @@ def check_privacy_and_portability(root: Path, staged_only: bool = False) -> dict
         tpl_dir / "config.example.json",
         tpl_dir / "user.example.config",
         tpl_dir / "network.example.json",
+        tpl_dir / "eye_memory.example.json",
+        tpl_dir / "eye_workspace.example.json",
     ):
         if not req.is_file():
             issues.append(f"missing required governance template/schema: {req.relative_to(root).as_posix()}")

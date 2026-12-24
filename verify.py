@@ -60,7 +60,6 @@ UNMANAGED_SIBLING_DIRS = {
     "chat_&_Session",
     "corrupt-ledger-backup-20261217",
     "Skills",
-    "Temp",
 }
 # Reconcile top-level README.md with current/README.md before removing it.
 UNMANAGED_SIBLING_FILES = {

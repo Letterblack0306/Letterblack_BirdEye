@@ -1415,10 +1415,68 @@ async def plans_endpoint(request):
         return api.failure(str(exc), 400)
 
 
+async def user_profiles_endpoint(request):
+    from source.control import user_profiles
+
+    if not api.allowed(request):
+        return api.failure("local authorization required", 403)
+    if request.method == "GET":
+        selected = (request.query_params.get("user") or "").strip()
+        def _read_profiles():
+            names = user_profiles.list_user_profiles()
+            out = {
+                "ok": True,
+                "profiles": names,
+                "storage_dir": str(user_profiles.default_user_profiles_dir()),
+            }
+            if selected:
+                out["profile"] = user_profiles.load_user_profile(selected)
+            return out
+        try:
+            return api.response(await asyncio.to_thread(_read_profiles), 200)
+        except FileNotFoundError as exc:
+            return api.failure(str(exc), 404)
+        except user_profiles.UserProfileError as exc:
+            return api.failure(str(exc), 400)
+
+    if not api.same_origin(request):
+        return api.failure("same-origin browser request required", 403)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return api.failure("invalid JSON", 400)
+    if not isinstance(payload, dict):
+        return api.failure("expected JSON object", 400)
+    action = str(payload.get("action") or "save").strip().lower()
+    user_name = str(payload.get("user_id") or payload.get("user_name") or "").strip()
+
+    def _mutate():
+        if action == "load":
+            return {"ok": True, "profile": user_profiles.load_user_profile(user_name)}
+        if action == "save":
+            profile_data = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
+            saved_path = user_profiles.save_user_profile(user_name, profile_data)
+            return {
+                "ok": True,
+                "saved": saved_path.name,
+                "profiles": user_profiles.list_user_profiles(),
+                "profile": user_profiles.load_user_profile(user_name),
+            }
+        raise ValueError(f"Unsupported user_profiles action: {action}")
+
+    try:
+        return api.response(await asyncio.to_thread(_mutate), 200)
+    except FileNotFoundError as exc:
+        return api.failure(str(exc), 404)
+    except (user_profiles.UserProfileError, ValueError) as exc:
+        return api.failure(str(exc), 400)
+
+
 def register_module_routes(app: Any) -> None:
     app.router.add_route("/control/api/modules", list_modules, methods=["GET"])
     app.router.add_route("/control/modules/{name}", serve_module_script, methods=["GET"])
     app.router.add_route("/control/api/access", access_endpoint, methods=["GET", "POST"])
+    app.router.add_route("/control/api/user-profiles", user_profiles_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/tunnels", tunnels_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/integrations", integrations_endpoint, methods=["GET", "POST"])
     app.router.add_route("/control/api/runtime", runtime_endpoint, methods=["GET", "POST"])
