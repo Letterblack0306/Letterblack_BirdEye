@@ -11,12 +11,12 @@ async function post(path, body) {
   return response.json();
 }
 
-function isChatGPT(tab) {
-  return !!(tab && tab.id && tab.url && /^https:\/\/(chatgpt\.com|chat\.openai\.com)\//.test(tab.url));
+function isSupportedTab(tab) {
+  return !!(tab && tab.id && tab.url && /^https?:\/\//.test(tab.url));
 }
 
 async function register(tab) {
-  if (!isChatGPT(tab)) return;
+  if (!isSupportedTab(tab)) return;
   try {
     await post("/tabs/register", {
       tab_id: String(tab.id), url: tab.url, title: tab.title || "", thread_url: tab.url
@@ -146,7 +146,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 async function dispatchOne(tab) {
-  if (!isChatGPT(tab)) return;
+  if (!isSupportedTab(tab)) return;
   try {
     await register(tab);
     const data = await post("/commands/claim", {tab_id: String(tab.id)});
@@ -165,7 +165,7 @@ async function dispatchOne(tab) {
 
 async function poll() {
   const tabs = await chrome.tabs.query({});
-  const supported = tabs.filter(isChatGPT);
+  const supported = tabs.filter(isSupportedTab);
   await Promise.allSettled(supported.map(tab => dispatchOne(tab)));
 }
 

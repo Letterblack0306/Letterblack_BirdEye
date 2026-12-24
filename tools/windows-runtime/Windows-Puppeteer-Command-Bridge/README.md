@@ -6,7 +6,7 @@ A small, local-only Windows toolkit for:
 - Listing tabs, reading a bounded page-text snapshot, navigating to an explicitly supplied HTTP(S) URL, and taking screenshots.
 - Running an explicitly supplied local command and saving its stdout, stderr, exit code, Git status/diff, and SHA-256 hashes of changed files.
 
-This is a **local utility package**, not a hosted service. It does not upload results, open a network listener, copy credentials, or automatically connect to ChatGPT. A connected Cline/BirdEye agent can invoke these commands on this Windows machine and return the resulting artifact bundle.
+This is a **local utility package**, not a hosted service. It does not upload results, open a network listener, or copy credentials. A connected Cline/BirdEye agent can invoke these commands on this Windows machine and return the resulting artifact bundle.
 
 ## Requirements
 
@@ -73,7 +73,7 @@ The browser client disconnects without closing Chrome. It does not close tabs or
 
 ## Important Chrome session limitation
 
-This package does not attach to an arbitrary Chrome window that was already running without remote debugging enabled. Since Chrome 136, remote-debugging switches require a non-default `--user-data-dir`; the included launcher follows that rule. It also does not attach to ChatGPT's private internal browser session. Use the included browser automation or an explicitly authorized browser relay.
+This package does not attach to an arbitrary Chrome window that was already running without remote debugging enabled. Since Chrome 136, remote-debugging switches require a non-default `--user-data-dir`; the included launcher follows that rule. Use the included browser automation or an explicitly authorized browser relay.
 
 ## Run a command and collect evidence
 

@@ -4,7 +4,7 @@ Local browser transport for BirdEye loops that does not use Chrome remote debugg
 
 ## Architecture
 
-ChatGPT tab
+Browser tab (HTTP/HTTPS)
 -> Chrome extension
 -> localhost HTTP relay
 -> BirdEye loop
@@ -42,6 +42,6 @@ Commands are bound to a specific registered Chrome tab ID.
 
 ## Boundary
 
-This is the browser transport layer, not the complete autonomous command loop. The loop controller can use it to read a specific ChatGPT tab and post a result back to that same tab.
+This is the browser transport layer, not the complete autonomous command loop. The loop controller can use it to read a specific browser tab and post a result back to that same tab.
 
-DOM selectors are deliberately explicit. If the ChatGPT UI changes, the relay reports an error rather than claiming success.
+DOM selectors are deliberately explicit. If the page UI changes, the relay reports an error rather than claiming success.

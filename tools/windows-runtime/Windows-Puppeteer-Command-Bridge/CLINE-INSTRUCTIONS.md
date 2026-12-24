@@ -9,7 +9,6 @@ Use this package only on the Windows machine where it has been installed.
 - Use the exact tab index from the latest listing.
 - For inspection use `snapshot`; for a screenshot use `screenshot`.
 - Navigate only when a task explicitly supplies the destination URL.
-- Never assume this endpoint is ChatGPT's private browser session.
 
 ## Command execution
 
@@ -20,7 +19,7 @@ Use this package only on the Windows machine where it has been installed.
 - Do not access or disclose private keys, tokens, or browser profile secrets.
 - Return the artifact directory and summarize only what the evidence proves.
 
-The utility itself does not send data back to ChatGPT. Return results through the existing authorized BirdEye agent channel.
+Return results through the existing authorized BirdEye agent channel.
 
 ## BirdEye browser control
 
