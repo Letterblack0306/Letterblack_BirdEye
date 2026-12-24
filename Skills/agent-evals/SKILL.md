@@ -396,6 +396,6 @@ if __name__ == "__main__":
 
 ## Related Skills
 
-- [github-actions](../../ci-cd/github-actions/) — Eval automation in CI
-- [ai-agent-security](../../../security/ai/ai-agent-security/) — Security-focused eval cases
-- [agent-observability](../agent-observability/) — Production quality monitoring
+- github-actions — Eval automation in CI
+- ai-agent-security — Security-focused eval cases
+- agent-observability — Production quality monitoring
