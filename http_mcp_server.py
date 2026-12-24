@@ -364,7 +364,14 @@ def build_app():
             on_call_tool=on_call_tool,
         )
         server_ref.append(server)
-        app = server.streamable_http_app(streamable_http_path=MCP_PATH)
+        import inspect
+        _app_kwargs: dict[str, Any] = {"streamable_http_path": MCP_PATH}
+        _sig_params = inspect.signature(server.streamable_http_app).parameters
+        if "json_response" in _sig_params:
+            _app_kwargs["json_response"] = True
+        if "stateless_http" in _sig_params:
+            _app_kwargs["stateless_http"] = True
+        app = server.streamable_http_app(**_app_kwargs)
 
     from source.control import auth_manager
 

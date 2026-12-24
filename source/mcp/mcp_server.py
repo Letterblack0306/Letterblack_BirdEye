@@ -450,6 +450,7 @@ _SKILLS_SCHEMA = {
             "requested_intent": {"type": "string", "description": "Optional caller-stated intent recorded in query telemetry; it does not change retrieval behavior."},
             "prefix": {"type": "string"},
             "rel": {"type": "string", "description": "Curated-root-relative file for fetch, or selected-package-relative resource file for resource."},
+            "path": {"type": "string", "description": "Alias for rel (accepts catalog path directly on fetch/resource)."},
             "skill_path": {"type": "string", "description": "Selected locked SKILL.md relative path for resource fetch (defaults to primary)."},
             "offset": {"type": "integer", "minimum": 0},
             "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
@@ -1198,7 +1199,7 @@ def _skills_call(**params: Any) -> dict[str, Any]:
             str(params.get("workspace_root", "")),
             str(params.get("task", "")),
             str(params.get("domain", "")),
-            str(params.get("rel", "")),
+            str(params.get("rel") or params.get("path") or ""),
             str(params.get("skill_path", "")),
             int(params.get("max_bytes", 1048576)),
         )
@@ -1211,7 +1212,7 @@ def _skills_call(**params: Any) -> dict[str, Any]:
             str(params.get("requested_intent", "")),
         )
     if operation == "fetch":
-        return _skills_fetch(str(params.get("rel", "")), int(params.get("max_bytes", 65536)))
+        return _skills_fetch(str(params.get("rel") or params.get("path") or ""), int(params.get("max_bytes", 65536)))
     if operation in {"resolve", "relock"}:
         if operation == "relock" and not str(params.get("requested_by", "")).strip():
             raise GovernanceError("relock requires requested_by")
