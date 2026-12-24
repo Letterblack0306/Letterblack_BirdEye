@@ -2826,7 +2826,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 )
             if not str(params.get("title") or "").strip():
                 raise GovernanceError("title is required")
-            return _active_project_ledger().record_task(
+            recorded = _active_project_ledger().record_task(
                 task_id=params.get("task_id"),
                 title=str(params.get("title") or "").strip(),
                 workspace=params.get("workspace"),
@@ -2835,6 +2835,23 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 requirements=params.get("requirements"),
                 evidence=params.get("evidence"),
             )
+            ws_name = str(params.get("workspace") or "").strip()
+            if ws_name and isinstance(recorded, dict) and recorded.get("ok"):
+                try:
+                    from source.indexing.workspace_snapshot import capture_or_verify_workspace_snapshot
+                    recorded["workspace_snapshot"] = capture_or_verify_workspace_snapshot(
+                        ws_name,
+                        task_id=str(recorded.get("task_id") or params.get("task_id") or ""),
+                        agent=str(params.get("owner") or ""),
+                    )
+                except Exception as exc:
+                    recorded["workspace_snapshot"] = {
+                        "ok": False,
+                        "status": "snapshot_error",
+                        "workspace_id": ws_name,
+                        "error": str(exc),
+                    }
+            return recorded
         if tool == "ledger_owed":
             action = str(params.get("action") or "")
             if action == "open":

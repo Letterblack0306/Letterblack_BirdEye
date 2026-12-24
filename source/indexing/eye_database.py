@@ -262,8 +262,9 @@ def record_file_event(
     max_bytes: int = 5_000_000,
     *,
     force_change: bool = False,
+    force_rehash: bool = False,
 ) -> dict[str, Any]:
-    """Persist one EYES file event. Missing files are recorded as deletions."""
+    """Persist one EYES file event. Reuses verified SHA-256 when stat metadata is unchanged."""
     physical = Path(path).resolve()
     source = _source_for(physical)
     if source is None:
@@ -279,15 +280,48 @@ def record_file_event(
     conn = _connect(db_path)
     try:
         previous = conn.execute(
-            "SELECT sha256,size,modified_ns,ctime_ns,hash_status,error FROM files "
+            "SELECT sha256,size,modified_ns,ctime_ns,hash_status,error,first_seen_at,last_generation FROM files "
             "WHERE domain=? AND source_id=? AND relative_path=?",
             (domain, source_id, relative),
         ).fetchone()
         old_sha = previous["sha256"] if previous else None
         now = _now()
         mutation = event == "deleted" or not physical.is_file()
+        hash_reused = False
         if not mutation:
             stat = physical.stat()
+            stat_unchanged = (
+                previous is not None
+                and not force_rehash
+                and not force_change
+                and int(previous["size"] if previous["size"] is not None else -1) == int(stat.st_size)
+                and int(previous["modified_ns"] if previous["modified_ns"] is not None else -1) == int(stat.st_mtime_ns)
+                and int(previous["ctime_ns"] if previous["ctime_ns"] is not None else -1) == int(stat.st_ctime_ns)
+                and (
+                    (previous["hash_status"] in {"hashed", "ok"} and bool(previous["sha256"]))
+                    or (previous["hash_status"] == "too_large" and int(stat.st_size) > max_bytes)
+                )
+            )
+            if stat_unchanged:
+                hash_reused = True
+                conn.execute(
+                    "UPDATE files SET last_seen_at=?, last_event=? "
+                    "WHERE domain=? AND source_id=? AND relative_path=?",
+                    (now, event, domain, source_id, relative),
+                )
+                conn.commit()
+                return {
+                    "ok": True,
+                    "action": "indexed",
+                    "hash_reused": True,
+                    "domain": domain,
+                    "source_id": source_id,
+                    "path": relative,
+                    "hash_status": previous["hash_status"],
+                    "sha256": previous["sha256"],
+                    "database": str(db_path),
+                    "database_number": number,
+                }
             new_sha, status, error = _hash_file(physical, max_bytes)
             metadata_changed = (
                 previous is None
@@ -335,7 +369,8 @@ def record_file_event(
         values = (
             domain, source_id, agent, relative, str(physical), stat.st_size,
             stat.st_mtime_ns, stat.st_ctime_ns, new_sha, status, error, now, now, event,
-            extension, file_type, line_count, token_count, feature_terms, generation,
+            extension, file_type, line_count, token_count, feature_terms,
+            generation if generation is not None else (previous["last_generation"] if previous else None),
         )
         columns = (
             "domain", "source_id", "agent", "relative_path", "physical_path",
@@ -347,7 +382,7 @@ def record_file_event(
         assignments = ",".join(
             f"{column}=excluded.{column}"
             for column in columns
-            if column not in {"domain", "source_id", "relative_path"}
+            if column not in {"domain", "source_id", "relative_path", "first_seen_at"}
         )
         conn.execute(
             f"INSERT INTO files({','.join(columns)}) VALUES({placeholders}) "
@@ -360,7 +395,7 @@ def record_file_event(
                 (generation, domain, source_id, agent, relative, event, old_sha, new_sha, now),
             )
         conn.commit()
-        return {"ok": True, "action": "indexed", "domain": domain, "source_id": source_id, "path": relative, "hash_status": status, "sha256": new_sha, "database": str(db_path), "database_number": number}
+        return {"ok": True, "action": "indexed", "hash_reused": hash_reused, "domain": domain, "source_id": source_id, "path": relative, "hash_status": status, "sha256": new_sha, "database": str(db_path), "database_number": number}
     finally:
         conn.close()
 
@@ -461,11 +496,15 @@ def sync_all(
     max_bytes: int = 5_000_000,
     roots: set[str] | None = None,
     source_ids: set[str] | None = None,
+    *,
+    force_rehash: bool = False,
 ) -> dict[str, Any]:
     """Synchronize all roots, or only the selected root/source IDs."""
     config = load_config()
     counts = {domain: 0 for domain in _DOMAINS}
     pruned = {domain: 0 for domain in _DOMAINS}
+    reused_hashes = {domain: 0 for domain in _DOMAINS}
+    rehashed = {domain: 0 for domain in _DOMAINS}
 
     configured_ids = {domain: set() for domain in _DOMAINS}
     for root in config["roots"]:
@@ -545,9 +584,13 @@ def sync_all(
             seen: set[str] = set()
             if source_root.is_file():
                 seen.add(".")
-                result = record_file_event(source_root, "initial", max_bytes)
+                result = record_file_event(source_root, "initial", max_bytes, force_rehash=force_rehash)
                 if result.get("ok") and result.get("action") == "indexed":
                     counts[domain] += 1
+                    if result.get("hash_reused"):
+                        reused_hashes[domain] += 1
+                    else:
+                        rehashed[domain] += 1
             elif source_root.is_dir():
                 for parent, dirs, files in os.walk(source_root):
                     if domain == "workspace":
@@ -556,9 +599,13 @@ def sync_all(
                         path = Path(parent) / filename
                         if path.is_file():
                             seen.add(path.resolve().relative_to(source_root.resolve()).as_posix())
-                            result = record_file_event(path, "initial", max_bytes)
+                            result = record_file_event(path, "initial", max_bytes, force_rehash=force_rehash)
                             if result.get("ok") and result.get("action") == "indexed":
                                 counts[domain] += 1
+                                if result.get("hash_reused"):
+                                    reused_hashes[domain] += 1
+                                else:
+                                    rehashed[domain] += 1
 
             db_path, _number = _next_database(domain)
             conn = _connect(db_path)
@@ -583,6 +630,9 @@ def sync_all(
         "ok": True,
         "indexed": counts,
         "pruned": pruned,
+        "reused_hashes": reused_hashes,
+        "rehashed": rehashed,
+        "force_rehash": force_rehash,
         "scanned_roots": sorted(scanned_roots),
         "scanned_sources": scanned_sources,
         "database_dir": str(EYE_DATA_DIR),
