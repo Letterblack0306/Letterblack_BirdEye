@@ -160,3 +160,51 @@ def test_unregistered_workspace_and_watcher_failure_fail_closed(tmp_path: Path, 
     assert failed["ok"] is False
     assert failed["status"] == "watcher_start_failed"
     assert failed["reconciled"] is False
+
+
+def test_large_file_same_size_rewrite_with_restored_timestamp_is_detected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws, state_dir = _setup_workspace(tmp_path, monkeypatch)
+    big = ws / "large_asset.bin"
+    # 6 MB file (> 5 MB EYES cutoff)
+    big.write_bytes(b"A" * 6_000_000)
+    orig_stat = big.stat()
+
+    snap1 = workspace_snapshot.capture_or_verify_workspace_snapshot("demo", state_root=state_dir)
+    assert snap1["ok"] is True
+    assert snap1["skipped_summary"]["too_large"] == 1
+
+    # Rewrite 6 MB completely with the EXACT same size AND restore the original mtime/atime
+    big.write_bytes(b"B" * 6_000_000)
+    import os as _os
+    _os.utime(big, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    snap2 = workspace_snapshot.capture_or_verify_workspace_snapshot("demo", state_root=state_dir)
+    assert snap2["ok"] is True
+    assert snap2["status"] == "snapshot_created"
+    assert "large_asset.bin" in snap2["changes_since_previous"]["modified"]
+
+
+def test_periodic_full_verify_readonly_snapshot_and_session_end_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws, state_dir = _setup_workspace(tmp_path, monkeypatch)
+
+    # Create 5 snapshots so sequence 5 triggers automatic periodic_full_verify on the next call
+    for idx in range(1, 6):
+        (ws / f"p_{idx}.txt").write_text(f"v{idx}\n", encoding="utf-8")
+        res = workspace_snapshot.capture_or_verify_workspace_snapshot(
+            "demo", task_id=f"t-{idx}", agent="AgentA", phase="session_start", state_root=state_dir
+        )
+        assert res["sequence"] == idx
+        # Snapshot file is hardened read-only (no write bits)
+        snap_path = Path(res["snapshot_path"])
+        assert (snap_path.stat().st_mode & 0o222) == 0
+
+    # End-of-session snapshot after sequence 5 triggers periodic_full_verify automatically
+    end_snap = workspace_snapshot.capture_or_verify_workspace_snapshot(
+        "demo", task_id="t-5", agent="AgentA", phase="session_end", force_new=True, state_root=state_dir
+    )
+    assert end_snap["ok"] is True
+    assert end_snap["phase"] == "session_end"
+    assert end_snap["reconciliation"]["periodic_full_verify"] is True
+    assert end_snap["reconciliation"]["force_rehash"] is True
+    assert end_snap["reconciliation"]["watcher"]["status"] != "not_checked"
+    assert workspace_snapshot.is_protected_snapshot_path(end_snap["snapshot_path"], state_root=state_dir) is True

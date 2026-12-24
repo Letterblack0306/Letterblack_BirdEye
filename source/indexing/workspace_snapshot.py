@@ -5,14 +5,18 @@ Design invariants:
   canonical file inventory and SHA-256 hash source.
 - Scoped strictly to registered / LBE-enabled workspaces (never scans
   unregistered paths or global trees).
-- Self-healing reconciliation: checks/starts the EYES watcher if a hook is
-  provided, triggers an explicit scoped ``sync_all(roots={workspace_id})``
-  (reusing verified hashes for unchanged files), and waits for confirmed
-  reconciliation before creating or reusing a snapshot.
+- Large files (> 5 MB, ``hash_status == 'too_large'``) are fingerprinted via
+  fast 3-window sampled SHA-256 (or full streaming SHA-256 up to 100 MB on
+  ``force_rehash=True``) AND compared on ``modified_ns`` + ``ctime_ns``, so
+  same-size rewrites (even with restored timestamps) cannot slip through.
+- Automatic periodic full verification (``force_rehash=True``) triggers every
+  ``PERIODIC_FULL_VERIFY_EVERY`` snapshots or after
+  ``PERIODIC_FULL_VERIFY_SECONDS``.
 - Retains the last 5 snapshots per registered workspace in runner-owned state
-  (outside agent-writable workspace directories) using atomic writes.
-- Produces exact session-to-session deltas (added, modified, deleted) and
-  explicit coverage/freshness status.
+  (outside agent-writable workspace directories) with read-only ``0o444`` file
+  permissions and atomic writes.
+- Records explicit ``phase`` (``session_start``, ``pre_run``, ``session_end``)
+  so handovers distinguish in-session work from between-session changes.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ import json
 import os
 import re
 import socket
+import stat as stat_mod
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,11 +34,24 @@ from typing import Any, Callable
 from source.indexing import eye_database
 
 MAX_SNAPSHOTS_PER_WORKSPACE = 5
+PERIODIC_FULL_VERIFY_EVERY = 5
+PERIODIC_FULL_VERIFY_SECONDS = int(os.environ.get("BIRDEYE_SNAPSHOT_FULL_VERIFY_SECONDS", "86400") or "86400")
+FULL_REHASH_LARGE_CAP_BYTES = 100_000_000
+_SAMPLE_WINDOW_BYTES = 65_536
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_iso(ts: str | None) -> float | None:
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def _safe_workspace_dir_name(workspace_id: str) -> str:
@@ -44,7 +62,7 @@ def _safe_workspace_dir_name(workspace_id: str) -> str:
 def default_snapshots_dir(state_root: Path | None = None) -> Path:
     """Return the runner-owned snapshot history directory (outside workspaces)."""
     if state_root is not None:
-        return (Path(state_root).resolve() / "snapshots")
+        return Path(state_root).resolve() / "snapshots"
     env_state = os.environ.get("BIRDEYE_STATE_ROOT", "").strip()
     if env_state:
         return Path(env_state).expanduser().resolve() / "snapshots"
@@ -52,6 +70,54 @@ def default_snapshots_dir(state_root: Path | None = None) -> Path:
     install_state = repo_root.parent / "state"
     base = install_state if install_state.is_dir() else (repo_root / "state")
     return base.resolve() / "snapshots"
+
+
+def is_protected_snapshot_path(candidate: str | Path, state_root: Path | None = None) -> bool:
+    """Return True if ``candidate`` points inside the runner-owned snapshots directory."""
+    try:
+        snap_root = default_snapshots_dir(state_root).resolve()
+        resolved = Path(candidate).expanduser().resolve()
+        return resolved == snap_root or snap_root in resolved.parents
+    except OSError:
+        return False
+
+
+def default_ensure_watcher(workspace_id: str) -> dict[str, Any]:
+    """Inspect live EYES watcher status without fabricating running state."""
+    try:
+        from source.indexing import birdeye_watcher
+        active = getattr(birdeye_watcher, "_ACTIVE_OBSERVER", None)
+        if active is not None and getattr(active, "is_alive", lambda: False)():
+            return {"status": "running", "workspace_id": workspace_id}
+        return {"status": "inactive_reconciled_directly", "workspace_id": workspace_id}
+    except Exception as exc:
+        return {"status": "check_failed", "workspace_id": workspace_id, "error": str(exc)}
+
+
+def _fingerprint_large_file(path: Path, size: int, *, full_verify: bool = False) -> str | None:
+    """Compute a content fingerprint for files exceeding EYES's 5 MB inline hash cutoff."""
+    try:
+        if not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        if full_verify and size <= FULL_REHASH_LARGE_CAP_BYTES:
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return f"full:{digest.hexdigest()}"
+        # Fast 3-window sampled fingerprint (head + middle + tail + exact size)
+        digest.update(f"size:{size}:".encode("ascii"))
+        with path.open("rb") as handle:
+            digest.update(handle.read(_SAMPLE_WINDOW_BYTES))
+            if size > _SAMPLE_WINDOW_BYTES * 2:
+                handle.seek(max(0, (size // 2) - (_SAMPLE_WINDOW_BYTES // 2)))
+                digest.update(handle.read(_SAMPLE_WINDOW_BYTES))
+            if size > _SAMPLE_WINDOW_BYTES:
+                handle.seek(max(0, size - _SAMPLE_WINDOW_BYTES))
+                digest.update(handle.read(_SAMPLE_WINDOW_BYTES))
+        return f"sampled:{digest.hexdigest()}"
+    except OSError:
+        return None
 
 
 def _find_registered_workspace(workspace_id: str, config: dict[str, Any]) -> dict[str, Any] | None:
@@ -67,7 +133,12 @@ def _find_registered_workspace(workspace_id: str, config: dict[str, Any]) -> dic
     return None
 
 
-def _read_eye_inventory(workspace_id: str, domain: str = "workspace") -> tuple[dict[str, dict[str, Any]], int, dict[str, int]]:
+def _read_eye_inventory(
+    workspace_id: str,
+    domain: str = "workspace",
+    *,
+    full_verify: bool = False,
+) -> tuple[dict[str, dict[str, Any]], int, dict[str, int]]:
     """Read verified file records for ``workspace_id`` from the canonical EYES SQLite DB."""
     db_path, _num = eye_database._next_database(domain)
     if not db_path.is_file():
@@ -77,7 +148,7 @@ def _read_eye_inventory(workspace_id: str, domain: str = "workspace") -> tuple[d
         gen_row = conn.execute("SELECT value FROM meta WHERE key='canonical_generation'").fetchone()
         generation = int(gen_row[0]) if gen_row else 0
         rows = conn.execute(
-            "SELECT relative_path, size, modified_ns, sha256, hash_status, last_seen_at "
+            "SELECT relative_path, physical_path, size, modified_ns, ctime_ns, sha256, hash_status, last_seen_at "
             "FROM files WHERE domain=? AND source_id=? ORDER BY relative_path",
             (domain, workspace_id),
         ).fetchall()
@@ -88,14 +159,20 @@ def _read_eye_inventory(workspace_id: str, domain: str = "workspace") -> tuple[d
     skipped = {"too_large": 0, "unreadable": 0}
     for row in rows:
         status = str(row["hash_status"] or "")
+        size = int(row["size"] or 0)
+        sha = row["sha256"]
+        content_fp: str | None = None
         if status == "too_large":
             skipped["too_large"] += 1
+            content_fp = _fingerprint_large_file(Path(str(row["physical_path"])), size, full_verify=full_verify)
         elif status == "unreadable":
             skipped["unreadable"] += 1
         files[str(row["relative_path"])] = {
-            "size": int(row["size"] or 0),
+            "size": size,
             "modified_ns": int(row["modified_ns"] or 0),
-            "sha256": row["sha256"],
+            "ctime_ns": int(row["ctime_ns"] or 0),
+            "sha256": sha,
+            "content_fingerprint": content_fp,
             "hash_status": status,
         }
     return files, generation, skipped
@@ -117,10 +194,16 @@ def diff_snapshots(
     for rel in sorted(curr_keys & prev_keys):
         p = prev_files[rel]
         c = current_files[rel]
+        unhashed = (p.get("sha256") is None or c.get("sha256") is None)
         if (
             p.get("sha256") != c.get("sha256")
+            or p.get("content_fingerprint") != c.get("content_fingerprint")
             or p.get("size") != c.get("size")
             or p.get("hash_status") != c.get("hash_status")
+            or (unhashed and (
+                p.get("modified_ns") != c.get("modified_ns")
+                or p.get("ctime_ns") != c.get("ctime_ns")
+            ))
         ):
             modified.append(rel)
         else:
@@ -129,6 +212,7 @@ def diff_snapshots(
     return {
         "previous_snapshot_id": previous.get("snapshot_id") if isinstance(previous, dict) else None,
         "previous_sequence": previous.get("sequence") if isinstance(previous, dict) else None,
+        "previous_phase": previous.get("phase") if isinstance(previous, dict) else None,
         "previous_agent": previous.get("agent") if isinstance(previous, dict) else None,
         "previous_task_id": previous.get("task_id") if isinstance(previous, dict) else None,
         "added_count": len(added),
@@ -176,6 +260,11 @@ def _save_snapshot_atomic(ws_dir: Path, snapshot: dict[str, Any], max_retained: 
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, target)
+        # Harden snapshot file as read-only (runner-owned immutable history)
+        try:
+            os.chmod(target, stat_mod.S_IRUSR | stat_mod.S_IRGRP | stat_mod.S_IROTH)
+        except OSError:
+            pass
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -188,10 +277,26 @@ def _save_snapshot_atomic(ws_dir: Path, snapshot: dict[str, Any], max_retained: 
     if len(existing) > max_retained:
         for stale in existing[: len(existing) - max_retained]:
             try:
+                os.chmod(stale, stat_mod.S_IRUSR | stat_mod.S_IWUSR)
+            except OSError:
+                pass
+            try:
                 stale.unlink()
             except OSError:
                 pass
     return target
+
+
+def _should_periodic_full_verify(previous: dict[str, Any] | None) -> bool:
+    if not isinstance(previous, dict):
+        return False
+    prev_seq = int(previous.get("sequence") or 0)
+    if prev_seq > 0 and (prev_seq % PERIODIC_FULL_VERIFY_EVERY == 0):
+        return True
+    prev_ts = _parse_iso(previous.get("completed_at"))
+    if prev_ts is not None and (datetime.now(timezone.utc).timestamp() - prev_ts) >= PERIODIC_FULL_VERIFY_SECONDS:
+        return True
+    return False
 
 
 def capture_or_verify_workspace_snapshot(
@@ -199,11 +304,12 @@ def capture_or_verify_workspace_snapshot(
     *,
     task_id: str | None = None,
     agent: str | None = None,
+    phase: str = "session_start",
     force_rehash: bool = False,
     force_new: bool = False,
     lbe_registered: bool = True,
     state_root: Path | None = None,
-    ensure_watcher: Callable[[str], dict[str, Any]] | None = None,
+    ensure_watcher: Callable[[str], dict[str, Any]] | None = default_ensure_watcher,
 ) -> dict[str, Any]:
     """Reconcile EYES for a registered workspace and return its verified snapshot + delta."""
     started_at = _utc_now()
@@ -232,7 +338,7 @@ def capture_or_verify_workspace_snapshot(
     watcher_info: dict[str, Any] = {"status": "not_checked"}
     if ensure_watcher is not None:
         try:
-            watcher_info = ensure_watcher(workspace_id) or {"status": "started"}
+            watcher_info = ensure_watcher(workspace_id) or {"status": "running"}
         except Exception as exc:
             return {
                 "ok": False,
@@ -252,12 +358,16 @@ def capture_or_verify_workspace_snapshot(
             "reason": "Workspace root has index=false in configuration.",
         }
 
-    # Scoped reconciliation ONLY for this registered workspace (reuses verified hashes)
-    sync_result = eye_database.sync_all(roots={workspace_id}, force_rehash=force_rehash)
-    files, generation, skipped = _read_eye_inventory(workspace_id, domain=domain)
-
     history = list_workspace_snapshots(workspace_id, state_root=state_root)
     previous = history[-1] if history else None
+    periodic_triggered = _should_periodic_full_verify(previous)
+    effective_force_rehash = bool(force_rehash or periodic_triggered)
+
+    # Scoped reconciliation ONLY for this registered workspace (reuses verified hashes unless full verify due)
+    sync_result = eye_database.sync_all(roots={workspace_id}, force_rehash=effective_force_rehash)
+    files, generation, skipped = _read_eye_inventory(
+        workspace_id, domain=domain, full_verify=effective_force_rehash
+    )
     delta = diff_snapshots(previous, files)
 
     # Reuse previous verified snapshot when nothing changed and force_new is False
@@ -265,6 +375,7 @@ def capture_or_verify_workspace_snapshot(
         return {
             "ok": True,
             "status": "snapshot_reused",
+            "phase": phase,
             "workspace_id": workspace_id,
             "snapshot_id": previous["snapshot_id"],
             "sequence": previous["sequence"],
@@ -275,7 +386,8 @@ def capture_or_verify_workspace_snapshot(
                 "canonical_generation": generation,
                 "reused_hashes": sync_result.get("reused_hashes", {}).get(domain, 0),
                 "rehashed": sync_result.get("rehashed", {}).get(domain, 0),
-                "force_rehash": force_rehash,
+                "force_rehash": effective_force_rehash,
+                "periodic_full_verify": periodic_triggered,
             },
             "file_count": len(files),
             "skipped_summary": {**skipped, "generated_excluded": True},
@@ -293,6 +405,7 @@ def capture_or_verify_workspace_snapshot(
         "schema_version": 1,
         "snapshot_id": snapshot_id,
         "sequence": next_seq,
+        "phase": phase,
         "workspace_id": workspace_id,
         "machine": root_cfg.get("machine") or socket.gethostname(),
         "lbe_registered": bool(lbe_registered),
@@ -308,7 +421,8 @@ def capture_or_verify_workspace_snapshot(
             "watcher": watcher_info,
             "reused_hashes": sync_result.get("reused_hashes", {}).get(domain, 0),
             "rehashed": sync_result.get("rehashed", {}).get(domain, 0),
-            "force_rehash": force_rehash,
+            "force_rehash": effective_force_rehash,
+            "periodic_full_verify": periodic_triggered,
         },
         "files": files,
     }
@@ -318,6 +432,7 @@ def capture_or_verify_workspace_snapshot(
     return {
         "ok": True,
         "status": "snapshot_created",
+        "phase": phase,
         "workspace_id": workspace_id,
         "snapshot_id": snapshot_id,
         "sequence": next_seq,

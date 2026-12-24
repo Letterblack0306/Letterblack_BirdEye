@@ -2839,18 +2839,33 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             if ws_name and isinstance(recorded, dict) and recorded.get("ok"):
                 try:
                     from source.indexing.workspace_snapshot import capture_or_verify_workspace_snapshot
-                    recorded["workspace_snapshot"] = capture_or_verify_workspace_snapshot(
+                    snap = capture_or_verify_workspace_snapshot(
                         ws_name,
                         task_id=str(recorded.get("task_id") or params.get("task_id") or ""),
                         agent=str(params.get("owner") or ""),
+                        phase="session_start",
                     )
                 except Exception as exc:
-                    recorded["workspace_snapshot"] = {
+                    snap = {
                         "ok": False,
                         "status": "snapshot_error",
                         "workspace_id": ws_name,
+                        "reconciled": False,
                         "error": str(exc),
                     }
+                recorded["workspace_snapshot"] = snap
+                if snap.get("ok") is False and snap.get("status") in {"watcher_start_failed", "snapshot_error"}:
+                    recorded["snapshot_verified"] = False
+                    try:
+                        _active_project_ledger().owe(
+                            task_id=str(recorded.get("task_id") or params.get("task_id") or ""),
+                            area="workspace-snapshot",
+                            description=f"Workspace snapshot reconciliation failed ({snap.get('status')}): {snap.get('error') or ''}",
+                        )
+                    except Exception:
+                        pass
+                else:
+                    recorded["snapshot_verified"] = bool(snap.get("reconciled"))
             return recorded
         if tool == "ledger_owed":
             action = str(params.get("action") or "")
@@ -2874,12 +2889,36 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         if tool == "ledger_complete":
             if not str(params.get("task_id") or "").strip():
                 raise GovernanceError("task_id is required")
-            return _active_project_ledger().complete_task(
+            completed = _active_project_ledger().complete_task(
                 task_id=str(params["task_id"]).strip(),
                 summary=params.get("summary"),
                 target=params.get("target"),
                 evidence=params.get("evidence"),
             )
+            if isinstance(completed, dict) and completed.get("ok"):
+                ws_name = str(
+                    completed.get("workspace")
+                    or (completed.get("task") or {}).get("workspace")
+                    or params.get("workspace")
+                    or ""
+                ).strip()
+                if ws_name:
+                    try:
+                        from source.indexing.workspace_snapshot import capture_or_verify_workspace_snapshot
+                        completed["session_end_snapshot"] = capture_or_verify_workspace_snapshot(
+                            ws_name,
+                            task_id=str(params["task_id"]).strip(),
+                            phase="session_end",
+                            force_new=True,
+                        )
+                    except Exception as exc:
+                        completed["session_end_snapshot"] = {
+                            "ok": False,
+                            "status": "snapshot_error",
+                            "workspace_id": ws_name,
+                            "error": str(exc),
+                        }
+            return completed
         if tool == "publication_gate":
             return _active_project_ledger().publication_gate(
                 target=str(params.get("target") or "").strip(),
@@ -3148,6 +3187,31 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             return {**out, "authority": gate}
         if tool == "workspace_run":
             request = RunRequest.from_mapping(params)
+            ws_name = str(params.get("workspace") or "").strip()
+            if ws_name:
+                from source.indexing.workspace_snapshot import (
+                    capture_or_verify_workspace_snapshot,
+                    is_protected_snapshot_path,
+                )
+                if is_protected_snapshot_path(ws_name):
+                    raise GovernanceError("Direct command execution inside runner-owned snapshot history is forbidden")
+                pre_snap = None
+                try:
+                    pre_snap = capture_or_verify_workspace_snapshot(
+                        ws_name,
+                        task_id=str(params.get("task_id") or ""),
+                        phase="pre_run",
+                    )
+                except Exception as exc:
+                    pre_snap = {"ok": False, "status": "snapshot_error", "workspace_id": ws_name, "error": str(exc)}
+                if isinstance(pre_snap, dict) and pre_snap.get("status") in {"watcher_start_failed", "snapshot_error"}:
+                    raise GovernanceError(
+                        f"Workspace snapshot verification failed before execution: {pre_snap.get('error') or pre_snap.get('status')}"
+                    )
+                res = run_command(request, CONFIG_PATH)
+                if isinstance(res, dict) and isinstance(pre_snap, dict) and pre_snap.get("reconciled"):
+                    res["workspace_snapshot"] = pre_snap
+                return res
             return run_command(request, CONFIG_PATH)
         if tool == "workspace_run_sequence":
             request = RunSequenceRequest.from_mapping(params)
