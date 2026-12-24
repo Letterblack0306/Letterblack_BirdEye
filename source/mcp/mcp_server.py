@@ -679,15 +679,27 @@ _REVISION_STATUS_SCHEMA = {
 
 _REMOTE_CONTROL_SCHEMA = {
     "name": "remote_control",
-    "description": "Use when inspecting or interacting with Chrome (browser) or the Windows desktop (screen/mouse/keyboard) on a registered Windows host via BirdEye's unified remote control. Pass surface='browser' or surface='desktop' (or omit surface to auto-detect from action; action='status' without surface returns both). Governed by its own controls (Pause, Read-Only Desktop, Display Lock, CDP); Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if remote control is paused or unavailable, use workspace_run or birdeye_inspect.",
+    "description": "Use when inspecting or interacting with Chrome (browser) or the Windows desktop (screen/mouse/keyboard) on a registered Windows host via BirdEye's unified remote control. Supports ax_snapshot (indexed interactive elements, diff=true for deltas), element_index targeting, scroll, and single-CDP batch steps=[...]. Governed by its own controls (Pause, Read-Only Desktop, Display Lock, CDP); Workspace-Only mode scopes terminal/filesystem commands separately. Fallback: if remote control is paused or unavailable, use workspace_run or birdeye_inspect.",
     "inputSchema": {
         "type": "object",
         "properties": {
             "surface": {"type": "string", "enum": ["browser", "desktop"], "description": "Optional target surface ('browser' or 'desktop'). Auto-detected from action when omitted; 'status' returns both."},
-            "action": {"type": "string", "enum": ["status", "describe", "start", "stop", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press", "capture", "cursor", "move", "type"]},
+            "action": {"type": "string", "enum": ["status", "describe", "start", "stop", "tabs", "snapshot", "ax_snapshot", "goto", "screenshot", "click", "fill", "press", "scroll", "batch", "capture", "cursor", "move", "type"]},
             "workspace": {"type": "string", "minLength": 1},
             "client_id": {"type": "string", "minLength": 1, "maxLength": 128},
             "index": {"type": "integer", "minimum": 0},
+            "element_index": {"type": "integer", "minimum": 1, "description": "Interactive element index from ax_snapshot/snapshot (preferred over CSS selector)."},
+            "diff": {"type": "boolean", "description": "When true on ax_snapshot/snapshot/batch, return only added/removed elements since the last snapshot on the same URL."},
+            "full": {"type": "boolean", "description": "Force full element list even when diff=true."},
+            "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+            "amount": {"type": "integer", "minimum": 50, "maximum": 5000},
+            "steps": {
+                "type": "array",
+                "items": {"type": "object"},
+                "minItems": 1,
+                "maxItems": 25,
+                "description": "Ordered browser steps for action='batch' (e.g. goto, click, fill, press, scroll, wait).",
+            },
             "url": {"type": "string"},
             "expected_url": {"type": "string"},
             "selector": {"type": "string"},

@@ -34,7 +34,7 @@ def resolve_surface(params: dict[str, Any]) -> str:
     if action in DESKTOP_ONLY_ACTIONS:
         return "desktop"
     if action == "click":
-        if params.get("selector") or params.get("index") is not None or params.get("expected_url"):
+        if params.get("selector") or params.get("index") is not None or params.get("element_index") is not None or params.get("expected_url"):
             return "browser"
         return "desktop"
     if action == "status":

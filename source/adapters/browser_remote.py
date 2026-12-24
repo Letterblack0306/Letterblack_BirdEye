@@ -15,8 +15,8 @@ from source.adapters.machine_ssh_target import _route, run_ssh_program
 from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET, REMOTE_RESOLVE_SNIPPET
 
 ROOT = Path(__file__).resolve().parents[2]
-ACTIONS = ("status", "describe", "start", "stop", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press")
-READ_ACTIONS = frozenset({"status", "describe", "tabs", "snapshot", "screenshot"})
+ACTIONS = ("status", "describe", "start", "stop", "tabs", "snapshot", "ax_snapshot", "goto", "screenshot", "click", "fill", "press", "scroll", "batch")
+READ_ACTIONS = frozenset({"status", "describe", "tabs", "snapshot", "ax_snapshot", "screenshot"})
 
 REMOTE = REMOTE_RESOLVE_SNIPPET + REMOTE_LOCAL_POLICY_SNIPPET + r'''
 import base64, hashlib, json, os, shutil, socket, subprocess, tempfile, time, urllib.request
@@ -117,7 +117,7 @@ try:
             "state": "READY",
             "host": socket.gethostname(),
             "platform": "win32",
-            "actions": ["status", "describe", "start", "stop", "tabs", "snapshot", "goto", "screenshot", "click", "fill", "press"],
+            "actions": ["status", "describe", "start", "stop", "tabs", "snapshot", "ax_snapshot", "goto", "screenshot", "click", "fill", "press", "scroll", "batch"],
             "endpoint": cdp_url,
             "bridge_root": str(bridge_root),
         }
@@ -171,6 +171,19 @@ try:
         cmd.extend(["--key", str(key)])
     if max_chars is not None:
         cmd.extend(["--max-chars", str(max_chars)])
+    if element_index is not None:
+        cmd.extend(["--element-index", str(element_index)])
+    if diff:
+        cmd.append("--diff")
+    if full:
+        cmd.append("--full")
+    if direction:
+        cmd.extend(["--direction", str(direction)])
+    if amount is not None:
+        cmd.extend(["--amount", str(amount)])
+    if steps is not None:
+        steps_b64 = base64.b64encode(json.dumps(steps, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        cmd.extend(["--steps-b64", steps_b64])
 
     temp_shot = None
     if action == "screenshot":
@@ -228,9 +241,15 @@ def execute(params: dict, output: str | Path | None = None) -> dict:
         params.get("max_chars"),
         params.get("endpoint"),
         birdeye_root,
+        params.get("element_index"),
+        bool(params.get("diff", False)),
+        bool(params.get("full", False)),
+        params.get("direction"),
+        params.get("amount"),
+        params.get("steps"),
     )
     body = (
-        "action,index,url,expected_url,selector,value,key,max_chars,endpoint,birdeye_root = "
+        "action,index,url,expected_url,selector,value,key,max_chars,endpoint,birdeye_root,element_index,diff,full,direction,amount,steps = "
         + ascii(fields)
         + "\n"
         + REMOTE
