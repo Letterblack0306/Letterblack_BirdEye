@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Repo-wide BirdEye build & integrity gate (read-only by default).
 
-Checks all 6 layers of BirdEye from a single deterministic command:
+Checks all 7 layers of BirdEye from a single deterministic command:
   1. Stray / shadow / duplicate files across the repo (`.bak`, `_old`, ` (1)`, split DBs)
   2. Skills catalog integrity (frontmatter validation, duplicate names, broken relative links)
   3. Config & topology integrity (`config/config.json`, duplicate roots, stale paths)
   4. Python source & MCP tool registry integrity (AST parse, unique tools, schema shape)
   5. Windows runtime parity (`Desktop.exe` freshness vs `.cs`, `browser.mjs` syntax)
   6. Manifest & optional live service parity (`verify.py --installed`, `/health` HEAD match)
+  7. Privacy, portability & schema gate (forbids staged/tracked `*.config`, secrets, DBs, live host configs; validates sanitized templates)
 
 Exit code 0 = all checks passed; exit code 1 = drift/defects found.
 """
@@ -264,11 +265,134 @@ def check_manifest_and_live(root: Path, live: bool) -> dict[str, Any]:
     return {"ok": not issues, "manifest_ok": manifest_ok, "live": live_info, "issues": issues}
 
 
+FORBIDDEN_COMMIT_PATHS = (
+    re.compile(r"(^|/)config/config\.json$", re.IGNORECASE),
+    re.compile(r"(^|/)config/auth\.json$", re.IGNORECASE),
+    re.compile(r"(^|/)\.env(\.[^/]+)?$", re.IGNORECASE),
+    re.compile(r"\.(sqlite3?|db)(-wal|-shm)?$", re.IGNORECASE),
+    re.compile(r"\.config$", re.IGNORECASE),
+    re.compile(r"(^|/)bridge/bridge\.config\.json$", re.IGNORECASE),
+)
+ALLOWED_COMMIT_EXCEPTIONS = frozenset({
+    ".env.example",
+    "config/templates/user.example.config",
+})
+HIGH_CONFIDENCE_SECRET_PATTERNS = (
+    ("private_key", re.compile("-----BEGIN " + r"(?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
+    ("github_pat", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
+    ("openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("linear_api_key", re.compile(r"\blin_api_[A-Za-z0-9]{20,}\b")),
+)
+
+
+def _is_forbidden_commit_path(rel_posix: str) -> bool:
+    norm = rel_posix.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if norm in ALLOWED_COMMIT_EXCEPTIONS:
+        return False
+    return any(pat.search(norm) for pat in FORBIDDEN_COMMIT_PATHS)
+
+
+def check_privacy_and_portability(root: Path, staged_only: bool = False) -> dict[str, Any]:
+    """Layer 7: verify templates/schemas and ensure no user configs, DBs, or secrets are staged/tracked."""
+    issues: list[str] = []
+    forbidden_files: list[str] = []
+    secret_hits: list[str] = []
+
+    # 1. Validate schemas and sanitized templates exist and parse cleanly
+    schema_dir = root / "config" / "schemas"
+    tpl_dir = root / "config" / "templates"
+    for req in (
+        schema_dir / "config.schema.json",
+        schema_dir / "user.schema.json",
+        tpl_dir / "config.example.json",
+        tpl_dir / "user.example.config",
+    ):
+        if not req.is_file():
+            issues.append(f"missing required governance template/schema: {req.relative_to(root).as_posix()}")
+            continue
+        try:
+            obj = json.loads(req.read_text(encoding="utf-8-sig"))
+            if not isinstance(obj, dict):
+                issues.append(f"{req.relative_to(root).as_posix()} must be a JSON object")
+        except Exception as exc:
+            issues.append(f"{req.relative_to(root).as_posix()} invalid JSON: {exc}")
+
+    # Validate user.example.config through the canonical user_profiles validator
+    user_tpl = tpl_dir / "user.example.config"
+    if user_tpl.is_file():
+        try:
+            sys.path.insert(0, str(root))
+            from source.control.user_profiles import validate_profile_payload
+            tpl_obj = json.loads(user_tpl.read_text(encoding="utf-8-sig"))
+            validate_profile_payload(str(tpl_obj.get("user_id") or ""), tpl_obj)
+        except Exception as exc:
+            issues.append(f"config/templates/user.example.config failed user_profiles validation: {exc}")
+
+    # 2. Check staged (or tracked) files against forbidden paths and secret patterns
+    git_cmd = (
+        ["git", "-C", str(root), "diff", "--cached", "--name-only", "--diff-filter=ACMR"]
+        if staged_only
+        else ["git", "-C", str(root), "ls-files"]
+    )
+    proc = subprocess.run(git_cmd, capture_output=True, text=True)
+    if proc.returncode == 0:
+        files = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        for rel in files:
+            norm = rel.replace("\\", "/")
+            if _is_forbidden_commit_path(norm):
+                forbidden_files.append(norm)
+                continue
+            if staged_only:
+                blob = subprocess.run(
+                    ["git", "-C", str(root), "show", f":{norm}"],
+                    capture_output=True,
+                )
+                if blob.returncode != 0 or b"\x00" in blob.stdout[:4096]:
+                    continue
+                text = blob.stdout.decode("utf-8", errors="ignore")
+                for label, pat in HIGH_CONFIDENCE_SECRET_PATTERNS:
+                    if pat.search(text):
+                        secret_hits.append(f"{norm}: {label}")
+                        break
+
+    # 3. Also ensure no untracked/stray *.config user profiles sit inside repo root or config/
+    for candidate in list(root.glob("*.config")) + list((root / "config").glob("*.config")):
+        if candidate.is_file():
+            rel = candidate.relative_to(root).as_posix()
+            if rel not in ALLOWED_COMMIT_EXCEPTIONS:
+                forbidden_files.append(rel)
+
+    return {
+        "ok": not issues and not forbidden_files and not secret_hits,
+        "staged_only": staged_only,
+        "issues": issues,
+        "forbidden_files": sorted(set(forbidden_files))[:30],
+        "secret_hits": sorted(set(secret_hits))[:30],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="BirdEye repo-wide build & integrity gate.")
     parser.add_argument("--live", action="store_true", help="Also verify live Oracle service HEAD parity.")
+    parser.add_argument("--staged", action="store_true", help="Run Layer 7 privacy/portability scan against staged git blobs.")
     parser.add_argument("--json", action="store_true", help="Emit full JSON report.")
     args = parser.parse_args()
+
+    if args.staged:
+        layer7 = check_privacy_and_portability(ROOT, staged_only=True)
+        all_ok = bool(layer7.get("ok"))
+        if args.json:
+            print(json.dumps({"ok": all_ok, "layers": {"privacy_and_portability": layer7}}, indent=2))
+        else:
+            print(f"[{'PASS' if all_ok else 'FAIL'}] privacy_and_portability (staged)")
+            if not all_ok:
+                print("  ", json.dumps(layer7, ensure_ascii=False)[:600])
+            print(f"\nOVERALL: {'PASS' if all_ok else 'FAIL'}")
+        return 0 if all_ok else 1
 
     report = {
         "stray_and_shadow_files": check_stray_and_shadow_files(ROOT),
@@ -277,6 +401,7 @@ def main() -> int:
         "python_and_tools": check_python_and_tools(ROOT),
         "windows_runtime": check_windows_runtime(ROOT),
         "manifest_and_live": check_manifest_and_live(ROOT, live=args.live),
+        "privacy_and_portability": check_privacy_and_portability(ROOT, staged_only=False),
     }
     all_ok = all(section.get("ok") is True for section in report.values())
     if args.json:

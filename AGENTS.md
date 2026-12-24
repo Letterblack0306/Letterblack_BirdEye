@@ -129,6 +129,13 @@ A change is eligible for automatic commit and push only when **all** of the foll
 1. **Passing verification tests:** Relevant automated tests (positive, negative, and regression) were executed and passed with zero failures.
 2. **Verified runtime effect:** Actual runtime behaviour was verified against the intended outcome (including live service health when runtime code changed).
 3. **Scoped files only:** Only files belonging to the proven feature or fix are staged; unrelated dirty files are never swept into the commit.
-4. **Clean security/hygiene gate:** The `.git/hooks/pre-push` secret check passes without bypass (never use `--no-verify`, never commit secrets, tokens, or runtime state, and never force-push).
+4. **Clean security/hygiene gate:** The `.git/hooks/pre-push` secret check and `python tools/birdeye_gate.py --staged` privacy/portability gate pass without bypass (never use `--no-verify`, never commit secrets, tokens, `*.config` user profiles, live host configs, or runtime state, and never force-push).
 
 Use `tools/proven_publish.py` to automate committing and pushing proven-working changes with these gates enforced mechanically. If any gate fails (failing test, unverified runtime behaviour, secret-scanner block, or missing push credentials), stop before pushing and report the exact failing gate.
+
+## 9. Workspace governance & user-configuration isolation
+
+- Preserve concurrent work and existing permissions; reuse established owners (`verify.py`, `tools/birdeye_gate.py`, `source/control/user_profiles.py`) instead of creating duplicate infrastructure.
+- Keep named user configuration profiles (`<user_name>.config`) strictly outside the Git repository under `<install_root>/config/users/`; never commit user data, secrets, or live host configuration.
+- Installation security policies (`paused`, `system_access=false`, `read_only`, explicit `DENY`) always override user configuration preferences.
+- Investigate discrepancies before relocation or manifest refresh, preserve state during deployment, and enforce rules through executable gates (`tools/birdeye_gate.py`, `verify.py`) and CI rather than prose alone.

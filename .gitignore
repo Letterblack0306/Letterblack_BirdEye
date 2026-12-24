@@ -21,6 +21,18 @@ archive/
 
 # Local-only configuration
 config.json
+/config/config.json
+/INSTALLATION_MANIFEST.json
+
+# Named user configuration profiles (always stored outside Git; template only is tracked)
+*.config
+!config/templates/user.example.config
+/user_data/
+/cache/
+/logs/
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
 
 # Local-only private bridge config (machine-specific credentials)
 bridge/bridge.config.json

@@ -22,6 +22,8 @@ AREAS = {
     "source/adapters": "Machine, browser, desktop, provider and transport adapters",
     "ui": "Control Center web assets",
     "config": "Host-owned configuration",
+    "config/schemas": "Configuration schemas",
+    "config/templates": "Sanitized configuration templates",
     "lbe_system": "Embedded BirdEye governance",
     "bridge": "Machine bridge",
     "browser_relay": "Browser extension and relay",
@@ -30,6 +32,7 @@ AREAS = {
     "docs": "Operating documentation",
     "tools": "Maintenance and smoke checks",
     "tests": "BirdEye regressions",
+    ".github": "CI workflows",
     ".vscode": "MAIN developer launch settings",
 }
 TOP = {
@@ -57,6 +60,7 @@ UNMANAGED_SIBLING_DIRS = {
     "chat_&_Session",
     "corrupt-ledger-backup-20261217",
     "Skills",
+    "Temp",
 }
 # Reconcile top-level README.md with current/README.md before removing it.
 UNMANAGED_SIBLING_FILES = {
@@ -88,7 +92,7 @@ def inventory(root: Path, installed: bool) -> dict:
     prefix = "current/" if installed else ""
     if installed:
         for p in sorted(root.parent.iterdir()):
-            if p.name in {"current", "state", ".venv", INSTALLED}:
+            if p.name in {"current", "state", ".venv", "config", INSTALLED}:
                 continue
             if p.is_symlink():
                 raise ValueError(f"Unexpected link in installation root: {p.name}")

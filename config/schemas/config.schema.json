@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://letterblack.net/birdeye/schemas/config.schema.json",
+  "title": "BirdEye Installation Configuration",
+  "description": "Host-owned BirdEye topology and workspace configuration (never committed with live host data).",
+  "type": "object",
+  "required": ["schema_version", "roots"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "indexes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "roots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1 },
+          "machine": { "type": "string" },
+          "remote_id": { "type": "string" },
+          "class": { "type": "string" },
+          "source_class": { "type": "string" },
+          "authority": { "type": "string" },
+          "permission": { "type": "string", "enum": ["read_only", "write_allowed"] },
+          "allow_external_paths": { "type": "boolean" },
+          "enabled": { "type": "boolean" },
+          "index": { "type": "boolean" },
+          "git": { "type": "boolean" },
+          "canonical_machine_id": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "machine_hosts": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "machines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "hostname"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "hostname": { "type": "string", "minLength": 1 },
+          "os": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "ssh_target_id": { "type": "string" },
+          "users": { "type": "array", "items": { "type": "string" } },
+          "authority_contract": { "type": "object" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "ssh_targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "host", "user"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "caller": { "type": "string" },
+          "host": { "type": "string", "minLength": 1 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "user": { "type": "string", "minLength": 1 },
+          "expected_hostname": { "type": "string" },
+          "identity_file": { "type": "string" },
+          "default_workspace": { "type": "string" },
+          "birdeye_root": { "type": "string" },
+          "transport": { "type": "string" },
+          "default_workspace_id": { "type": "string" },
+          "remote_python": { "type": "string" },
+          "priority": { "type": "integer" },
+          "fallback_for": { "type": "string" },
+          "status_note": { "type": "string" },
+          "canonical_machine_id": { "type": "string" },
+          "route_role": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

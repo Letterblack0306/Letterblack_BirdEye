@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "indexes": {
+    "shared_vector": {
+      "path": "state/vectors/semantic.db",
+      "gitignored": true,
+      "namespaces": [
+        "memory",
+        "skills"
+      ]
+    }
+  },
+  "roots": [
+    {
+      "id": "example-workspace",
+      "path": "ssh://example-host",
+      "machine": "EXAMPLE-HOST",
+      "remote_id": "example-host",
+      "class": "workspace",
+      "permission": "read_only",
+      "allow_external_paths": false,
+      "enabled": true,
+      "index": false,
+      "git": false,
+      "canonical_machine_id": "example-host"
+    },
+    {
+      "id": "skills",
+      "path": "Skills",
+      "class": "knowledge",
+      "enabled": true,
+      "index": true,
+      "git": false
+    }
+  ],
+  "machine_hosts": {
+    "example-host": "EXAMPLE-HOST"
+  },
+  "machines": [
+    {
+      "id": "example-host",
+      "hostname": "EXAMPLE-HOST",
+      "os": "Windows",
+      "aliases": [
+        "example-host"
+      ],
+      "ssh_target_id": "example-host-ssh",
+      "users": [
+        "example-user"
+      ]
+    }
+  ],
+  "ssh_targets": [
+    {
+      "id": "example-host-ssh",
+      "caller": "control-plane",
+      "host": "192.0.2.10",
+      "port": 22,
+      "user": "example-user",
+      "expected_hostname": "EXAMPLE-HOST",
+      "identity_file": "~/.ssh/id_example",
+      "default_workspace": "C:\\Workspaces",
+      "transport": "lan-ssh",
+      "default_workspace_id": "example-workspace",
+      "priority": 1,
+      "canonical_machine_id": "example-host",
+      "route_role": "primary"
+    }
+  ]
+}
