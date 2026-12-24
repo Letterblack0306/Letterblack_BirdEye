@@ -191,7 +191,7 @@ def _check_local_workspace_policy(target_path):
             "authority": {"decision": "DENY", "reason": _msg},
         }, None
     try:
-        _target_norm = os.path.normcase(os.path.abspath(target_path))
+        _target_norm = os.path.normcase(os.path.realpath(os.path.abspath(target_path)))
     except Exception:
         _msg = f"Target path '{target_path}' could not be resolved under Workspace-Only policy (approved folders: {_approved_hint})."
         return {
@@ -208,7 +208,7 @@ def _check_local_workspace_policy(target_path):
     _matched_lbe = True
     for _entry in _raw_allowed:
         try:
-            _allowed_norm = os.path.normcase(os.path.abspath(str(_entry["path"])))
+            _allowed_norm = os.path.normcase(os.path.realpath(os.path.abspath(str(_entry["path"]))))
             if os.path.commonpath([_target_norm, _allowed_norm]) == _allowed_norm:
                 _matched_perm = str(_entry.get("permission") or "read_only").strip().lower()
                 _matched_lbe = bool(_entry.get("lbe_enabled", True))

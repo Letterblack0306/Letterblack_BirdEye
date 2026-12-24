@@ -940,7 +940,7 @@ class ProjectLedger:
             lifecycle_state = "needs_verification_or_recovery"
             unverified_reqs = list(requirements)
         elif open_owed:
-            lifecycle_state = "blocked_on_owed_items"
+            lifecycle_state = "open_with_owed_items"
         elif trailing_unverified is not None:
             lifecycle_state = "needs_verification_or_recovery"
         elif executions:

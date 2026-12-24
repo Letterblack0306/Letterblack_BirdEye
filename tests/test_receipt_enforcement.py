@@ -329,6 +329,48 @@ def test_unverified_and_partially_verified_dodge_words_rejected(tmp_path: Path):
         r = ledger.resolve_owed(owed_id=owed["owed_id"], evidence={"status": dodge})
         assert r["ok"] is False and r["error"] == "vague_receipt_evidence" and r["status"] == "OPEN"
 
+    digest = ledger.task_continuity_digest("job-dodge")
+    assert digest["lifecycle_state"] == "open_with_owed_items"
+
+
+def test_local_workspace_policy_uses_realpath_containment(tmp_path: Path, monkeypatch):
+    from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET
+
+    approved = tmp_path / "approved_ws"
+    outside = tmp_path / "outside_secret"
+    approved.mkdir()
+    outside.mkdir()
+    link = approved / "escape_link"
+    link.symlink_to(outside, target_is_directory=True)
+
+    pol_dir = tmp_path / "localappdata" / "BirdEye"
+    pol_dir.mkdir(parents=True)
+    (pol_dir / "local-access-policy.json").write_text(
+        __import__("json").dumps({
+            "schema_version": 1,
+            "system_access": False,
+            "paused": False,
+            "allowed_paths": [{"path": str(approved), "permission": "write_allowed", "lbe_enabled": True}],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+
+    ns = {"Path": Path, "os": __import__("os"), "json": __import__("json"), "socket": __import__("socket")}
+    exec(REMOTE_LOCAL_POLICY_SNIPPET, ns)
+    check = ns["_check_local_workspace_policy"]
+
+    # Genuine subfolder inside approved workspace is allowed
+    sub = approved / "sub"
+    sub.mkdir()
+    deny_ok, ctx_ok = check(str(sub))
+    assert deny_ok is None and ctx_ok["permission"] == "write_allowed"
+
+    # Symlink inside approved workspace pointing outside must be DENIED via realpath
+    deny_esc, ctx_esc = check(str(link))
+    assert deny_esc is not None and deny_esc["error"] == "LOCAL_WORKSPACE_POLICY_DENY"
+    assert ctx_esc is None
+
  
 # Real subprocess coverage: synchronization uses a ready marker and release marker
 # outside the observed repository, rather than timing-dependent sleeps.

@@ -2716,11 +2716,11 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
         # An explicit machine-qualified workspace is forwarded to its existing
         # BirdEye over verified LAN SSH; normal local tools are unchanged.
         if tool in {"workspace_identity", "revision_status", "workspace_run",
-                    "workspace_run_sequence", "birdeye_inspect"}:
+                    "workspace_run_sequence", "birdeye_inspect"} or (tool == "lbe" and params.get("workspace")):
             from source.adapters.machine_ssh_target import maybe_invoke
             remote_result = maybe_invoke(tool, params, CONFIG_PATH)
             if remote_result is not None:
-                if tool == "birdeye_inspect":
+                if tool in {"birdeye_inspect", "lbe"}:
                     return remote_result
                 return _ingest_remote_with_recovery(tool, params, remote_result)
         if tool in {"llm_status", "llm_models", "llm_generate"}:
@@ -3254,6 +3254,8 @@ def invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                     result["task_continuation"] = {
                         "task_id": task_id, "intent": task["intent"], "task_mode": task["task_mode"],
                         "outcome_accepted": accepted,
+                        "continue_work": not accepted,
+                        "blocked": task.get("status") == "blocked",
                         "state": digest["lifecycle_state"],
                         "unverified_requirements": digest["unverified_requirements"],
                         "open_owed_count": digest["open_owed_count"],

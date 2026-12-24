@@ -16,7 +16,7 @@ from typing import Any
 
 _TOOLS = frozenset({
     "workspace_identity", "revision_status", "workspace_run",
-    "workspace_run_sequence", "birdeye_inspect",
+    "workspace_run_sequence", "birdeye_inspect", "lbe",
 })
 _MARKER = "BIRDEYE_SSH_MCP_RESULT_V1:"
 _MAX_STDOUT = 12_000_000
@@ -562,13 +562,6 @@ def _invoke_target(
         f"request=json.loads({repr(request_json)})\n"
         "_req_params=request.get('params') or {}\n"
         "_req_target=_req_params.get('path') if request.get('tool')=='birdeye_inspect' else _req_params.get('workspace')\n"
-        "_pol_deny,_pol_ctx=_check_local_workspace_policy(_req_target)\n"
-        "if _pol_deny is not None:\n"
-        "    return _pol_deny\n"
-        "if isinstance(_pol_ctx,dict) and _pol_ctx.get('permission')=='read_only':\n"
-        "    os.environ['BIRDEYE_LOCAL_FORCE_READ_ONLY']='1'\n"
-        "if isinstance(_pol_ctx,dict) and 'lbe_enabled' in _pol_ctx:\n"
-        "    os.environ['BIRDEYE_LOCAL_LBE_ENABLED']='1' if _pol_ctx.get('lbe_enabled') else '0'\n"
         "_root=request['root']\n"
         'if _root.startswith(\'\\\\\\\\\'):\n    try:\n        os.listdir(_root)\n    except OSError as _first:\n        try:\n            import ctypes\n            from ctypes import wintypes\n            from pathlib import Path,PureWindowsPath\n            _share=PureWindowsPath(_root).anchor.rstrip(chr(92))\n            class _NETRESOURCE(ctypes.Structure):\n                _fields_=[("dwScope",wintypes.DWORD),("dwType",wintypes.DWORD),("dwDisplayType",wintypes.DWORD),("dwUsage",wintypes.DWORD),("lpLocalName",wintypes.LPWSTR),("lpRemoteName",wintypes.LPWSTR),("lpComment",wintypes.LPWSTR),("lpProvider",wintypes.LPWSTR)]\n            _credential_path=Path.home()/\'.ssh\'/\'birdeye_smb_password.txt\'\n            _cred=_credential_path.read_text().splitlines()\n            if len(_cred)<2:\n                return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing SMB credential file is incomplete"}\n            _res=_NETRESOURCE(0,1,0,0,None,_share,None,None)\n            _connect=ctypes.windll.mpr.WNetAddConnection2W\n            _connect.argtypes=[ctypes.POINTER(_NETRESOURCE),wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD]\n            _connect.restype=wintypes.DWORD\n            _rc=_connect(ctypes.byref(_res),_cred[1].strip(),_cred[0].strip(),4)\n            del _cred\n            try:\n                os.listdir(_root)\n            except OSError as _after:\n                return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing share reconnect did not restore source access","smb_reconnect_code":_rc,"winerror":getattr(_after,"winerror",None)}\n        except Exception as _failure:\n            return {"ok":False,"error":"SSH_SHARED_ROOT_UNAVAILABLE","message":"Existing share reconnect failed","failure_type":type(_failure).__name__}\n'
         "_tmp=tempfile.mkdtemp(prefix='birdeye_ssh_')\n"
@@ -580,6 +573,32 @@ def _invoke_target(
         + "sys.path.insert(0,request['root'])\n"
         "os.chdir(request['root'])\n"
         "try:\n"
+        "    # Authoritatively resolve workspace/root path before checking local filesystem policy.\n"
+        "    _resolved_target=_req_target\n"
+        "    if isinstance(_req_target,str) and _req_target.strip():\n"
+        "        _raw_t=_req_target.strip()\n"
+        "        _is_abs=(len(_raw_t)>=3 and _raw_t[1:3]==':\\\\') or _raw_t.startswith('/')\n"
+        "        if _is_abs:\n"
+        "            _resolved_target=os.path.realpath(_raw_t)\n"
+        "        else:\n"
+        "            try:\n"
+        "                _cfg_p=Path(request['root'])/'config'/'config.json'\n"
+        "                _cfg=json.loads(_cfg_p.read_text(encoding='utf-8-sig')) if _cfg_p.is_file() else {}\n"
+        "                for _r in (_cfg.get('roots') or []):\n"
+        "                    if isinstance(_r,dict) and str(_r.get('id') or '').strip().casefold()==_raw_t.casefold():\n"
+        "                        _rp=str(_r.get('path') or '').strip()\n"
+        "                        if _rp and not _rp.startswith('ssh:'):\n"
+        "                            _resolved_target=os.path.realpath(_rp)\n"
+        "                        break\n"
+        "            except Exception:\n"
+        "                pass\n"
+        "    _pol_deny,_pol_ctx=_check_local_workspace_policy(_resolved_target)\n"
+        "    if _pol_deny is not None:\n"
+        "        return _pol_deny\n"
+        "    if isinstance(_pol_ctx,dict) and _pol_ctx.get('permission')=='read_only':\n"
+        "        os.environ['BIRDEYE_LOCAL_FORCE_READ_ONLY']='1'\n"
+        "    if isinstance(_pol_ctx,dict) and 'lbe_enabled' in _pol_ctx:\n"
+        "        os.environ['BIRDEYE_LOCAL_LBE_ENABLED']='1' if _pol_ctx.get('lbe_enabled') else '0'\n"
         "    from source.mcp import mcp_server as bird\n"
         "    result=bird.invoke(request['tool'],request['params'])\n"
         "    if isinstance(result,dict):\n"
