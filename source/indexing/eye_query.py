@@ -53,11 +53,12 @@ def backup_file(source: Path, destination: Path) -> None:
 def connect_query(domain: str, number: int = 1) -> sqlite3.Connection:
     """Open a domain query database using SQLite WAL and full sync."""
     from source.adapters.machine_ssh_target import validate_persistent_storage_path
+    from source.indexing import eye as _eye
     from source.indexing.eye_database import _active_eye_config
     qpath = path(domain, "query", number)
     target = validate_persistent_storage_path(
         qpath,
-        config=_active_eye_config(root=ROOT, storage_path=qpath),
+        config=_active_eye_config(root=_eye.EYE_ROOT, storage_path=qpath),
     )
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), timeout=60)
@@ -2491,7 +2492,8 @@ def probe_memory_sources(config: dict, *, timeout: int = 6) -> list[dict]:
         enabled = bool(s.get("enabled", True))
         raw_path = str(s.get("path") or "")
         if machine in ("", "oracle", "none"):
-            resolved = Path(raw_path) if Path(raw_path).is_absolute() else (Path("/srv/Birdeye_MCP/current") / raw_path)
+            repo_root = Path(__file__).resolve().parents[2]
+            resolved = Path(raw_path) if Path(raw_path).is_absolute() else (repo_root / raw_path)
             exists = resolved.exists()
             results.append({
                 "id": sid,
@@ -2537,23 +2539,42 @@ def probe_memory_sources(config: dict, *, timeout: int = 6) -> list[dict]:
     return results
 
 
-DEFAULT_WINDOWS_MEMORY_CANDIDATES: dict[str, list[tuple[str, str]]] = {
-    "main": [
-        ("main-antigravity-cli", r"C:\Users\Letterblack\.gemini\antigravity-cli\brain"),
-        ("main-codex-sessions", r"C:\Users\Letterblack\.codex\sessions"),
-        ("main-codex-logs", r"C:\Users\Letterblack\Documents\Codex"),
-        ("main-claude-sessions", r"C:\Users\Letterblack\.claude\projects"),
-        ("main-cline-sessions", r"C:\Users\Letterblack\.cline\data"),
-        ("main-terminal-history", r"C:\Users\Letterblack\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"),
-    ],
-    "mini": [
-        ("mini-antigravity-cli", r"C:\Users\prave\.gemini\antigravity-cli\brain"),
-        ("mini-codex-sessions", r"C:\Users\prave\.codex\sessions"),
-        ("mini-claude-sessions", r"C:\Users\prave\.claude\projects"),
-        ("mini-cline-sessions", r"C:\Users\prave\.cline\data"),
-        ("mini-terminal-history", r"C:\Users\prave\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"),
-    ],
-}
+WINDOWS_MEMORY_CANDIDATE_TEMPLATES: tuple[tuple[str, str], ...] = (
+    ("antigravity-cli", r".gemini\antigravity-cli\brain"),
+    ("codex-sessions", r".codex\sessions"),
+    ("codex-logs", r"Documents\Codex"),
+    ("claude-sessions", r".claude\projects"),
+    ("cline-sessions", r".cline\data"),
+    ("terminal-history", r"AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"),
+)
+
+
+def _windows_memory_candidates_for_config(config: dict) -> dict[str, list[tuple[str, str]]]:
+    """Derive Windows memory source candidates dynamically from configured machines/ssh_targets."""
+    user_by_machine: dict[str, str] = {}
+    for m in (config.get("machines") or []):
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id") or "").strip().lower()
+        os_name = str(m.get("os") or "").strip().lower()
+        users = [str(u).strip() for u in (m.get("users") or []) if str(u).strip()]
+        if mid and users and (not os_name or "win" in os_name):
+            user_by_machine[mid] = users[0]
+    for t in sorted(
+        [x for x in (config.get("ssh_targets") or []) if isinstance(x, dict)],
+        key=lambda x: int(x.get("priority") or 99),
+    ):
+        mid = str(t.get("canonical_machine_id") or t.get("default_workspace_id") or t.get("id") or "").split("-")[0].lower()
+        user = str(t.get("user") or "").strip()
+        if mid and user and mid not in user_by_machine:
+            user_by_machine[mid] = user
+    out: dict[str, list[tuple[str, str]]] = {}
+    for mid, user in user_by_machine.items():
+        out[mid] = [
+            (f"{mid}-{suffix}", f"C:\\Users\\{user}\\{rel_path}")
+            for suffix, rel_path in WINDOWS_MEMORY_CANDIDATE_TEMPLATES
+        ]
+    return out
 
 
 def discover_memory_sources(config: dict, *, timeout: int = 6) -> list[dict]:
@@ -2569,12 +2590,12 @@ def discover_memory_sources(config: dict, *, timeout: int = 6) -> list[dict]:
     targets = [t for t in (config.get("ssh_targets") or []) if isinstance(t, dict)]
     by_machine: dict[str, list[dict]] = {}
     for t in sorted(targets, key=lambda x: int(x.get("priority") or 99)):
-        host_id = str(t.get("default_workspace_id") or t.get("id") or "").split("-")[0].lower()
-        if host_id in ("main", "mini"):
+        host_id = str(t.get("canonical_machine_id") or t.get("default_workspace_id") or t.get("id") or "").split("-")[0].lower()
+        if host_id:
             by_machine.setdefault(host_id, []).append(t)
 
     discovered: list[dict] = []
-    for machine, candidates in DEFAULT_WINDOWS_MEMORY_CANDIDATES.items():
+    for machine, candidates in _windows_memory_candidates_for_config(config).items():
         for sid, raw_path in candidates:
             route = None
             exists = False

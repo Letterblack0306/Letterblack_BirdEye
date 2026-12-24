@@ -143,3 +143,14 @@ def test_observed_connectivity_evidence_distinguishes_reachability_and_identity(
     assert down_ev["status"] == "NOT WORKING"
     assert down_ev["reachable"] is False
     assert down_ev["identity_verified"] is False
+
+
+def test_eye_query_memory_candidates_derive_dynamically_from_config():
+    from source.indexing.eye_query import _windows_memory_candidates_for_config
+
+    tpl = json.loads((REPO_ROOT / "config" / "templates" / "network.example.json").read_text(encoding="utf-8"))
+    candidates = _windows_memory_candidates_for_config(tpl)
+    assert "workstation-a" in candidates
+    assert "workstation-b" in candidates
+    assert any(path == r"C:\Users\operator\.codex\sessions" for _, path in candidates["workstation-a"])
+    assert all("Letterblack" not in path and "prave" not in path for rows in candidates.values() for _, path in rows)

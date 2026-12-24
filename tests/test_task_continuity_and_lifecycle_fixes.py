@@ -28,7 +28,7 @@ def test_duplicate_execution_and_owed_writes_are_idempotent_across_receipt_paths
         overall_evidence="FAILED",
         evaluation_status="FAIL",
         requirement_status=None,
-        receipt_path=r"\\10.78.0.1\Birdeye_MCP\current\state\executions\bird-20261218-100000-aaaaaaaa\receipt.json",
+        receipt_path=r"\\192.0.2.1\Birdeye_MCP\current\state\executions\bird-20261218-100000-aaaaaaaa\receipt.json",
         receipt_sha256="deadbeef" * 8,
         event_history_sha256="cafebabe" * 8,
     )
@@ -42,7 +42,7 @@ def test_duplicate_execution_and_owed_writes_are_idempotent_across_receipt_paths
         overall_evidence="FAILED",
         evaluation_status="FAIL",
         requirement_status=None,
-        receipt_path="/srv/Birdeye_MCP/current/state/executions/bird-20261218-100000-aaaaaaaa/receipt.json",
+        receipt_path="/opt/birdeye/current/state/executions/bird-20261218-100000-aaaaaaaa/receipt.json",
         receipt_sha256="deadbeef" * 8,
         event_history_sha256="cafebabe" * 8,
     )

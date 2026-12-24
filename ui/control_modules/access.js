@@ -99,7 +99,7 @@
           issuerIn.type = "url";
           issuerIn.required = true;
           issuerIn.value = s.issuer_url || "http://127.0.0.1:8766";
-          issuerIn.placeholder = "https://agent.letterblack.net";
+          issuerIn.placeholder = "https://birdeye.example.com";
 
           const oauthChk = el("input"); oauthChk.type = "checkbox"; oauthChk.checked = s.oauth_enabled !== false;
           const dcrChk = el("input"); dcrChk.type = "checkbox"; dcrChk.checked = s.allow_dcr !== false;

@@ -75,7 +75,7 @@ def default_user_profiles_dir(repo_root: Path | None = None) -> Path:
     if override:
         return Path(override).expanduser().resolve()
     root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
-    # Install root is the parent of `current/` (e.g. /srv/Birdeye_MCP -> /srv/Birdeye_MCP/config/users)
+    # Install root is the parent of `current/` (e.g. <install_root>/config/users)
     install_root = root.parent if root.name.lower() == "current" else root.parent
     return (install_root / "config" / "users").resolve()
 

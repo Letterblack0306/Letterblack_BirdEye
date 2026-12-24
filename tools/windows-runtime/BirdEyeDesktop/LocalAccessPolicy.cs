@@ -24,7 +24,48 @@ class LocalPolicyData {
 
 static class LocalAccessPolicy {
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 4000000 };
-  public const string ShareUnc = @"\\10.78.0.1\Birdeye_MCP";
+
+  static string ReadDesktopSetting(string envVar, string key, string fallback) {
+    try {
+      string envVal = Environment.GetEnvironmentVariable(envVar);
+      if (!String.IsNullOrWhiteSpace(envVal)) return envVal.Trim();
+    } catch { }
+    try {
+      string p = Path.Combine(BirdEyeDir, "desktop-settings.json");
+      if (File.Exists(p)) {
+        var obj = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(p, Encoding.UTF8));
+        if (obj != null && obj.ContainsKey(key) && obj[key] != null) {
+          string v = Convert.ToString(obj[key]).Trim();
+          if (!String.IsNullOrEmpty(v)) return v;
+        }
+      }
+    } catch { }
+    return fallback;
+  }
+
+  public static string ShareUnc {
+    get { return ReadDesktopSetting("BIRDEYE_SHARE_UNC", "share_unc", ""); }
+  }
+
+  public static string GatewayBaseUrl {
+    get { return ReadDesktopSetting("BIRDEYE_GATEWAY_URL", "gateway_url", "http://127.0.0.1:8766").TrimEnd('/'); }
+  }
+
+  public static string GatewayHealthUrl {
+    get { return GatewayBaseUrl + "/health"; }
+  }
+
+  public static string ControlCenterUrl {
+    get { return GatewayBaseUrl + "/control"; }
+  }
+
+  public static string OracleSshHost {
+    get { return ReadDesktopSetting("BIRDEYE_ORACLE_SSH_HOST", "oracle_ssh_host", "oracle"); }
+  }
+
+  public static string OracleInstallRoot {
+    get { return ReadDesktopSetting("BIRDEYE_ORACLE_INSTALL_ROOT", "oracle_install_root", "/opt/birdeye").TrimEnd('/'); }
+  }
 
   public static string BirdEyeDir {
     get {
@@ -229,7 +270,11 @@ static class LocalAccessPolicy {
         del.WaitForExit(5000);
       } catch { }
 
-      string netArgs = String.Format(@"use O: {0} {1} /user:{2} /persistent:yes", ShareUnc, Quote(p), Quote(u));
+      string share = ShareUnc;
+      if (String.IsNullOrEmpty(share)) {
+        return "Configure share_unc in desktop-settings.json or BIRDEYE_SHARE_UNC before mounting O:.";
+      }
+      string netArgs = String.Format(@"use O: {0} {1} /user:{2} /persistent:yes", share, Quote(p), Quote(u));
       var proc = Process.Start(new ProcessStartInfo("net.exe", netArgs) {
         UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
       });
@@ -361,7 +406,9 @@ static class LocalAccessPolicy {
     stdout = "";
     error = "";
     try {
-      var psi = new ProcessStartInfo("ssh.exe", "oracle \"/srv/Birdeye_MCP/.venv/bin/python /srv/Birdeye_MCP/current/tools/windows-runtime/BirdEyeDesktop/remote_policy_bridge.py " + args + "\"") {
+      string root = OracleInstallRoot;
+      string sshCmd = OracleSshHost + " \"" + root + "/.venv/bin/python " + root + "/current/tools/windows-runtime/BirdEyeDesktop/remote_policy_bridge.py " + args + "\"";
+      var psi = new ProcessStartInfo("ssh.exe", sshCmd) {
         UseShellExecute = false,
         CreateNoWindow = true,
         RedirectStandardOutput = true,

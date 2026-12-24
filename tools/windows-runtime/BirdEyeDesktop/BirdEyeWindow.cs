@@ -448,7 +448,7 @@ class BirdEyeWindowHost {
             </Grid.ColumnDefinitions>
             <StackPanel Orientation='Horizontal'>
               <TextBlock Text='SHARED DRIVE O:' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
-              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Sign in with this system&#x27;s Oracle SMB key to mount \\10.78.0.1\Birdeye_MCP as O:. Credentials are encrypted for your Windows user via DPAPI.'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Sign in with this system&#x27;s Oracle SMB key to mount the configured BirdEye network share as O:. Credentials are encrypted for your Windows user via DPAPI.'/>
             </StackPanel>
             <StackPanel Grid.Column='1' Orientation='Horizontal'>
               <Ellipse x:Name='DriveDot' Width='7' Height='7' Fill='#8E8E93' Margin='0,0,6,0' VerticalAlignment='Center'/>
@@ -583,7 +583,7 @@ class BirdEyeWindowHost {
             </Grid.ColumnDefinitions>
             <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
               <TextBlock x:Name='SkillsKicker' Text='SKILLS PATHS' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
-              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Add custom folders containing SKILL.md skill packages for the selected machine (e.g. C:\Users\Letterblack\.agents\skills or O:\current\Skills).'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Add custom folders containing SKILL.md skill packages for the selected machine (e.g. %USERPROFILE%\.agents\skills or O:\current\Skills).'/>
             </StackPanel>
             <Button x:Name='BtnAddSkillsPath' Grid.Column='1' Content='+ Add Skills Path' Style='{StaticResource BtnPrimary}'/>
           </Grid>
@@ -596,7 +596,7 @@ class BirdEyeWindowHost {
               <ColumnDefinition Width='Auto'/>
             </Grid.ColumnDefinitions>
             <TextBox x:Name='TxtRemoteSkillsPath' Grid.Column='0' Style='{StaticResource FlatTextBox}'
-                     ToolTip='Full skills folder path on the selected remote machine (e.g. C:\Users\Letterblack\.agents\skills)'/>
+                     ToolTip='Full skills folder path on the selected remote machine (e.g. C:\Users\Operator\.agents\skills)'/>
             <Button x:Name='BtnAddRemoteSkillsPath' Grid.Column='2' Content='+ Add Remote Skills' Style='{StaticResource BtnPrimary}'/>
           </Grid>
 
@@ -617,7 +617,7 @@ class BirdEyeWindowHost {
               <StackPanel Orientation='Horizontal'>
                 <Ellipse x:Name='McpDot' Width='7' Height='7' Fill='#8E8E93' Margin='0,0,8,0' VerticalAlignment='Center'/>
                 <TextBlock Text='Oracle MCP Gateway' FontWeight='Medium' VerticalAlignment='Center'/>
-                <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Canonical BirdEye MCP service (birdeye-mcp.service) on Oracle via https://agent.letterblack.net/health.'/>
+                <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Canonical BirdEye MCP service (birdeye-mcp.service) on the configured gateway /health endpoint.'/>
               </StackPanel>
               <TextBlock x:Name='McpDetail' Text='Pinging...' FontFamily='Consolas' FontSize='11' Foreground='#8E8E93' Margin='15,3,0,0'/>
             </StackPanel>
@@ -873,7 +873,7 @@ class BirdEyeWindowHost {
     int code; string outTxt;
     bool completed = RunBoundedProcess(
       "ssh.exe",
-      "oracle \"sudo systemctl " + verb + " birdeye-mcp.service && systemctl is-active birdeye-mcp.service\"",
+      LocalAccessPolicy.OracleSshHost + " \"sudo systemctl " + verb + " birdeye-mcp.service && systemctl is-active birdeye-mcp.service\"",
       15000,
       out code,
       out outTxt
@@ -884,7 +884,11 @@ class BirdEyeWindowHost {
 
   static string ResolveRelayDir() {
     if (Directory.Exists(@"O:\current\browser_relay")) return @"O:\current\browser_relay";
-    if (Directory.Exists(@"\\10.78.0.1\Birdeye_MCP\current\browser_relay")) return @"\\10.78.0.1\Birdeye_MCP\current\browser_relay";
+    string share = LocalAccessPolicy.ShareUnc;
+    if (!String.IsNullOrEmpty(share)) {
+      string uncRelay = Path.Combine(share, @"current\browser_relay");
+      if (Directory.Exists(uncRelay)) return uncRelay;
+    }
     return null;
   }
 
@@ -1203,11 +1207,11 @@ class BirdEyeWindowHost {
       system_access = false,
       paused = false,
       allowed_paths = new System.Collections.Generic.List<AllowedWorkspaceEntry> {
-        new AllowedWorkspaceEntry { path = @"C:\Users\Letterblack\Projects\BirdEyeApp", permission = "write_allowed", lbe_enabled = true },
+        new AllowedWorkspaceEntry { path = @"C:\Users\Operator\Projects\BirdEyeApp", permission = "write_allowed", lbe_enabled = true },
         new AllowedWorkspaceEntry { path = @"D:\Assets\BrandKit", permission = "read_only", lbe_enabled = false }
       },
       skills_paths = new System.Collections.Generic.List<string> {
-        @"C:\Users\Letterblack\.agents\skills",
+        @"C:\Users\Operator\.agents\skills",
         @"O:\current\Skills"
       }
     };
@@ -1536,7 +1540,7 @@ class BirdEyeWindowHost {
       if (selectedIsLocal || remotePolicy == null) return;
       string rawPath = (txtRemoteSkillsPath.Text ?? "").Trim();
       if (String.IsNullOrEmpty(rawPath)) {
-        footer.Text = "Enter a full skills folder path on " + selectedSystemId.ToUpperInvariant() + " (e.g. C:\\Users\\Letterblack\\.agents\\skills).";
+        footer.Text = "Enter a full skills folder path on " + selectedSystemId.ToUpperInvariant() + " (e.g. C:\\Users\\Operator\\.agents\\skills).";
         return;
       }
       LocalAccessPolicy.AddSkillsPath(remotePolicy, rawPath, false);
@@ -1655,7 +1659,7 @@ class BirdEyeWindowHost {
           bool sshOk = sshState.Equals("Running", StringComparison.OrdinalIgnoreCase);
 
           bool mcpOk; string mcpMsg;
-          ProbeHttp("https://agent.letterblack.net/health", out mcpOk, out mcpMsg);
+          ProbeHttp(LocalAccessPolicy.GatewayHealthUrl, out mcpOk, out mcpMsg);
 
           bool relayOk; string relayMsg;
           ProbeHttp("http://127.0.0.1:7726/health", out relayOk, out relayMsg);

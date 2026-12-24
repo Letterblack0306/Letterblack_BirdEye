@@ -367,33 +367,33 @@ def test_cross_system_read_only_path_fallback_and_boundaries(
                 "ssh_targets": [
                     {
                         "id": "main-host",
-                        "caller": "letterblack-oracle",
+                        "caller": "control-plane-host",
                         "host": "127.0.0.1",
                         "port": 22010,
                         "user": "Letterblack",
                         "expected_hostname": "Letterblack",
                         "identity_file": str(key_file),
                         "default_workspace": r"C:\\",
-                        "birdeye_root": r"\\10.78.0.1\Birdeye_MCP\current",
+                        "birdeye_root": r"\\192.0.2.1\Birdeye_MCP\current",
                     },
                     {
                         "id": "mini-host-oracle",
-                        "caller": "letterblack-oracle",
+                        "caller": "control-plane-host",
                         "host": "127.0.0.1",
                         "port": 22011,
-                        "user": "prave",
-                        "expected_hostname": "LetterBlack_Min",
+                        "user": "operator_b",
+                        "expected_hostname": "WORKSTATION-B",
                         "identity_file": str(key_file),
                         "default_workspace": r"C:\\",
-                        "birdeye_root": r"\\10.78.0.1\Birdeye_MCP\current",
+                        "birdeye_root": r"\\192.0.2.1\Birdeye_MCP\current",
                     },
                 ],
             }
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
     monkeypatch.delenv("BIRDEYE_SSH_NO_FALLBACK", raising=False)
 
     # 1. Local existing absolute path stays local without SSH.
@@ -425,7 +425,7 @@ def test_cross_system_read_only_path_fallback_and_boundaries(
             }
         return {
             "ok": True,
-            "hostname": "LetterBlack_Min",
+            "hostname": "WORKSTATION-B",
             "result": {
                 "ok": True,
                 "workspace_id": remote_only_path,
@@ -444,10 +444,10 @@ def test_cross_system_read_only_path_fallback_and_boundaries(
     assert [c[0] for c in calls] == ["main-host", "mini-host-oracle"]
     assert all("BIRDEYE_SSH_NO_FALLBACK" in c[1] for c in calls)
     assert found["execution_target"]["machine"] == "mini-host-oracle"
-    assert found["execution_target"]["hostname"] == "LetterBlack_Min"
+    assert found["execution_target"]["hostname"] == "WORKSTATION-B"
     assert found["execution_target"]["resolution"] == "cross-system-fallback"
     assert [entry["machine"] for entry in found["checked_systems"]] == [
-        "letterblack-oracle",
+        "control-plane-host",
         "main-host",
         "mini-host-oracle",
     ]
@@ -470,7 +470,7 @@ def test_cross_system_read_only_path_fallback_and_boundaries(
     assert missing is not None and missing["ok"] is False
     assert missing["error"] == "WORKSPACE_PATH_NOT_FOUND"
     assert [entry["machine"] for entry in missing["checked_systems"]] == [
-        "letterblack-oracle",
+        "control-plane-host",
         "main-host",
         "mini-host-oracle",
     ]

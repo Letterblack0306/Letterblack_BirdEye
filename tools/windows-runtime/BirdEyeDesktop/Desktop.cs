@@ -701,7 +701,7 @@ class Desktop : Form {
     );
   }
   void OpenControlCenter(){
-    string url="https://agent.letterblack.net/control";
+    string url=LocalAccessPolicy.ControlCenterUrl;
     try{
       var browsers=new[]{
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Microsoft\Edge\Application\msedge.exe"),

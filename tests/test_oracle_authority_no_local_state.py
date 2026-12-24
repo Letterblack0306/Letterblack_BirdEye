@@ -55,10 +55,10 @@ def test_validate_persistent_storage_rejects_dot_folders_unc_and_non_oracle_clie
         json.dumps(
             {
                 "schema_version": 2,
-                "machine_hosts": {"oracle": "letterblack-oracle", "mini": "LetterBlack_Min"},
+                "machine_hosts": {"oracle": "control-plane-host", "mini": "WORKSTATION-B"},
                 "machines": [
-                    {"id": "oracle", "hostname": "letterblack-oracle", "service_url": "https://agent.letterblack.net/mcp"},
-                    {"id": "mini", "hostname": "LetterBlack_Min"},
+                    {"id": "oracle", "hostname": "control-plane-host", "service_url": "https://birdeye.example.test/mcp"},
+                    {"id": "mini", "hostname": "WORKSTATION-B"},
                 ],
                 "roots": [],
                 "ssh_targets": [],
@@ -74,10 +74,10 @@ def test_validate_persistent_storage_rejects_dot_folders_unc_and_non_oracle_clie
     with pytest.raises(PermissionError, match=r"\.lbe"):
         machine_ssh_target.validate_persistent_storage_path(tmp_path / ".lbe" / "state", config_path=cfg)
     with pytest.raises(PermissionError, match=r"SMB/UNC"):
-        machine_ssh_target.validate_persistent_storage_path(r"\\10.78.0.1\Birdeye_MCP\current\state", config_path=cfg)
+        machine_ssh_target.validate_persistent_storage_path(r"\\192.0.2.1\Birdeye_MCP\current\state", config_path=cfg)
 
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "LetterBlack_Min")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "LetterBlack_Min")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "WORKSTATION-B")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "WORKSTATION-B")
     with pytest.raises(PermissionError, match=r"owned exclusively by Oracle"):
         machine_ssh_target.validate_persistent_storage_path(tmp_path / "local_state", config_path=cfg)
 
@@ -167,16 +167,16 @@ def test_ssh_target_sets_ephemeral_flag_and_excludes_command_history_forwarding(
         "id": "mini-host-oracle",
         "host": "127.0.0.1",
         "port": 22011,
-        "user": "prave",
-        "expected_hostname": "LetterBlack_Min",
+        "user": "operator_b",
+        "expected_hostname": "WORKSTATION-B",
         "identity_file": str(key_file),
-        "birdeye_root": r"\\10.78.0.1\Birdeye_MCP\current",
+        "birdeye_root": r"\\192.0.2.1\Birdeye_MCP\current",
     }
     captured: dict[str, str] = {}
 
     def fake_run_ssh(tgt, inner_code, *, timeout=120):
         captured["inner"] = inner_code
-        return {"ok": True, "hostname": "LetterBlack_Min", "result": {"ok": True}}
+        return {"ok": True, "hostname": "WORKSTATION-B", "result": {"ok": True}}
 
     with patch.object(machine_ssh_target, "run_ssh_program", side_effect=fake_run_ssh):
         out = machine_ssh_target._invoke_target("workspace_run", {"workspace": "mini", "argv": ["hostname"]}, target, "mini", False)
@@ -569,7 +569,7 @@ def test_ssh_route_supports_machine_prefix_and_unqualified_path_run(tmp_path: Pa
         "user": "Letterblack",
         "expected_hostname": "Letterblack",
         "identity_file": str(tmp_path / "key"),
-        "birdeye_root": r"\\10.78.0.1\Birdeye_MCP\current",
+        "birdeye_root": r"\\192.0.2.1\Birdeye_MCP\current",
     }
     (tmp_path / "key").write_text("dummy", encoding="utf-8")
     cfg.write_text(
@@ -584,15 +584,15 @@ def test_ssh_route_supports_machine_prefix_and_unqualified_path_run(tmp_path: Pa
         encoding="utf-8",
     )
 
-    routed = machine_ssh_target._route(r"main::C:\Users\Letterblack\proj", cfg)
-    assert routed is not None and routed[0] == "target" and routed[2] == r"C:\Users\Letterblack\proj"
+    routed = machine_ssh_target._route(r"main::C:\Users\OperatorA\proj", cfg)
+    assert routed is not None and routed[0] == "target" and routed[2] == r"C:\Users\OperatorA\proj"
 
     with patch.object(
         machine_ssh_target, "run_ssh_program",
         return_value={"ok": True, "hostname": "Letterblack", "result": {"ok": True, "stdout": "ok"}},
     ) as ssh_mock:
         out = machine_ssh_target.maybe_invoke(
-            "workspace_run", {"workspace": r"main::C:\Users\Letterblack\proj", "argv": ["hostname"]}, cfg
+            "workspace_run", {"workspace": r"main::C:\Users\OperatorA\proj", "argv": ["hostname"]}, cfg
         )
     assert out is not None and out["ok"] is True
     assert ssh_mock.call_count == 1
@@ -602,7 +602,7 @@ def test_ssh_route_supports_machine_prefix_and_unqualified_path_run(tmp_path: Pa
         return_value={"ok": True, "hostname": "Letterblack", "result": {"ok": True, "content": "hi"}},
     ) as inspect_mock:
         inspected = machine_ssh_target.maybe_invoke(
-            "birdeye_inspect", {"path": r"C:\Users\Letterblack\proj\note.txt"}, cfg
+            "birdeye_inspect", {"path": r"C:\Users\OperatorA\proj\note.txt"}, cfg
         )
     assert inspected is not None and inspected["ok"] is True
     assert inspect_mock.call_count == 1

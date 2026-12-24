@@ -65,7 +65,7 @@ def test_denied_command_stays_denied_and_points_to_read_only_review():
 def test_denied_git_branch_delete_points_to_branch_list():
     res = bird._blocked_response(
         "workspace_run",
-        {"workspace": "/srv/Birdeye_MCP/current", "argv": ["git", "branch", "-D", "feature-x"]},
+        {"workspace": "/opt/birdeye/current", "argv": ["git", "branch", "-D", "feature-x"]},
         bird.BridgeError("Destructive command blocked by hard safety rule: destructive git: git branch -D feature-x"),
         "Destructive command blocked by hard safety rule: destructive git: git branch -D feature-x",
     )
@@ -73,7 +73,7 @@ def test_denied_git_branch_delete_points_to_branch_list():
     assert res["authority"]["decision"] == "DENY"
     assert res["next_action"] == {
         "tool": "workspace_run",
-        "arguments": {"workspace": "/srv/Birdeye_MCP/current", "argv": ["git", "branch", "--list", "feature-x"]},
+        "arguments": {"workspace": "/opt/birdeye/current", "argv": ["git", "branch", "--list", "feature-x"]},
     }
 
 

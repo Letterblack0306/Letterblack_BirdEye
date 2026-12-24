@@ -297,6 +297,19 @@ HIGH_CONFIDENCE_SECRET_PATTERNS = (
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("linear_api_key", re.compile(r"\blin_api_[A-Za-z0-9]{20,}\b")),
 )
+PORTABILITY_SCAN_PREFIXES = ("source/", "ui/", "tools/", "tests/")
+PORTABILITY_SCAN_EXTS = frozenset({".py", ".cs", ".js", ".mjs", ".ps1", ".sh"})
+PORTABILITY_EXEMPT_FILES = frozenset({
+    "tools/birdeye_gate.py",
+    "tests/test_network_topology_contract.py",
+})
+HARDCODED_OWNER_PATTERNS = (
+    ("owner_vpn_ip", re.compile("10\\.78\\." + r"0\.\d+")),
+    ("owner_domain", re.compile("agent\\.letter" + r"black\.net", re.IGNORECASE)),
+    ("owner_host_mini", re.compile("LetterBlack" + r"_Min", re.IGNORECASE)),
+    ("owner_win_user_path", re.compile(r"C:\\\\?Users\\\\?(?:" + "Letter" + "black|" + "pr" + "ave)", re.IGNORECASE)),
+    ("owner_install_root", re.compile("/srv/" + "Birdeye_MCP")),
+)
 
 
 def _is_forbidden_commit_path(rel_posix: str) -> bool:
@@ -313,6 +326,7 @@ def check_privacy_and_portability(root: Path, staged_only: bool = False) -> dict
     issues: list[str] = []
     forbidden_files: list[str] = []
     secret_hits: list[str] = []
+    portability_hits: list[str] = []
 
     # 1. Validate schemas and sanitized templates exist and parse cleanly
     schema_dir = root / "config" / "schemas"
@@ -372,6 +386,28 @@ def check_privacy_and_portability(root: Path, staged_only: bool = False) -> dict
                     if pat.search(text):
                         secret_hits.append(f"{norm}: {label}")
                         break
+            else:
+                if (
+                    norm.startswith(PORTABILITY_SCAN_PREFIXES)
+                    and Path(norm).suffix.lower() in PORTABILITY_SCAN_EXTS
+                    and norm not in PORTABILITY_EXEMPT_FILES
+                ):
+                    fpath = root / norm
+                    if fpath.is_file():
+                        text = fpath.read_text(encoding="utf-8", errors="ignore")
+                        for label, pat in HARDCODED_OWNER_PATTERNS:
+                            if pat.search(text):
+                                portability_hits.append(f"{norm}: {label}")
+                                break
+            if staged_only and (
+                norm.startswith(PORTABILITY_SCAN_PREFIXES)
+                and Path(norm).suffix.lower() in PORTABILITY_SCAN_EXTS
+                and norm not in PORTABILITY_EXEMPT_FILES
+            ):
+                for label, pat in HARDCODED_OWNER_PATTERNS:
+                    if pat.search(text):
+                        portability_hits.append(f"{norm}: {label}")
+                        break
 
     # 3. Also ensure no untracked/stray *.config user profiles sit inside repo root or config/
     for candidate in list(root.glob("*.config")) + list((root / "config").glob("*.config")):
@@ -381,11 +417,12 @@ def check_privacy_and_portability(root: Path, staged_only: bool = False) -> dict
                 forbidden_files.append(rel)
 
     return {
-        "ok": not issues and not forbidden_files and not secret_hits,
+        "ok": not issues and not forbidden_files and not secret_hits and not portability_hits,
         "staged_only": staged_only,
         "issues": issues,
         "forbidden_files": sorted(set(forbidden_files))[:30],
         "secret_hits": sorted(set(secret_hits))[:30],
+        "portability_hits": sorted(set(portability_hits))[:30],
     }
 
 

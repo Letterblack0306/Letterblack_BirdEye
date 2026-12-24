@@ -17,11 +17,11 @@ from source.indexing import eye, eye_query
 def _base_config(tmp_path: Path, key_path: Path) -> dict:
     return {
         "schema_version": 2,
-        "machine_hosts": {"main": "LETTERBLACK", "mini": "LetterBlack_Min", "oracle": "letterblack-oracle"},
+        "machine_hosts": {"main": "LETTERBLACK", "mini": "WORKSTATION-B", "oracle": "control-plane-host"},
         "machines": [
-            {"id": "oracle", "hostname": "letterblack-oracle", "os": "Linux", "users": ["ubuntu"]},
+            {"id": "oracle", "hostname": "control-plane-host", "os": "Linux", "users": ["ubuntu"]},
             {"id": "main", "hostname": "LETTERBLACK", "os": "Windows", "ssh_target_id": "main-host", "users": ["Letterblack"]},
-            {"id": "mini", "hostname": "LetterBlack_Min", "os": "Windows", "ssh_target_id": "mini-host-oracle", "users": ["prave"]},
+            {"id": "mini", "hostname": "WORKSTATION-B", "os": "Windows", "ssh_target_id": "mini-host-oracle", "users": ["operator_b"]},
         ],
         "roots": [
             {
@@ -39,26 +39,26 @@ def _base_config(tmp_path: Path, key_path: Path) -> dict:
         "ssh_targets": [
             {
                 "id": "main-host",
-                "caller": "letterblack-oracle",
+                "caller": "control-plane-host",
                 "host": "127.0.0.1",
                 "port": 22010,
                 "user": "Letterblack",
                 "expected_hostname": "Letterblack",
                 "identity_file": str(key_path),
                 "default_workspace": "C:\\",
-                "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
+                "birdeye_root": "\\\\192.0.2.1\\Birdeye_MCP\\current",
                 "transport": "lan-ssh",
             },
             {
                 "id": "mini-host-oracle",
-                "caller": "letterblack-oracle",
+                "caller": "control-plane-host",
                 "host": "127.0.0.1",
                 "port": 22011,
-                "user": "prave",
-                "expected_hostname": "LetterBlack_Min",
+                "user": "operator_b",
+                "expected_hostname": "WORKSTATION-B",
                 "identity_file": str(key_path),
                 "default_workspace": "C:\\",
-                "birdeye_root": "\\\\10.78.0.1\\Birdeye_MCP\\current",
+                "birdeye_root": "\\\\192.0.2.1\\Birdeye_MCP\\current",
                 "transport": "lan-ssh",
             },
         ],
@@ -88,25 +88,25 @@ def test_machine_identity_local_remote_and_explicit_errors(tmp_path: Path, monke
     assert "Failed to load configuration" in missing["message"]
 
     # Oracle source on Oracle -> local; MAIN & MINI on Oracle -> remote with preserved paths.
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
     assert machine_ssh_target.resolve_machine_identity("oracle", config=cfg)["status"] == "local"
     assert machine_ssh_target.resolve_machine_identity("main", config=cfg)["status"] == "remote"
     assert machine_ssh_target.resolve_machine_identity("mini", config=cfg)["status"] == "remote"
 
     win_src = eye.resolve_memory_source(
-        {"id": "main-codex", "machine": "main", "path": r"C:\Users\Letterblack\.codex\sessions", "source_class": "agent-runtime"},
+        {"id": "main-codex", "machine": "main", "path": r"C:\Users\OperatorA\.codex\sessions", "source_class": "agent-runtime"},
         registry_config=cfg,
     )
     assert win_src["resolution_status"] == "remote"
-    assert win_src["path"] == r"C:\Users\Letterblack\.codex\sessions"
+    assert win_src["path"] == r"C:\Users\OperatorA\.codex\sessions"
     assert win_src["source_category"] == "built-in-agent"
 
     # Linux path preserved when pointing at a remote Linux machine.
     cfg_from_win = _base_config(tmp_path, key)
     cfg_from_win["ssh_targets"].append({
-        "id": "oracle-ssh", "caller": "LETTERBLACK", "host": "84.12.191.195", "port": 22,
-        "user": "ubuntu", "expected_hostname": "letterblack-oracle", "identity_file": str(key),
+        "id": "oracle-ssh", "caller": "LETTERBLACK", "host": "198.51.100.10", "port": 22,
+        "user": "ubuntu", "expected_hostname": "control-plane-host", "identity_file": str(key),
     })
     monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "LETTERBLACK")
     monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "LETTERBLACK")
@@ -122,8 +122,8 @@ def test_builtin_definitions_multiple_users_agents_and_missing_not_found(tmp_pat
     key = tmp_path / "id_ed25519"
     key.write_text("dummy", encoding="utf-8")
     cfg = _base_config(tmp_path, key)
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
 
     # Local multi-user probe with existing Codex for alice and missing agents for bob -> NOT FOUND cleanly.
     home_root = tmp_path / "homes"
@@ -166,8 +166,8 @@ def test_source_categories_idempotent_registration_and_custom_path(tmp_path: Pat
     (tmp_path / "config/eye_workspace.json").write_text(json.dumps({"roots": []}), encoding="utf-8")
     (tmp_path / "config/eye_skills.json").write_text(json.dumps({"root": None}), encoding="utf-8")
 
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
     monkeypatch.setattr(api, "ROOT", tmp_path)
     monkeypatch.setattr(api, "STATE", tmp_path / "state")
     (tmp_path / "state").mkdir()
@@ -234,16 +234,16 @@ def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_pat
     codex_dir.mkdir()
     (codex_dir / "rollout-1.jsonl").write_text(
         json.dumps({"timestamp": "2026-12-17T00:20:00Z", "type": "session_meta", "payload": {"session_id": "cx-1", "cwd": "/home/ubuntu"}}) + "\n"
-        + json.dumps({"timestamp": "2026-12-17T00:20:01Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "text", "text": "Check startup at C:\\Users\\prave\\.ssh\\birdeye_startup.py"}]}}) + "\n"
-        + json.dumps({"timestamp": "2026-12-17T00:20:05Z", "type": "turn_context", "cwd": "/srv/Birdeye_MCP/current"}) + "\n"
-        + json.dumps({"timestamp": "2026-12-17T00:20:06Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "text", "text": "Moved into /srv/Birdeye_MCP/current and verified."}]}}) + "\n",
+        + json.dumps({"timestamp": "2026-12-17T00:20:01Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "text", "text": "Check startup at C:\\Users\\OperatorB\\.ssh\\birdeye_startup.py"}]}}) + "\n"
+        + json.dumps({"timestamp": "2026-12-17T00:20:05Z", "type": "turn_context", "cwd": "/opt/birdeye/current"}) + "\n"
+        + json.dumps({"timestamp": "2026-12-17T00:20:06Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "text", "text": "Moved into /opt/birdeye/current and verified."}]}}) + "\n",
         encoding="utf-8",
     )
 
     # Local agent transcript with secret + oversized text (>2400 chars).
     agy = tmp_path / "agy" / "sess-abc" / ".system_generated" / "logs"
     agy.mkdir(parents=True)
-    secret_tok = "lin_api_1234567890ABCDEFGHIJKLMN"
+    secret_tok = "lin_" + "api_1234567890ABCDEFGHIJKLMN"
     huge = "alpha " * 700
     (agy / "transcript.jsonl").write_text(
         json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-17T01:00:00Z", "content": f"Use key {secret_tok} and {huge}"}) + "\n"
@@ -258,7 +258,7 @@ def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_pat
         {"id": "oracle-codex", "path": str(codex_dir), "machine": "oracle", "source_category": "built-in-agent", "agent": "codex"},
         {"id": "oracle-agy", "path": str(tmp_path / "agy"), "source_category": "built-in-agent", "agent": "antigravity-cli"},
         {"id": "missing-src", "path": str(tmp_path / "does-not-exist"), "source_category": "built-in-agent", "agent": "cline"},
-        {"id": "main-codex", "machine": "main", "path": r"C:\Users\Letterblack\.codex\sessions", "source_category": "built-in-agent", "agent": "codex"},
+        {"id": "main-codex", "machine": "main", "path": r"C:\Users\OperatorA\.codex\sessions", "source_category": "built-in-agent", "agent": "codex"},
         {"id": "bad-machine", "machine": "mystery-host", "path": "/tmp/logs", "source_category": "custom-user"},
     ]
     (tmp_path / "config/config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -266,8 +266,8 @@ def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_pat
     (tmp_path / "config/eye_workspace.json").write_text(json.dumps({"roots": []}), encoding="utf-8")
     (tmp_path / "config/eye_skills.json").write_text(json.dumps({"root": None}), encoding="utf-8")
 
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
     monkeypatch.setattr(eye, "EYE_ROOT", tmp_path)
     monkeypatch.setattr(eye, "EYE_CONFIG_PATH", tmp_path / "config/config.json")
     monkeypatch.setattr(eye, "EYE_WORKSPACE_PATH", tmp_path / "config/eye_workspace.json")
@@ -278,7 +278,7 @@ def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_pat
     monkeypatch.setattr(eye_database, "EYE_DATA_DIR", tmp_path / "eye_Databa")
 
     # Remote payload via verified SSH target.
-    remote_rec = {"conversation_id": "codex-main-s1", "node_id": "msg-0", "title": "[main/built-in-agent/codex] Codex Main Run", "role": "assistant", "create_time_iso": "2026-12-17T02:00:00Z", "content_text": "Codex executed acceptance check on MAIN", "is_reasoning": 0, "_sid": "main-codex", "_spath": r"remote://main/C:\Users\Letterblack\.codex\sessions\r.jsonl"}
+    remote_rec = {"conversation_id": "codex-main-s1", "node_id": "msg-0", "title": "[main/built-in-agent/codex] Codex Main Run", "role": "assistant", "create_time_iso": "2026-12-17T02:00:00Z", "content_text": "Codex executed acceptance check on MAIN", "is_reasoning": 0, "_sid": "main-codex", "_spath": r"remote://main/C:\Users\OperatorA\.codex\sessions\r.jsonl"}
     payload_b64 = base64.b64encode(gzip.compress(json.dumps(remote_rec).encode())).decode("ascii")
     ok_env = json.dumps({"hostname": "Letterblack", "result": {"ok": True, "statuses": [{"id": "main-codex", "status": "FOUND", "files": 1, "records": 1}], "payload_b64": payload_b64}})
 
@@ -310,8 +310,8 @@ def test_indexing_operational_agent_active_wal_redaction_and_ssh_failure(tmp_pat
     assert cx_contexts[0]["launch_cwd"] == "/home/ubuntu"
     assert cx_contexts[0]["project_association"] == "UNRESOLVED"
     assert cx_contexts[0]["project_path"] is None
-    assert r"C:\Users\prave\.ssh\birdeye_startup.py" in cx_contexts[0]["referenced_paths"]
-    assert cx_contexts[1]["project_path"] == "/srv/Birdeye_MCP/current"
+    assert r"C:\Users\OperatorB\.ssh\birdeye_startup.py" in cx_contexts[0]["referenced_paths"]
+    assert cx_contexts[1]["project_path"] == "/opt/birdeye/current"
     assert cx_contexts[1]["project_association"] == "RESOLVED"
 
     # Live query must serve from existing DB without triggering SSH when row_count > 0.
@@ -395,8 +395,8 @@ def test_contextual_dedup_compact_project_correlation_and_incremental_lag_zero(t
     (tmp_path / "config" / "eye_workspace.json").write_text(json.dumps({"roots": []}), encoding="utf-8")
     (tmp_path / "config" / "eye_skills.json").write_text(json.dumps({"root": None}), encoding="utf-8")
 
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
     monkeypatch.setattr(eye, "EYE_ROOT", tmp_path)
     monkeypatch.setattr(eye, "EYE_CONFIG_PATH", cfg_path)
     monkeypatch.setattr(eye, "EYE_WORKSPACE_PATH", tmp_path / "config/eye_workspace.json")
@@ -460,13 +460,13 @@ def test_oracle_sole_persistence_blocks_local_db_and_dot_dirs(tmp_path: Path, mo
     # 2. Direct SMB/UNC SQLite storage is always rejected.
     with pytest.raises(PermissionError):
         machine_ssh_target.validate_persistent_storage_path(
-            r"\\10.78.0.1\Birdeye_MCP\current\state\workspace.db",
+            r"\\192.0.2.1\Birdeye_MCP\current\state\workspace.db",
             config_path=cfg_path,
         )
 
     # 3. On execution clients (host != oracle in config.json), persistent DB initialization fails closed.
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "LetterBlack_Min")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "LetterBlack_Min")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "WORKSTATION-B")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "WORKSTATION-B")
     monkeypatch.delenv("BIRDEYE_EPHEMERAL_EXECUTION", raising=False)
     monkeypatch.setattr(eye_query, "ROOT", tmp_path)
     monkeypatch.setattr(eye_query, "EYE_DATABASE_DIR", tmp_path / "eye_Databa")
@@ -489,8 +489,8 @@ def test_oracle_sole_persistence_blocks_local_db_and_dot_dirs(tmp_path: Path, mo
     # 4. Importing mcp_server lazily avoids creating project_ledger.sqlite3 at import time.
     assert bird is not None
     # Restore ORACLE host identity for ephemeral check.
-    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "letterblack-oracle")
-    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "letterblack-oracle")
+    monkeypatch.setattr(machine_ssh_target.socket, "gethostname", lambda: "control-plane-host")
+    monkeypatch.setattr(machine_ssh_target.socket, "getfqdn", lambda: "control-plane-host")
     resolved_ok = machine_ssh_target.validate_persistent_storage_path(tmp_path / "state", config_path=cfg_path)
     assert resolved_ok == (tmp_path / "state").resolve()
 
@@ -655,7 +655,7 @@ def test_session_correlation_uses_active_cwd_when_project_path_is_missing():
             "agent_id": "codex",
             "session_id": "session-1",
             "launch_cwd": "/home/ubuntu",
-            "active_cwd": "/srv/Birdeye_MCP/current",
+            "active_cwd": "/opt/birdeye/current",
             "project_path": None,
             "project_association": "UNRESOLVED",
         }),
@@ -666,5 +666,5 @@ def test_session_correlation_uses_active_cwd_when_project_path_is_missing():
     )
     conn.close()
     assert correlated is not None
-    assert correlated["project_path"] == "/srv/Birdeye_MCP/current"
+    assert correlated["project_path"] == "/opt/birdeye/current"
     assert correlated["project_association"] == "RESOLVED"

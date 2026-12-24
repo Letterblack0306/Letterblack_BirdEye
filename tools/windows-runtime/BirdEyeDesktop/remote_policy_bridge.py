@@ -10,21 +10,24 @@ import subprocess
 import sys
 from typing import Any
 
-CONFIG_PATH = pathlib.Path("/srv/Birdeye_MCP/current/config/config.json")
+CONFIG_PATH = pathlib.Path(__file__).resolve().parents[3] / "config" / "config.json"
 
 
 def _find_target(machine_id: str) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", machine_id):
         raise ValueError(f"Invalid machine_id: {machine_id!r}")
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
-    targets = cfg.get("ssh_targets") or []
+    targets = sorted(
+        [x for x in (cfg.get("ssh_targets") or []) if isinstance(x, dict)],
+        key=lambda x: int(x.get("priority") or 99),
+    )
     want = machine_id.lower()
     for item in targets:
-        if not isinstance(item, dict):
-            continue
         tid = str(item.get("id") or "").lower()
+        cmid = str(item.get("canonical_machine_id") or "").lower()
+        dwid = str(item.get("default_workspace_id") or "").lower()
         aliases = [str(a).lower() for a in (item.get("aliases") or [])]
-        if tid == want or want in aliases or (want == "mini" and tid == "mini-host-oracle"):
+        if want in {tid, cmid, dwid} or want in aliases:
             return item
     raise LookupError(f"No SSH target configured for machine '{machine_id}'")
 
