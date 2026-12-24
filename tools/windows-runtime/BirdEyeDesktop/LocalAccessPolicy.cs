@@ -18,6 +18,7 @@ class LocalPolicyData {
   public bool system_access { get; set; }
   public bool paused { get; set; }
   public List<AllowedWorkspaceEntry> allowed_paths { get; set; }
+  public List<string> skills_paths { get; set; }
   public string updated_at { get; set; }
 }
 
@@ -46,6 +47,7 @@ static class LocalAccessPolicy {
         var data = Json.Deserialize<LocalPolicyData>(raw);
         if (data != null) {
           if (data.allowed_paths == null) data.allowed_paths = new List<AllowedWorkspaceEntry>();
+          if (data.skills_paths == null) data.skills_paths = new List<string>();
           data.schema_version = 1;
           return data;
         }
@@ -56,6 +58,7 @@ static class LocalAccessPolicy {
       system_access = false,
       paused = false,
       allowed_paths = new List<AllowedWorkspaceEntry>(),
+      skills_paths = new List<string>(),
       updated_at = DateTime.UtcNow.ToString("o")
     };
   }
@@ -63,6 +66,7 @@ static class LocalAccessPolicy {
   public static void Save(LocalPolicyData policy) {
     Directory.CreateDirectory(BirdEyeDir);
     if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+    if (policy.skills_paths == null) policy.skills_paths = new List<string>();
     policy.schema_version = 1;
     policy.updated_at = DateTime.UtcNow.ToString("o");
     var payload = Json.Serialize(policy);
@@ -113,6 +117,31 @@ static class LocalAccessPolicy {
     if (policy.allowed_paths == null) return false;
     int removed = policy.allowed_paths.RemoveAll(e =>
       e != null && String.Equals(e.path, folderPath, StringComparison.OrdinalIgnoreCase));
+    if (removed > 0 && saveLocal) Save(policy);
+    return removed > 0;
+  }
+
+  public static bool AddSkillsPath(LocalPolicyData policy, string folderPath, bool saveLocal = true) {
+    if (String.IsNullOrWhiteSpace(folderPath)) return false;
+    string full = folderPath.Trim();
+    if (saveLocal) {
+      try { full = Path.GetFullPath(full).TrimEnd('\\'); } catch { return false; }
+    } else {
+      full = full.Replace('/', '\\').TrimEnd('\\');
+    }
+    if (full.Length == 2 && full[1] == ':') full += "\\";
+    if (policy.skills_paths == null) policy.skills_paths = new List<string>();
+    if (!policy.skills_paths.Any(p => String.Equals(p, full, StringComparison.OrdinalIgnoreCase))) {
+      policy.skills_paths.Add(full);
+    }
+    if (saveLocal) Save(policy);
+    return true;
+  }
+
+  public static bool RemoveSkillsPath(LocalPolicyData policy, string folderPath, bool saveLocal = true) {
+    if (policy.skills_paths == null) return false;
+    int removed = policy.skills_paths.RemoveAll(p =>
+      String.Equals(p, folderPath, StringComparison.OrdinalIgnoreCase));
     if (removed > 0 && saveLocal) Save(policy);
     return removed > 0;
   }
@@ -387,6 +416,7 @@ static class LocalAccessPolicy {
       var polRaw = Json.Serialize(obj["policy"]);
       policy = Json.Deserialize<LocalPolicyData>(polRaw) ?? new LocalPolicyData();
       if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+      if (policy.skills_paths == null) policy.skills_paths = new List<string>();
       var drvArr = obj.ContainsKey("drives") ? obj["drives"] as System.Collections.ArrayList : null;
       if (drvArr != null) {
         foreach (var item in drvArr) {
@@ -409,6 +439,7 @@ static class LocalAccessPolicy {
     error = "";
     if (!IsValidMachineId(machineId)) { error = "Invalid machine id."; return false; }
     if (policy.allowed_paths == null) policy.allowed_paths = new List<AllowedWorkspaceEntry>();
+    if (policy.skills_paths == null) policy.skills_paths = new List<string>();
     policy.schema_version = 1;
     policy.updated_at = DateTime.UtcNow.ToString("o");
     string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Json.Serialize(policy)));

@@ -559,6 +559,35 @@ class BirdEyeWindowHost {
           </Grid>
 
           <StackPanel x:Name='PathsList' Margin='0,0,0,12'/>
+
+          <Border Height='1' Background='#1F1F22' Margin='0,0,0,12'/>
+
+          <!-- Custom Skills Paths -->
+          <Grid Margin='0,0,0,10'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='Auto'/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
+              <TextBlock x:Name='SkillsKicker' Text='SKILLS PATHS' Style='{StaticResource SectionKicker}' VerticalAlignment='Center'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='Add custom folders containing SKILL.md skill packages for the selected machine (e.g. C:\Users\Letterblack\.agents\skills or O:\current\Skills).'/>
+            </StackPanel>
+            <Button x:Name='BtnAddSkillsPath' Grid.Column='1' Content='+ Add Skills Path' Style='{StaticResource BtnPrimary}'/>
+          </Grid>
+
+          <!-- Remote Machine Skills Path Input -->
+          <Grid x:Name='RemoteSkillsPathRow' Visibility='Collapsed' Margin='0,0,0,10'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='8'/>
+              <ColumnDefinition Width='Auto'/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name='TxtRemoteSkillsPath' Grid.Column='0' Style='{StaticResource FlatTextBox}'
+                     ToolTip='Full skills folder path on the selected remote machine (e.g. C:\Users\Letterblack\.agents\skills)'/>
+            <Button x:Name='BtnAddRemoteSkillsPath' Grid.Column='2' Content='+ Add Remote Skills' Style='{StaticResource BtnPrimary}'/>
+          </Grid>
+
+          <StackPanel x:Name='SkillsPathsList' Margin='0,0,0,12'/>
         </StackPanel>
 
         <!-- TAB 3: APPS & SERVICES -->
@@ -1060,6 +1089,78 @@ class BirdEyeWindowHost {
     }
   }
 
+  static void RenderSkillsPathsList(StackPanel container, LocalPolicyData policy, Action onChanged, Action<string> setFooter, bool saveLocal = true) {
+    container.Children.Clear();
+    if (policy.skills_paths == null || policy.skills_paths.Count == 0) {
+      container.Children.Add(new TextBlock {
+        Text = "No custom skills folders added yet.",
+        Foreground = new SolidColorBrush(Color.FromRgb(0x6F, 0x6F, 0x75)),
+        FontSize = 12,
+        Margin = new Thickness(2, 6, 2, 6)
+      });
+      return;
+    }
+
+    foreach (var spath in policy.skills_paths.ToList()) {
+      var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+      g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+      var pathText = new TextBlock {
+        Text = spath,
+        FontFamily = new FontFamily("Consolas"),
+        FontSize = 12,
+        Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0xDC, 0xDF)),
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        ToolTip = spath,
+        Margin = new Thickness(0, 0, 10, 0)
+      };
+      Grid.SetColumn(pathText, 0);
+
+      var badge = new Border {
+        Background = Brushes.Transparent,
+        BorderBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x52, 0x6B)),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(5),
+        Padding = new Thickness(8, 2, 8, 2),
+        Margin = new Thickness(0, 0, 6, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock {
+          Text = "SKILLS",
+          FontFamily = new FontFamily("Consolas"),
+          FontSize = 11,
+          Foreground = new SolidColorBrush(Color.FromRgb(0x9E, 0xC8, 0xF5))
+        }
+      };
+      Grid.SetColumn(badge, 1);
+
+      string capturedPath = spath;
+      var rmBtn = new Button {
+        Content = "×",
+        FontSize = 13,
+        Padding = new Thickness(7, 1, 7, 2),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        Background = Brushes.Transparent,
+        BorderBrush = Brushes.Transparent,
+        Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0x8E, 0x93)),
+        ToolTip = "Remove custom skills path"
+      };
+      rmBtn.Click += delegate {
+        LocalAccessPolicy.RemoveSkillsPath(policy, capturedPath, saveLocal);
+        setFooter("Removed skills path: " + capturedPath);
+        onChanged();
+      };
+      Grid.SetColumn(rmBtn, 2);
+
+      g.Children.Add(pathText);
+      g.Children.Add(badge);
+      g.Children.Add(rmBtn);
+      container.Children.Add(g);
+    }
+  }
+
   public static void RenderPreviewToPng(string outPath, string markPath, string host, int tabIndex = 0) {
     var w = (Window)XamlReader.Parse(XAML);
     w.WindowStyle = WindowStyle.SingleBorderWindow;
@@ -1091,9 +1192,14 @@ class BirdEyeWindowHost {
       allowed_paths = new System.Collections.Generic.List<AllowedWorkspaceEntry> {
         new AllowedWorkspaceEntry { path = @"C:\Users\Letterblack\Projects\BirdEyeApp", permission = "write_allowed", lbe_enabled = true },
         new AllowedWorkspaceEntry { path = @"D:\Assets\BrandKit", permission = "read_only", lbe_enabled = false }
+      },
+      skills_paths = new System.Collections.Generic.List<string> {
+        @"C:\Users\Letterblack\.agents\skills",
+        @"O:\current\Skills"
       }
     };
     RenderPathsList((StackPanel)w.FindName("PathsList"), samplePolicy, () => { }, _ => { });
+    RenderSkillsPathsList((StackPanel)w.FindName("SkillsPathsList"), samplePolicy, () => { }, _ => { });
     bool dummyReg;
     RenderSystemsStrip((WrapPanel)w.FindName("SystemsWrap"), LocalAccessPolicy.DiscoverRegisteredSystems(out dummyReg));
     RenderDrivesStrip((WrapPanel)w.FindName("DrivesWrap"), LocalAccessPolicy.DiscoverLocalDrives(), _ => { });
@@ -1213,14 +1319,20 @@ class BirdEyeWindowHost {
     var cmbSmbUser = (ComboBox)w.FindName("CmbSmbUser");
     var txtSmbKey = (PasswordBox)w.FindName("TxtSmbKey");
     var pathsList = (StackPanel)w.FindName("PathsList");
+    var skillsPathsList = (StackPanel)w.FindName("SkillsPathsList");
     var systemsWrap = (WrapPanel)w.FindName("SystemsWrap");
     var drivesWrap = (WrapPanel)w.FindName("DrivesWrap");
     var drivesKicker = (TextBlock)w.FindName("DrivesKicker");
     var pathsKicker = (TextBlock)w.FindName("PathsKicker");
+    var skillsKicker = (TextBlock)w.FindName("SkillsKicker");
     var btnAddPath = (Button)w.FindName("BtnAddPath");
+    var btnAddSkillsPath = (Button)w.FindName("BtnAddSkillsPath");
     var remotePathRow = (Grid)w.FindName("RemotePathRow");
     var txtRemotePath = (TextBox)w.FindName("TxtRemotePath");
     var btnAddRemotePath = (Button)w.FindName("BtnAddRemotePath");
+    var remoteSkillsPathRow = (Grid)w.FindName("RemoteSkillsPathRow");
+    var txtRemoteSkillsPath = (TextBox)w.FindName("TxtRemoteSkillsPath");
+    var btnAddRemoteSkillsPath = (Button)w.FindName("BtnAddRemoteSkillsPath");
     var btnRegisterHost = (Button)w.FindName("BtnRegisterHost");
     var chkSystemAccess = (CheckBox)w.FindName("ChkSystemAccess");
     var chkPauseAll = (CheckBox)w.FindName("ChkPauseAll");
@@ -1340,9 +1452,11 @@ class BirdEyeWindowHost {
       var activePol = selectedIsLocal ? policy : remotePolicy;
       if (activePol == null) {
         pathsList.Children.Clear();
+        skillsPathsList.Children.Clear();
         return;
       }
       RenderPathsList(pathsList, activePol, () => persistActivePolicy(), msg => { footer.Text = msg; }, selectedIsLocal);
+      RenderSkillsPathsList(skillsPathsList, activePol, () => persistActivePolicy(), msg => { footer.Text = msg; }, selectedIsLocal);
     };
     rebuildPaths();
 
@@ -1383,6 +1497,41 @@ class BirdEyeWindowHost {
       if (e.Key == System.Windows.Input.Key.Enter) addRemotePathAction();
     };
 
+    Action pickAndAddSkillsFolder = () => {
+      if (!selectedIsLocal) {
+        txtRemoteSkillsPath.Focus();
+        return;
+      }
+      using (var dlg = new Forms.FolderBrowserDialog()) {
+        dlg.Description = "Select a custom Skills folder (containing SKILL.md packages)";
+        dlg.ShowNewFolderButton = true;
+        string defaultSkills = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "skills");
+        if (Directory.Exists(defaultSkills)) dlg.SelectedPath = defaultSkills;
+        if (dlg.ShowDialog() == Forms.DialogResult.OK && !String.IsNullOrEmpty(dlg.SelectedPath)) {
+          LocalAccessPolicy.AddSkillsPath(policy, dlg.SelectedPath, true);
+          rebuildPaths();
+          footer.Text = "Added skills path: " + dlg.SelectedPath;
+        }
+      }
+    };
+    btnAddSkillsPath.Click += delegate { pickAndAddSkillsFolder(); };
+
+    Action addRemoteSkillsPathAction = () => {
+      if (selectedIsLocal || remotePolicy == null) return;
+      string rawPath = (txtRemoteSkillsPath.Text ?? "").Trim();
+      if (String.IsNullOrEmpty(rawPath)) {
+        footer.Text = "Enter a full skills folder path on " + selectedSystemId.ToUpperInvariant() + " (e.g. C:\\Users\\Letterblack\\.agents\\skills).";
+        return;
+      }
+      LocalAccessPolicy.AddSkillsPath(remotePolicy, rawPath, false);
+      txtRemoteSkillsPath.Text = "";
+      persistActivePolicy();
+    };
+    btnAddRemoteSkillsPath.Click += delegate { addRemoteSkillsPathAction(); };
+    txtRemoteSkillsPath.KeyDown += delegate(object s, System.Windows.Input.KeyEventArgs e) {
+      if (e.Key == System.Windows.Input.Key.Enter) addRemoteSkillsPathAction();
+    };
+
     Action refreshWorkspaceDiscovery = null;
     Action<string, bool> selectSystem = (sysId, isLocal) => {
       selectedSystemId = sysId;
@@ -1390,8 +1539,11 @@ class BirdEyeWindowHost {
       string label = sysId.ToUpperInvariant();
       drivesKicker.Text = isLocal ? "LOCAL DRIVES" : ("DRIVES · " + label);
       pathsKicker.Text = isLocal ? "WORKSPACE PATHS & LBE SCOPE" : ("WORKSPACE PATHS & LBE SCOPE · " + label);
+      skillsKicker.Text = isLocal ? "SKILLS PATHS" : ("SKILLS PATHS · " + label);
       btnAddPath.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+      btnAddSkillsPath.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
       remotePathRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+      remoteSkillsPathRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
       refreshWorkspaceDiscovery();
       if (isLocal) {
         RenderDrivesStrip(drivesWrap, LocalAccessPolicy.DiscoverLocalDrives(), dir => pickAndAddFolder(dir));
