@@ -445,3 +445,91 @@ def capture_or_verify_workspace_snapshot(
         "manifest_sha256": manifest_digest,
         "changes_since_previous": delta,
     }
+
+
+def build_session_change_receipt(
+    workspace_id: str,
+    task_id: str,
+    closing_snapshot: dict[str, Any],
+    *,
+    state_root: Path | None = None,
+) -> dict[str, Any]:
+    """Compare a task's opening ``session_start`` snapshot against its closing ``session_end`` snapshot.
+
+    Returns a runner-verified change receipt proving exact added, modified, and
+    deleted files (including large files > 5 MB via content fingerprints).
+    """
+    if not isinstance(closing_snapshot, dict) or not closing_snapshot.get("reconciled"):
+        return {
+            "ok": False,
+            "runner_verified": False,
+            "proof_complete": False,
+            "reason": "Closing snapshot is not reconciled.",
+        }
+
+    history = list_workspace_snapshots(workspace_id, state_root=state_root)
+    closing_id = str(closing_snapshot.get("snapshot_id") or "")
+    closing_record = next((s for s in reversed(history) if s.get("snapshot_id") == closing_id), None)
+    if closing_record is None:
+        return {
+            "ok": False,
+            "runner_verified": False,
+            "proof_complete": False,
+            "reason": "Closing snapshot record not found in runner history.",
+        }
+
+    # Find the earliest session_start snapshot for this task_id (falling back to earliest retained snapshot)
+    opening_record = next(
+        (
+            s for s in history
+            if s.get("task_id") == task_id and s.get("phase") == "session_start"
+            and s.get("snapshot_id") != closing_id
+        ),
+        None,
+    )
+    if opening_record is None:
+        opening_record = next(
+            (s for s in history if s.get("snapshot_id") != closing_id),
+            None,
+        )
+
+    closing_files = closing_record.get("files") or {}
+    unreadable_count = sum(1 for meta in closing_files.values() if meta.get("hash_status") == "unreadable")
+    uncovered_large = sum(
+        1 for meta in closing_files.values()
+        if meta.get("hash_status") == "too_large" and not meta.get("content_fingerprint")
+    )
+    large_files_covered = (uncovered_large == 0)
+
+    session_delta = diff_snapshots(opening_record, closing_files)
+    proof_complete = bool(opening_record is not None and large_files_covered and unreadable_count == 0)
+
+    receipt_body = {
+        "workspace_id": workspace_id,
+        "task_id": task_id,
+        "opening_snapshot_id": opening_record.get("snapshot_id") if opening_record else None,
+        "opening_manifest_sha256": opening_record.get("manifest_sha256") if opening_record else None,
+        "closing_snapshot_id": closing_record.get("snapshot_id"),
+        "closing_manifest_sha256": closing_record.get("manifest_sha256"),
+        "added": session_delta["added"],
+        "modified": session_delta["modified"],
+        "deleted": session_delta["deleted"],
+    }
+    receipt_digest = hashlib.sha256(
+        json.dumps(receipt_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "ok": True,
+        "runner_verified": True,
+        "proof_complete": proof_complete,
+        "large_files_covered": large_files_covered,
+        "uncovered_large_count": uncovered_large,
+        "unreadable_count": unreadable_count,
+        "receipt_sha256": receipt_digest,
+        **receipt_body,
+        "added_count": session_delta["added_count"],
+        "modified_count": session_delta["modified_count"],
+        "deleted_count": session_delta["deleted_count"],
+        "unchanged_count": session_delta["unchanged_count"],
+    }

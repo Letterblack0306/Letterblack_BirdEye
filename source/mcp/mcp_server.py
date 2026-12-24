@@ -2904,13 +2904,23 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 ).strip()
                 if ws_name:
                     try:
-                        from source.indexing.workspace_snapshot import capture_or_verify_workspace_snapshot
-                        completed["session_end_snapshot"] = capture_or_verify_workspace_snapshot(
+                        from source.indexing.workspace_snapshot import (
+                            build_session_change_receipt,
+                            capture_or_verify_workspace_snapshot,
+                        )
+                        tid = str(params["task_id"]).strip()
+                        closing_snap = capture_or_verify_workspace_snapshot(
                             ws_name,
-                            task_id=str(params["task_id"]).strip(),
+                            task_id=tid,
                             phase="session_end",
+                            force_rehash=True,
                             force_new=True,
                         )
+                        completed["session_end_snapshot"] = closing_snap
+                        if isinstance(closing_snap, dict) and closing_snap.get("reconciled"):
+                            completed["session_change_receipt"] = build_session_change_receipt(
+                                ws_name, tid, closing_snap
+                            )
                     except Exception as exc:
                         completed["session_end_snapshot"] = {
                             "ok": False,

@@ -208,3 +208,42 @@ def test_periodic_full_verify_readonly_snapshot_and_session_end_phase(tmp_path: 
     assert end_snap["reconciliation"]["force_rehash"] is True
     assert end_snap["reconciliation"]["watcher"]["status"] != "not_checked"
     assert workspace_snapshot.is_protected_snapshot_path(end_snap["snapshot_path"], state_root=state_dir) is True
+
+
+def test_session_change_receipt_compares_opening_to_closing_including_large_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws, state_dir = _setup_workspace(tmp_path, monkeypatch)
+    big = ws / "video_stub.bin"
+    big.write_bytes(b"X" * 6_000_000)
+
+    # 1. Opening snapshot at session_start
+    opening = workspace_snapshot.capture_or_verify_workspace_snapshot(
+        "demo", task_id="task-z", agent="AgentA", phase="session_start", state_root=state_dir
+    )
+    assert opening["ok"] is True
+
+    # 2. Intermediate pre_run snapshot after adding a file
+    (ws / "added_mid.py").write_text("x = 1\n", encoding="utf-8")
+    mid = workspace_snapshot.capture_or_verify_workspace_snapshot(
+        "demo", task_id="task-z", agent="AgentA", phase="pre_run", state_root=state_dir
+    )
+    assert mid["ok"] is True
+
+    # 3. Rewrite 6 MB file (same size) and delete beta.txt before closing
+    big.write_bytes(b"Y" * 6_000_000)
+    (ws / "beta.txt").unlink()
+
+    closing = workspace_snapshot.capture_or_verify_workspace_snapshot(
+        "demo", task_id="task-z", agent="AgentA", phase="session_end", force_rehash=True, force_new=True, state_root=state_dir
+    )
+    receipt = workspace_snapshot.build_session_change_receipt("demo", "task-z", closing, state_root=state_dir)
+
+    assert receipt["ok"] is True
+    assert receipt["runner_verified"] is True
+    assert receipt["proof_complete"] is True
+    assert receipt["large_files_covered"] is True
+    assert receipt["opening_snapshot_id"] == opening["snapshot_id"]
+    assert receipt["closing_snapshot_id"] == closing["snapshot_id"]
+    assert receipt["added"] == ["added_mid.py"]
+    assert receipt["modified"] == ["video_stub.bin"]
+    assert receipt["deleted"] == ["beta.txt"]
+    assert len(receipt["receipt_sha256"]) == 64
