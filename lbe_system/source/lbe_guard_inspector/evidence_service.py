@@ -43,11 +43,13 @@ class EvidenceService:
         self,
         *,
         indexed_search: Callable[..., dict[str, Any]] | None = None,
+        context_loader: Callable[[], Context] | None = None,
     ) -> None:
         # The existing governed BirdEye MCP integration can supply this read-only
         # search result. No second index, credentials, or network transport lives
         # in EvidenceService; ordinary LBE workspace search remains the fallback.
         self._indexed_search = indexed_search
+        self._context_loader = context_loader or Context.load
 
     def build_evidence_package(
         self,
@@ -77,7 +79,7 @@ class EvidenceService:
                 raise ValueError("guard mode requires explicit path_patterns")
 
         max_results = max(1, min(int(max_results), 200))
-        ctx = Context.load()
+        ctx = self._context_loader()
 
         search_result: dict[str, Any] | None = None
         bird_search_issue: str | None = None

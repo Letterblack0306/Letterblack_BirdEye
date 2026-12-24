@@ -10,6 +10,10 @@ class ProjectProfiler:
     _SIGNALS = (
         ("package.json", "node", "generic"),
         ("pyproject.toml", "python", "generic"),
+        ("pytest.ini", "python", "generic"),
+        ("requirements.txt", "python", "generic"),
+        ("setup.py", "python", "generic"),
+        ("setup.cfg", "python", "generic"),
         ("CSXS/manifest.xml", "cep-extension", "cep"),
         ("src/CSXS/manifest.xml", "cep-extension", "cep"),
         (".lbe/module-registry.json", "module-registry", "module_registry"),

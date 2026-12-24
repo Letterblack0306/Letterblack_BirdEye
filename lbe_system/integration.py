@@ -83,23 +83,22 @@ def _workspace_root(workspace: str) -> tuple[Context, KnowledgeRoot]:
     if not isinstance(workspace, str) or not workspace.strip():
         raise GovernanceError("workspace must be a registered BirdEye root ID")
     ctx = _load_context()
+    from source.workspace.workspace_identity import _workspace_root as resolve_identity, _remote_ssh_uri
     root_id = safe_root_name(workspace)
-    root = next((item for item in ctx.roots if item.name == root_id), None)
-    if root is None:
-        from source.adapters.machine_ssh_target import resolve_local_machine_alias_root
-
-        cfg_path = getattr(ctx, "config_path", None) or (BIRDEYE_ROOT / "config" / "config.json")
-        alias_root = resolve_local_machine_alias_root(root_id, cfg_path, BIRDEYE_ROOT)
-        if alias_root is not None and alias_root.is_dir():
-            root = KnowledgeRoot(root_id, alias_root, "workspace")
-        else:
-            raise GovernanceError(f"BirdEye workspace root is not configured: {root_id}")
-    if not root.enabled:
-        raise GovernanceError(f"BirdEye workspace root is disabled: {root_id}")
-    if root.root_class != "workspace":
-        raise GovernanceError(
-            f"LBE inspection requires a workspace root, not {root.root_class}: {root_id}"
-        )
+    configured = next((item for item in ctx.roots if item.name == root_id), None)
+    if configured is not None and (not configured.enabled or configured.root_class != "workspace"):
+        raise GovernanceError(f"LBE inspection requires a workspace root (enabled): {root_id}")
+    try:
+        resolved = resolve_identity(ctx, workspace)
+    except GovernanceError as exc:
+        raise GovernanceError(f"BirdEye workspace root is not configured or invalid: {workspace}: {exc}") from exc
+    if _remote_ssh_uri(resolved.path):
+        raise GovernanceError(f"Remote workspace requires machine-qualified routing: {workspace}")
+    if isinstance(resolved, KnowledgeRoot):
+        root = resolved
+    else:
+        root = KnowledgeRoot(safe_root_name(resolved.name), resolved.path, "workspace")
+        ctx = Context(config=ctx.config, governance=ctx.governance, roots=(*ctx.roots, root))
     return ctx, root
 
 
@@ -287,7 +286,7 @@ def lbe_workspace_profile(workspace: str) -> dict[str, Any]:
     }
 
 
-def _evidence_service():
+def _evidence_service(ctx: Context | None = None):
     components = _load_lbe_components()
 
     def indexed_search(
@@ -299,7 +298,7 @@ def _evidence_service():
         verify_freshness: bool = False,
     ) -> dict[str, Any]:
         return search_workspace(
-            _load_context(),
+            ctx if ctx is not None else _load_context(),
             query,
             max_results=max_results,
             extensions=extensions,
@@ -307,7 +306,10 @@ def _evidence_service():
             verify_freshness=verify_freshness,
         )
 
-    return components["EvidenceService"](indexed_search=indexed_search)
+    return components["EvidenceService"](
+        indexed_search=indexed_search,
+        context_loader=(lambda: ctx) if ctx is not None else None,
+    )
 
 
 def lbe_evidence_search(
@@ -319,10 +321,10 @@ def lbe_evidence_search(
         raise ValueError("query must not be empty")
     if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 50:
         raise ValueError("max_results must be an integer between 1 and 50")
-    _, root = _workspace_root(workspace)
+    ctx, root = _workspace_root(workspace)
     components = _load_lbe_components()
     workspace_id = components["ProjectProfiler"].workspace_id(root.path)
-    evidence = _evidence_service().build_evidence_package(
+    evidence = _evidence_service(ctx).build_evidence_package(
         task_id=f"birdeye-lbe-{uuid.uuid4().hex}",
         query=query,
         workspace_id=workspace_id,
@@ -371,7 +373,7 @@ def lbe_guard_run(
         raise GovernanceError(f"Selected guard has no evidence contract: {guard_id}") from exc
     pack_id = guard_id.split(".", 1)[0]
     result = components["GuardRunner"](
-        evidence_service=_evidence_service(), context_loader=lambda: ctx,
+        evidence_service=_evidence_service(ctx), context_loader=lambda: ctx,
     ).run(
         problem=problem,
         query=problem,
