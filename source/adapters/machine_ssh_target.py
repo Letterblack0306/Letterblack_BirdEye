@@ -668,13 +668,24 @@ def _qualify_remote_result_paths(result: dict[str, Any], alias: str) -> dict[str
 _REMOTE_INSPECT_TOOLS = frozenset({"birdeye_inspect"})
 
 
+_EXECUTION_FALLBACK_TOOLS = frozenset({"workspace_run", "workspace_run_sequence"})
+
+
 def _fallback_find_across_systems(
     tool: str,
     params: dict[str, Any],
     config_path: Path,
 ) -> dict[str, Any] | None:
-    """When a read-only absolute path does not resolve locally, probe other configured systems."""
-    if tool not in (_READ_ONLY_DISCOVERY_TOOLS | _REMOTE_INSPECT_TOOLS):
+    """When an absolute path does not resolve locally, discover its owning registered system.
+
+    For read-only discovery/inspect tools, probes configured targets directly.
+    For workspace_run / workspace_run_sequence, first probes read-only via workspace_identity
+    (zero side effects) to find the unique owning machine where the path exists and passes
+    that machine's local-access-policy.json, then routes execution there (or surfaces an
+    honest policy DENY / ambiguity error instead of a bogus 'unregistered workspace').
+    """
+    is_exec = tool in _EXECUTION_FALLBACK_TOOLS
+    if tool not in (_READ_ONLY_DISCOVERY_TOOLS | _REMOTE_INSPECT_TOOLS | _EXECUTION_FALLBACK_TOOLS):
         return None
     if os.environ.get("BIRDEYE_SSH_NO_FALLBACK") == "1":
         return None
@@ -707,6 +718,58 @@ def _fallback_find_across_systems(
             "reason": "path not present on local host",
         }
     ]
+    if is_exec:
+        matched_targets: list[tuple[dict[str, Any], str]] = []
+        policy_denials: list[dict[str, Any]] = []
+        for target in candidates:
+            alias = str(target.get("id") or "remote")
+            probe = _invoke_target(
+                "workspace_identity",
+                {"workspace": ws},
+                target,
+                ws,
+                explicit_prefix=True,
+                allow_fallback=False,
+            )
+            if probe.get("ok") is True:
+                matched_targets.append((target, alias))
+                checked.append({"machine": alias, "hostname": (probe.get("execution_target") or {}).get("hostname"), "resolved": True})
+            elif probe.get("error") in {"LOCAL_WORKSPACE_POLICY_DENY", "LOCAL_USER_PAUSED", "LOCAL_POLICY_CORRUPT"}:
+                policy_denials.append(probe)
+                checked.append({"machine": alias, "resolved": False, "error": probe.get("error"), "reason": str(probe.get("message") or "")[:240]})
+            else:
+                checked.append({"machine": alias, "resolved": False, "error": probe.get("error"), "reason": str(probe.get("message") or "path not resolved")[:240]})
+
+        if len(matched_targets) == 1:
+            target, alias = matched_targets[0]
+            res = _invoke_target(tool, params, target, ws, explicit_prefix=True, allow_fallback=False)
+            res["checked_systems"] = checked
+            if isinstance(res.get("execution_target"), dict):
+                res["execution_target"]["resolution"] = "cross-system-discovered"
+            return res
+        if len(matched_targets) > 1:
+            choices = [f"{alias}:{ws}" for _, alias in matched_targets]
+            return {
+                "ok": False,
+                "status": "OPEN",
+                "error": "AMBIGUOUS_WORKSPACE_PATH",
+                "message": f"Path '{ws}' exists on multiple registered machines; specify the machine prefix: {', '.join(choices)}",
+                "needs": [f"re-run with an explicit machine-qualified workspace ({' or '.join(choices)})"],
+                "workspace": ws,
+                "checked_systems": checked,
+            }
+        if len(policy_denials) == 1:
+            denied = dict(policy_denials[0])
+            denied["checked_systems"] = checked
+            return denied
+        return {
+            "ok": False,
+            "error": "WORKSPACE_PATH_NOT_FOUND",
+            "message": f"Path did not resolve on any configured system: {ws}",
+            "workspace": ws,
+            "checked_systems": checked,
+        }
+
     for target in candidates:
         alias = str(target.get("id") or "remote")
         res = _invoke_target(tool, params, target, ws, explicit_prefix=True, allow_fallback=False)
