@@ -533,6 +533,19 @@ class BirdEyeWindowHost {
 
           <Border Height='1' Background='#1F1F22' Margin='0,0,0,12'/>
 
+          <!-- Remote Machine System-Level Access Toggle (visible when editing MINI or another remote host) -->
+          <Grid x:Name='RemoteAccessRow' Visibility='Collapsed' Margin='0,0,0,12'>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width='*'/>
+              <ColumnDefinition Width='Auto'/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation='Horizontal'>
+              <TextBlock x:Name='RemoteAccessLabel' Text='Allow System-Level Access' FontWeight='Medium' VerticalAlignment='Center'/>
+              <TextBlock Style='{StaticResource InfoGlyph}' ToolTip='OFF (Workspace Only): Terminal &amp; file commands on this remote machine are restricted to its approved Workspace folders below. Turn ON for unrestricted system-wide paths on this remote machine.'/>
+            </StackPanel>
+            <CheckBox x:Name='ChkRemoteSystemAccess' Grid.Column='1' Style='{StaticResource PillToggle}'/>
+          </Grid>
+
           <!-- Approved Workspace Paths -->
           <Grid Margin='0,0,0,10'>
             <Grid.ColumnDefinitions>
@@ -1333,6 +1346,9 @@ class BirdEyeWindowHost {
     var remoteSkillsPathRow = (Grid)w.FindName("RemoteSkillsPathRow");
     var txtRemoteSkillsPath = (TextBox)w.FindName("TxtRemoteSkillsPath");
     var btnAddRemoteSkillsPath = (Button)w.FindName("BtnAddRemoteSkillsPath");
+    var remoteAccessRow = (Grid)w.FindName("RemoteAccessRow");
+    var remoteAccessLabel = (TextBlock)w.FindName("RemoteAccessLabel");
+    var chkRemoteSystemAccess = (CheckBox)w.FindName("ChkRemoteSystemAccess");
     var btnRegisterHost = (Button)w.FindName("BtnRegisterHost");
     var chkSystemAccess = (CheckBox)w.FindName("ChkSystemAccess");
     var chkPauseAll = (CheckBox)w.FindName("ChkPauseAll");
@@ -1532,6 +1548,12 @@ class BirdEyeWindowHost {
       if (e.Key == System.Windows.Input.Key.Enter) addRemoteSkillsPathAction();
     };
 
+    chkRemoteSystemAccess.Click += delegate {
+      if (selectedIsLocal || remotePolicy == null) return;
+      remotePolicy.system_access = chkRemoteSystemAccess.IsChecked == true;
+      persistActivePolicy();
+    };
+
     Action refreshWorkspaceDiscovery = null;
     Action<string, bool> selectSystem = (sysId, isLocal) => {
       selectedSystemId = sysId;
@@ -1544,6 +1566,12 @@ class BirdEyeWindowHost {
       btnAddSkillsPath.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
       remotePathRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
       remoteSkillsPathRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+      remoteAccessRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+      if (!isLocal) {
+        remoteAccessLabel.Text = "Allow System-Level Access · " + label;
+        chkRemoteSystemAccess.IsEnabled = false;
+        chkRemoteSystemAccess.IsChecked = false;
+      }
       refreshWorkspaceDiscovery();
       if (isLocal) {
         RenderDrivesStrip(drivesWrap, LocalAccessPolicy.DiscoverLocalDrives(), dir => pickAndAddFolder(dir));
@@ -1554,6 +1582,13 @@ class BirdEyeWindowHost {
         pathsList.Children.Clear();
         pathsList.Children.Add(new TextBlock {
           Text = "Loading approved paths from " + label + "...",
+          Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0x8E, 0x93)),
+          FontSize = 12,
+          Margin = new Thickness(2, 6, 2, 6)
+        });
+        skillsPathsList.Children.Clear();
+        skillsPathsList.Children.Add(new TextBlock {
+          Text = "Loading skills paths from " + label + "...",
           Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0x8E, 0x93)),
           FontSize = 12,
           Margin = new Thickness(2, 6, 2, 6)
@@ -1576,10 +1611,13 @@ class BirdEyeWindowHost {
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(2, 6, 2, 6)
               });
+              skillsPathsList.Children.Clear();
               footer.Text = label + " load failed: " + err;
               return;
             }
             remotePolicy = loaded;
+            chkRemoteSystemAccess.IsChecked = loaded.system_access;
+            chkRemoteSystemAccess.IsEnabled = true;
             RenderDrivesStrip(drivesWrap, rDrives, dir => pickAndAddFolder(dir));
             rebuildPaths();
             footer.Text = "Loaded " + loaded.allowed_paths.Count + " path(s) from " + label + " (" + (loaded.system_access ? "System Access" : "Workspace Only") + ").";
