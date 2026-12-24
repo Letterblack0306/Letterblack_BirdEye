@@ -157,6 +157,50 @@ async function collectAxState(page, { maxChars = 4000, diff = false, full = fals
   return diffResult ?? { ...raw, diff_mode: 'full' };
 }
 
+async function captureVisualScreenshot(page, outputPath, { showBadges = false, fullPage = false } = {}) {
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  if (showBadges) {
+    await page.evaluate(() => {
+      const old = document.getElementById('birdeye-ax-badges');
+      if (old) old.remove();
+      const overlay = document.createElement('div');
+      overlay.id = 'birdeye-ax-badges';
+      Object.assign(overlay.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '2147483646' });
+      for (const el of document.querySelectorAll('[data-birdeye-idx]')) {
+        const idx = el.getAttribute('data-birdeye-idx');
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > window.innerHeight) continue;
+        const tag = document.createElement('span');
+        tag.textContent = `[${idx}]`;
+        Object.assign(tag.style, {
+          position: 'fixed',
+          left: `${Math.max(0, Math.round(r.left))}px`,
+          top: `${Math.max(0, Math.round(r.top))}px`,
+          background: 'rgba(15, 23, 42, 0.92)',
+          color: '#FDE68A',
+          border: '1px solid #F59E0B',
+          borderRadius: '4px',
+          padding: '0 4px',
+          font: 'bold 11px/16px Consolas, monospace',
+          boxShadow: '0 1px 4px rgba(0,0,0,.6)',
+        });
+        overlay.appendChild(tag);
+      }
+      document.documentElement.appendChild(overlay);
+    }).catch(() => { });
+  }
+  try {
+    await page.screenshot({ path: outputPath, fullPage });
+  } finally {
+    if (showBadges) {
+      await page.evaluate(() => {
+        const old = document.getElementById('birdeye-ax-badges');
+        if (old) old.remove();
+      }).catch(() => { });
+    }
+  }
+}
+
 async function resolveTargetElement(page, pages, { selector, elementIndex, expectedUrl, requireStrictUrl = false }) {
   if (expectedUrl && page.url() !== expectedUrl) {
     throw new Error('Stale target: page URL does not match expected_url');
@@ -292,6 +336,14 @@ try {
 
     const useDiff = hasFlag('--diff');
     const useFull = hasFlag('--full');
+    const shotOut = getArg('--screenshot-output');
+    const showBadges = hasFlag('--visual-badges');
+
+    async function maybeAttachShot(payload) {
+      if (!shotOut) return payload;
+      await captureVisualScreenshot(page, shotOut, { showBadges, fullPage: false });
+      return { ...payload, screenshot: shotOut, visual_badges: showBadges };
+    }
 
     if (action === 'batch') {
       const b64 = getArg('--steps-b64');
@@ -306,7 +358,8 @@ try {
         stepResults.push({ step: i, ...res });
       }
       const ax = await collectAxState(page, { maxChars: Math.min(maxChars, 4000), diff: useDiff, full: useFull, tabIndex: index });
-      console.log(JSON.stringify({ ok: true, steps_completed: stepResults.length, steps: stepResults, ...ax }, null, 2));
+      const outPayload = await maybeAttachShot({ ok: true, steps_completed: stepResults.length, steps: stepResults, ...ax });
+      console.log(JSON.stringify(outPayload, null, 2));
     } else if (inputs.includes(action)) {
       const elementIndexRaw = getArg('--element-index');
       const elementIndex = elementIndexRaw !== undefined ? Number(elementIndexRaw) : undefined;
@@ -328,23 +381,29 @@ try {
         requireStrictUrl: elementIndex === undefined && Boolean(expected),
       });
       const ax = await collectAxState(page, { maxChars: Math.min(maxChars, 4000), diff: useDiff, full: useFull, tabIndex: index });
-      console.log(JSON.stringify({ ok: true, ...ax }, null, 2));
+      const outPayload = await maybeAttachShot({ ok: true, ...ax });
+      console.log(JSON.stringify(outPayload, null, 2));
     } else if (action === 'goto') {
       await performSingleStep(page, pages, { action: 'goto', url: getArg('--url') });
       const ax = await collectAxState(page, { maxChars: Math.min(maxChars, 4000), diff: false, full: true, tabIndex: index });
-      console.log(JSON.stringify({ ok: true, ...ax }, null, 2));
+      const outPayload = await maybeAttachShot({ ok: true, ...ax });
+      console.log(JSON.stringify(outPayload, null, 2));
     } else if (action === 'ax_snapshot') {
       const ax = await collectAxState(page, { maxChars: Math.min(maxChars, 4000), diff: useDiff, full: useFull, tabIndex: index });
-      console.log(JSON.stringify({ ok: true, ...ax }, null, 2));
+      const outPayload = await maybeAttachShot({ ok: true, ...ax });
+      console.log(JSON.stringify(outPayload, null, 2));
     } else if (action === 'screenshot') {
       const output = getArg('--output', `artifacts/browser-tab-${index}.png`);
-      await fs.mkdir(path.dirname(output), { recursive: true });
-      await page.screenshot({ path: output, fullPage: true });
-      console.log(JSON.stringify({ ok: true, title: await page.title(), url: page.url(), screenshot: output }, null, 2));
+      if (showBadges) {
+        await collectAxState(page, { maxChars: 500, diff: false, full: true, tabIndex: index });
+      }
+      await captureVisualScreenshot(page, output, { showBadges, fullPage: true });
+      console.log(JSON.stringify({ ok: true, title: await page.title(), url: page.url(), screenshot: output, visual_badges: showBadges }, null, 2));
     } else {
       // snapshot: preserve text + include indexed elements for easy follow-up.
       const ax = await collectAxState(page, { maxChars, diff: useDiff, full: useFull, tabIndex: index });
-      console.log(JSON.stringify(ax, null, 2));
+      const outPayload = await maybeAttachShot(ax);
+      console.log(JSON.stringify(outPayload, null, 2));
     }
   } else {
     throw new Error('Run describe for supported actions');

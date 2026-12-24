@@ -14,7 +14,7 @@ from source.adapters import browser_remote, desktop_remote
 
 SURFACES = ("browser", "desktop")
 BROWSER_ACTIONS = browser_remote.ACTIONS
-DESKTOP_ACTIONS = ("capture", "cursor", "move", "click", "type", "status")
+DESKTOP_ACTIONS = ("capture", "cursor", "move", "click", "type", "batch", "status")
 ALL_ACTIONS = tuple(dict.fromkeys((*BROWSER_ACTIONS, *DESKTOP_ACTIONS)))
 BROWSER_ONLY_ACTIONS = frozenset(set(BROWSER_ACTIONS) - set(DESKTOP_ACTIONS))
 DESKTOP_ONLY_ACTIONS = frozenset(set(DESKTOP_ACTIONS) - set(BROWSER_ACTIONS))
@@ -37,6 +37,16 @@ def resolve_surface(params: dict[str, Any]) -> str:
         if params.get("selector") or params.get("index") is not None or params.get("element_index") is not None or params.get("expected_url"):
             return "browser"
         return "desktop"
+    if action == "batch":
+        steps = params.get("steps") or []
+        if isinstance(steps, list) and steps and all(
+            isinstance(s, dict) and str(s.get("action") or "").lower() in {"move", "click", "type", "wait"}
+            and ("x" in s or "text" in s or str(s.get("action") or "").lower() == "wait")
+            and "element_index" not in s and "selector" not in s
+            for s in steps
+        ):
+            return "desktop"
+        return "browser"
     if action == "status":
         return "both"
     raise ValueError(f"Unknown remote_control action: {action!r}")

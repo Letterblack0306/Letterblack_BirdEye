@@ -186,10 +186,13 @@ try:
         cmd.extend(["--steps-b64", steps_b64])
 
     temp_shot = None
-    if action == "screenshot":
+    want_shot = (action == "screenshot") or bool(include_screenshot)
+    if want_shot:
         fd, temp_shot = tempfile.mkstemp(prefix="birdeye-browser-", suffix=".png")
         os.close(fd)
-        cmd.extend(["--output", temp_shot])
+        cmd.extend(["--output" if action == "screenshot" else "--screenshot-output", temp_shot])
+        if visual_badges:
+            cmd.append("--visual-badges")
 
     try:
         proc = subprocess.run(
@@ -204,7 +207,7 @@ try:
         if proc.returncode != 0:
             return {"ok": False, "state": "ERROR", "host": socket.gethostname(), "error": err or out or f"Browser command failed (exit {proc.returncode})"}
         parsed = json.loads(out) if out else {}
-        if action == "screenshot" and temp_shot and Path(temp_shot).is_file():
+        if want_shot and temp_shot and Path(temp_shot).is_file():
             raw = Path(temp_shot).read_bytes()
             parsed["png"] = base64.b64encode(raw).decode("ascii")
             parsed["sha256"] = hashlib.sha256(raw).hexdigest()
@@ -230,6 +233,8 @@ def execute(params: dict, output: str | Path | None = None) -> dict:
     if action not in ACTIONS:
         raise ValueError(f"Unsupported browser action: {action}")
     birdeye_root = str(route[1].get("birdeye_root") or "") if isinstance(route[1], dict) else ""
+    include_shot = bool(params.get("include_screenshot", False))
+    vis_badges = bool(params.get("visual_badges", include_shot))
     fields = (
         action,
         params.get("index"),
@@ -247,9 +252,11 @@ def execute(params: dict, output: str | Path | None = None) -> dict:
         params.get("direction"),
         params.get("amount"),
         params.get("steps"),
+        include_shot,
+        vis_badges,
     )
     body = (
-        "action,index,url,expected_url,selector,value,key,max_chars,endpoint,birdeye_root,element_index,diff,full,direction,amount,steps = "
+        "action,index,url,expected_url,selector,value,key,max_chars,endpoint,birdeye_root,element_index,diff,full,direction,amount,steps,include_screenshot,visual_badges = "
         + ascii(fields)
         + "\n"
         + REMOTE
@@ -264,7 +271,7 @@ def execute(params: dict, output: str | Path | None = None) -> dict:
     if not isinstance(payload, dict):
         payload = {"result": payload}
     png = payload.pop("png", None)
-    if action == "screenshot" and png:
+    if (action == "screenshot" or include_shot) and png:
         raw = base64.b64decode(png, validate=True)
         if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("Invalid screenshot")

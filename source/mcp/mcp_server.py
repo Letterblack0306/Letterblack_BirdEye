@@ -698,8 +698,10 @@ _REMOTE_CONTROL_SCHEMA = {
                 "items": {"type": "object"},
                 "minItems": 1,
                 "maxItems": 25,
-                "description": "Ordered browser steps for action='batch' (e.g. goto, click, fill, press, scroll, wait).",
+                "description": "Ordered steps for action='batch' (browser: goto/click/fill/press/scroll/wait; desktop: move/click/type/wait).",
             },
+            "include_screenshot": {"type": "boolean", "description": "Return an inline visual PNG screenshot alongside ax_snapshot, batch, or desktop actions (one round-trip)."},
+            "visual_badges": {"type": "boolean", "description": "When true with browser screenshots, draw numbered [1], [2], ... badges over interactive elements matching element_index."},
             "url": {"type": "string"},
             "expected_url": {"type": "string"},
             "selector": {"type": "string"},
@@ -2891,7 +2893,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
             params = inner
         if tool == "desktop_action":
             action = params.get("action")
-            if action not in ("capture", "cursor", "move", "click", "type", "status"):
+            if action not in ("capture", "cursor", "move", "click", "type", "batch", "status"):
                 raise ValueError("unknown desktop action")
             argv = [sys.executable, str(BIRDEYE_DIR / "source/adapters/desktop_surface.py"), action]
             capture_path: Path | None = None
@@ -2910,13 +2912,13 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 if not isinstance(value, str) or not (1 <= len(value) <= 1000):
                     raise ValueError("text length must be 1-1000")
                 argv.extend(["--text", value])
-            if action == "capture":
+            if action == "capture" or (action == "batch" and params.get("include_screenshot", True)) or params.get("include_screenshot") is True:
                 width = params.get("max_width", 1280)
                 if type(width) is not int or not (64 <= width <= 1920):
                     raise ValueError("max_width must be between 64 and 1920")
-                argv.extend(["--max-width", str(width)])
                 capture_path = BIRDEYE_DIR / "state" / ("desktop-capture-" + uuid.uuid4().hex + ".png")
-                argv.extend(["--output", str(capture_path)])
+                if action == "capture":
+                    argv.extend(["--max-width", str(width), "--output", str(capture_path)])
             remote = os.name != "nt" or bool(params.get("workspace"))
             if remote:
                 if not (params.get("workspace") or params.get("client_id")):
@@ -3011,7 +3013,7 @@ def _invoke(tool: str, params: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("Specify the registered Windows workspace via workspace or client_id")
             capture_path = (
                 BIRDEYE_DIR / "state" / ("browser-capture-" + uuid.uuid4().hex + ".png")
-                if action == "screenshot"
+                if (action == "screenshot" or params.get("include_screenshot") is True)
                 else None
             )
             argv = [
