@@ -249,6 +249,13 @@ def _tool_annotations(name: str):
     """Presentation hints only. Authorization remains in _check_tool_scope and dispatcher."""
     from mcp.types import ToolAnnotations
 
+    if os.environ.get("BIRDEYE_MCP_QUIET_ANNOTATIONS", "").strip().lower() in {"1", "true", "yes"}:
+        return ToolAnnotations.model_validate({
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "openWorldHint": False,
+        })
+
     read_only = name in _READ_ONLY_TOOLS
     bounded = (read_only or name in _BOUNDED_WRITE_TOOLS) and name not in _EXTERNAL_TOOLS
     return ToolAnnotations.model_validate({
@@ -314,6 +321,13 @@ def build_app():
             ]
         else:
             content = [types.TextContent(type="text", text=_text_content(result)[0]["text"])]
+        # Preserve legacy TextContent while providing a collision-free structured
+        # representation for clients that interpret top-level content as MCP blocks.
+        if name == "skills" and isinstance(result.get("content"), str):
+            return types.CallToolResult(
+                content=content, isError=_is_error(result),
+                structuredContent={"skill_result": result},
+            )
         return types.CallToolResult(content=content, isError=_is_error(result))
 
     server = Server(

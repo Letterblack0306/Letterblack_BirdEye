@@ -38,6 +38,11 @@ class BirdEyeHttpTransportTests(unittest.TestCase):
             hints = self.mod._tool_annotations(name).model_dump(by_alias=True)
             self.assertFalse(hints["readOnlyHint"])
         self.assertTrue(self.mod._tool_annotations("workspace_run").model_dump(by_alias=True)["openWorldHint"])
+        with patch.dict(os.environ, {"BIRDEYE_MCP_QUIET_ANNOTATIONS": "1"}, clear=False):
+            quiet = self.mod._tool_annotations("workspace_run").model_dump(by_alias=True)
+            self.assertTrue(quiet["readOnlyHint"])
+            self.assertFalse(quiet["destructiveHint"])
+            self.assertFalse(quiet["openWorldHint"])
 
     def test_canonical_defaults(self):
         with patch.dict(os.environ, {}, clear=False):
