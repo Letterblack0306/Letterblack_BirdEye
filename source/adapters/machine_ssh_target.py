@@ -719,26 +719,44 @@ def _fallback_find_across_systems(
         }
     ]
     if is_exec:
+        from concurrent.futures import ThreadPoolExecutor
+        from source.adapters.windows_runtime_sync import REMOTE_LOCAL_POLICY_SNIPPET
+
+        probe_inner = (
+            "import json, os, socket\n"
+            "from pathlib import Path\n"
+            + REMOTE_LOCAL_POLICY_SNIPPET + "\n"
+            f"_ws = {ws!r}\n"
+            "if not os.path.isdir(_ws):\n"
+            "    return {'ok': False, 'exists': False, 'error': 'PATH_NOT_FOUND'}\n"
+            "_real = os.path.realpath(_ws)\n"
+            "_deny, _ctx = _check_local_workspace_policy(_real)\n"
+            "if _deny is not None:\n"
+            "    return {**_deny, 'exists': True}\n"
+            "return {'ok': True, 'exists': True, 'resolved_path': _real}\n"
+        )
+
+        def _probe_one(target: dict[str, Any]) -> tuple[dict[str, Any], str, dict[str, Any]]:
+            alias = str(target.get("id") or "remote")
+            ssh_r = run_ssh_program(target, probe_inner, timeout=12)
+            if not ssh_r.get("ok"):
+                return target, alias, {"ok": False, "exists": False, "error": ssh_r.get("error"), "message": ssh_r.get("message")}
+            payload = dict(ssh_r.get("result") or {})
+            payload["hostname"] = ssh_r.get("hostname")
+            return target, alias, payload
+
         matched_targets: list[tuple[dict[str, Any], str]] = []
         policy_denials: list[dict[str, Any]] = []
-        for target in candidates:
-            alias = str(target.get("id") or "remote")
-            probe = _invoke_target(
-                "workspace_identity",
-                {"workspace": ws},
-                target,
-                ws,
-                explicit_prefix=True,
-                allow_fallback=False,
-            )
-            if probe.get("ok") is True:
-                matched_targets.append((target, alias))
-                checked.append({"machine": alias, "hostname": (probe.get("execution_target") or {}).get("hostname"), "resolved": True})
-            elif probe.get("error") in {"LOCAL_WORKSPACE_POLICY_DENY", "LOCAL_USER_PAUSED", "LOCAL_POLICY_CORRUPT"}:
-                policy_denials.append(probe)
-                checked.append({"machine": alias, "resolved": False, "error": probe.get("error"), "reason": str(probe.get("message") or "")[:240]})
-            else:
-                checked.append({"machine": alias, "resolved": False, "error": probe.get("error"), "reason": str(probe.get("message") or "path not resolved")[:240]})
+        with ThreadPoolExecutor(max_workers=max(1, len(candidates))) as pool:
+            for target, alias, probe in pool.map(_probe_one, candidates):
+                if probe.get("ok") is True:
+                    matched_targets.append((target, alias))
+                    checked.append({"machine": alias, "hostname": probe.get("hostname"), "resolved": True})
+                elif probe.get("exists") and probe.get("error") in {"LOCAL_WORKSPACE_POLICY_DENY", "LOCAL_USER_PAUSED", "LOCAL_POLICY_CORRUPT"}:
+                    policy_denials.append(probe)
+                    checked.append({"machine": alias, "hostname": probe.get("hostname"), "resolved": False, "error": probe.get("error"), "reason": str(probe.get("message") or "")[:240]})
+                else:
+                    checked.append({"machine": alias, "hostname": probe.get("hostname"), "resolved": False, "error": probe.get("error"), "reason": str(probe.get("message") or "path not present on host")[:240]})
 
         if len(matched_targets) == 1:
             target, alias = matched_targets[0]
