@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://letterblack.net/birdeye/schemas/network.schema.json",
+  "title": "BirdEye Network, Connectivity and Machine Topology Contract",
+  "description": "Portable schema for BirdEye configured topology (owned by host-local config/config.json and config/managed_child_ports.json). Configured topology never implies verified live reachability; credentials remain in secure credential storage.",
+  "type": "object",
+  "required": ["schema_version", "machines", "ssh_targets"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "machine_hosts": {
+      "type": "object",
+      "description": "Canonical machine ID to expected hostname mapping.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "machines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "hostname"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+          "hostname": { "type": "string", "minLength": 1 },
+          "os": { "type": "string", "enum": ["Linux", "Windows", "macOS"] },
+          "aliases": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          },
+          "ssh_target_id": { "type": "string", "minLength": 1 },
+          "users": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "authority_contract": {
+            "type": "object",
+            "properties": {
+              "canonical_id": { "type": "string", "minLength": 1 },
+              "primary_target_id": { "type": "string", "minLength": 1 },
+              "fallback_target_ids": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "independent_oracle_route": { "type": "boolean" },
+              "peer_fallback_machine_id": { "type": "string" },
+              "peer_fallback_policy": { "type": "string" },
+              "transport_health_mode": { "type": "string", "enum": ["explicit_probe", "passive"] }
+            },
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "ssh_targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "host", "user"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "caller": { "type": "string" },
+          "host": { "type": "string", "minLength": 1 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 22 },
+          "user": { "type": "string", "minLength": 1 },
+          "expected_hostname": { "type": "string", "minLength": 1 },
+          "identity_file": { "type": "string", "description": "Path reference to SSH key; never inline key material." },
+          "default_workspace": { "type": "string" },
+          "birdeye_root": { "type": "string" },
+          "transport": { "type": "string", "enum": ["lan-ssh", "vpn-ssh", "ssh", "https", "local"] },
+          "default_workspace_id": { "type": "string" },
+          "remote_python": { "type": "string" },
+          "priority": { "type": "integer", "minimum": 1 },
+          "fallback_for": { "type": "string" },
+          "canonical_machine_id": { "type": "string" },
+          "route_role": { "type": "string", "enum": ["primary", "fallback", "diagnostic"] },
+          "status_note": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "roots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1 },
+          "machine": { "type": "string" },
+          "remote_id": { "type": "string" },
+          "canonical_machine_id": { "type": "string" },
+          "permission": { "type": "string", "enum": ["read_only", "write_allowed"] },
+          "allow_external_paths": { "type": "boolean" },
+          "enabled": { "type": "boolean" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "services": {
+      "type": "object",
+      "properties": {
+        "front_door": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "reserved_range": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "services": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        }
+      },
+      "additionalProperties": true
+    },
+    "browser_connectivity": {
+      "type": "object",
+      "properties": {
+        "cdp_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "relay_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "bind_host": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "recovery": {
+      "type": "object",
+      "properties": {
+        "connect_timeout_seconds": { "type": "number", "minimum": 1, "maximum": 120 },
+        "command_timeout_seconds": { "type": "number", "minimum": 1, "maximum": 600 },
+        "max_retries": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "allow_fallback_on_unreachable": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

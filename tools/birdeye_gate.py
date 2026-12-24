@@ -170,6 +170,18 @@ def check_config_and_topology(root: Path) -> dict[str, Any]:
             if re.search(pat, txt, re.IGNORECASE):
                 stale_refs.append(f"config/{f.name} matches {pat}")
 
+    # Validate network topology & managed service port assignments using canonical validator
+    try:
+        sys.path.insert(0, str(root))
+        from source.adapters.network_topology import validate_network_topology
+        ports_path = cfg_dir / "managed_child_ports.json"
+        managed_ports = json.loads(ports_path.read_text(encoding="utf-8-sig")) if ports_path.is_file() else None
+        topo = validate_network_topology(cfg, managed_ports=managed_ports)
+        if not topo.get("ok"):
+            issues.extend(topo.get("issues") or [])
+    except Exception as exc:
+        issues.append(f"network topology validation failed: {exc}")
+
     return {"ok": not issues and not stale_refs, "issues": issues, "stale_refs": stale_refs}
 
 
@@ -308,8 +320,10 @@ def check_privacy_and_portability(root: Path, staged_only: bool = False) -> dict
     for req in (
         schema_dir / "config.schema.json",
         schema_dir / "user.schema.json",
+        schema_dir / "network.schema.json",
         tpl_dir / "config.example.json",
         tpl_dir / "user.example.config",
+        tpl_dir / "network.example.json",
     ):
         if not req.is_file():
             issues.append(f"missing required governance template/schema: {req.relative_to(root).as_posix()}")

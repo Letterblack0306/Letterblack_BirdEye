@@ -139,3 +139,8 @@ Use `tools/proven_publish.py` to automate committing and pushing proven-working 
 - Keep named user configuration profiles (`<user_name>.config`) strictly outside the Git repository under `<install_root>/config/users/`; never commit user data, secrets, or live host configuration.
 - Installation security policies (`paused`, `system_access=false`, `read_only`, explicit `DENY`) always override user configuration preferences.
 - Investigate discrepancies before relocation or manifest refresh, preserve state during deployment, and enforce rules through executable gates (`tools/birdeye_gate.py`, `verify.py`) and CI rather than prose alone.
+
+## 10. Network, connectivity & machine topology contract
+
+- Keep three authorities strictly distinct: **Configuration** (`config/config.json` + `config/managed_child_ports.json`, never committed with live host data), **Manifest** (`verify.py` / `INSTALLATION_MANIFEST.json`), and **Runtime evidence** (observed reachability, actual hostname identity, permissions, latency, and failures).
+- Never treat configured topology as verified connectivity; resolve actual execution targets before evaluating permissions, preserve machine ownership and explicit denials, and never introduce a parallel network registry or monitoring database.

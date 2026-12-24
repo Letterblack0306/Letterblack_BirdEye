@@ -196,7 +196,9 @@ def test_privacy_gate_blocks_staged_user_config_and_secrets(tmp_path: Path):
     (tmp_path / "config" / "templates").mkdir(parents=True)
     (tmp_path / "config" / "schemas" / "config.schema.json").write_text("{}", encoding="utf-8")
     (tmp_path / "config" / "schemas" / "user.schema.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "config" / "schemas" / "network.schema.json").write_text("{}", encoding="utf-8")
     (tmp_path / "config" / "templates" / "config.example.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "config" / "templates" / "network.example.json").write_text("{}", encoding="utf-8")
     (tmp_path / "config" / "templates" / "user.example.config").write_text(
         json.dumps({"schema_version": 1, "user_id": "example_user"}), encoding="utf-8"
     )

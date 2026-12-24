@@ -1,0 +1,137 @@
+{
+  "schema_version": 2,
+  "machine_hosts": {
+    "control-plane": "example-control-plane",
+    "workstation-a": "EXAMPLE-WORKSTATION-A",
+    "workstation-b": "EXAMPLE-WORKSTATION-B"
+  },
+  "machines": [
+    {
+      "id": "workstation-a",
+      "hostname": "EXAMPLE-WORKSTATION-A",
+      "os": "Windows",
+      "aliases": [
+        "workstation-a",
+        "EXAMPLE-WORKSTATION-A"
+      ],
+      "ssh_target_id": "workstation-a-primary",
+      "users": [
+        "operator"
+      ],
+      "authority_contract": {
+        "canonical_id": "workstation-a",
+        "primary_target_id": "workstation-a-primary",
+        "fallback_target_ids": [],
+        "independent_oracle_route": true,
+        "transport_health_mode": "explicit_probe"
+      }
+    },
+    {
+      "id": "workstation-b",
+      "hostname": "EXAMPLE-WORKSTATION-B",
+      "os": "Windows",
+      "aliases": [
+        "workstation-b",
+        "EXAMPLE-WORKSTATION-B"
+      ],
+      "ssh_target_id": "workstation-b-primary",
+      "users": [
+        "operator"
+      ],
+      "authority_contract": {
+        "canonical_id": "workstation-b",
+        "primary_target_id": "workstation-b-primary",
+        "fallback_target_ids": [
+          "workstation-b-lan-fallback"
+        ],
+        "independent_oracle_route": true,
+        "transport_health_mode": "explicit_probe"
+      }
+    }
+  ],
+  "ssh_targets": [
+    {
+      "id": "workstation-a-primary",
+      "caller": "example-control-plane",
+      "host": "192.0.2.11",
+      "port": 22,
+      "user": "operator",
+      "expected_hostname": "EXAMPLE-WORKSTATION-A",
+      "identity_file": "~/.ssh/id_birdeye_workstation_a",
+      "default_workspace": "C:\\Workspaces",
+      "transport": "vpn-ssh",
+      "default_workspace_id": "workstation-a",
+      "priority": 1,
+      "canonical_machine_id": "workstation-a",
+      "route_role": "primary"
+    },
+    {
+      "id": "workstation-b-primary",
+      "caller": "example-control-plane",
+      "host": "192.0.2.12",
+      "port": 22,
+      "user": "operator",
+      "expected_hostname": "EXAMPLE-WORKSTATION-B",
+      "identity_file": "~/.ssh/id_birdeye_workstation_b",
+      "default_workspace": "C:\\Workspaces",
+      "transport": "vpn-ssh",
+      "default_workspace_id": "workstation-b",
+      "priority": 1,
+      "canonical_machine_id": "workstation-b",
+      "route_role": "primary"
+    },
+    {
+      "id": "workstation-b-lan-fallback",
+      "caller": "EXAMPLE-WORKSTATION-A",
+      "host": "EXAMPLE-WORKSTATION-B",
+      "port": 22,
+      "user": "operator",
+      "expected_hostname": "EXAMPLE-WORKSTATION-B",
+      "identity_file": "~/.ssh/id_birdeye_workstation_b",
+      "default_workspace": "C:\\Workspaces",
+      "transport": "lan-ssh",
+      "default_workspace_id": "workstation-b",
+      "priority": 2,
+      "fallback_for": "workstation-b",
+      "canonical_machine_id": "workstation-b",
+      "route_role": "fallback"
+    }
+  ],
+  "roots": [
+    {
+      "id": "workstation-a",
+      "path": "ssh://workstation-a",
+      "machine": "EXAMPLE-WORKSTATION-A",
+      "remote_id": "workstation-a",
+      "canonical_machine_id": "workstation-a",
+      "permission": "read_only",
+      "allow_external_paths": false,
+      "enabled": true
+    },
+    {
+      "id": "workstation-b",
+      "path": "ssh://workstation-b",
+      "machine": "EXAMPLE-WORKSTATION-B",
+      "remote_id": "workstation-b",
+      "canonical_machine_id": "workstation-b",
+      "permission": "read_only",
+      "allow_external_paths": false,
+      "enabled": true
+    }
+  ],
+  "services": {
+    "front_door": 8766,
+    "reserved_range": [8767, 8799],
+    "services": {}
+  },
+  "browser_connectivity": {
+    "cdp_port": 9222,
+    "bind_host": "127.0.0.1"
+  },
+  "recovery": {
+    "connect_timeout_seconds": 10,
+    "command_timeout_seconds": 60,
+    "max_retries": 1,
+    "allow_fallback_on_unreachable": true
+  }
+}
