@@ -68,6 +68,11 @@ UNMANAGED_SIBLING_FILES = {
 }
 
 
+def authoritative_local_dir_names() -> frozenset[str]:
+    """Return top-level local/runtime directory names excluded from product manifests."""
+    return frozenset(item for item in LOCAL if "/" not in item and not item.startswith(".env"))
+
+
 def _sha256_file(path: Path, chunk_size: int = 65536) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:

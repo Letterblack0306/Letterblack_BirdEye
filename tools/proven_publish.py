@@ -75,14 +75,22 @@ def publish_proven(
     if not test_cmd.strip():
         return {"ok": False, "proven": False, "error": "TEST_CMD_REQUIRED", "reason": "A verification test command is required to prove working state."}
 
-    forbidden_files = [f for f in cleaned_files if SECRET_FILE_RE.search(f)]
+    try:
+        from tools.birdeye_gate import _is_forbidden_commit_path
+    except Exception:
+        _is_forbidden_commit_path = lambda _p: False  # noqa: E731
+
+    forbidden_files = [
+        f for f in cleaned_files
+        if SECRET_FILE_RE.search(f) or _is_forbidden_commit_path(f)
+    ]
     if forbidden_files:
         return {
             "ok": False,
             "proven": False,
             "error": "FORBIDDEN_SECRET_FILE",
             "files": forbidden_files,
-            "reason": f"Refused to stage secret-type file(s): {', '.join(forbidden_files)}",
+            "reason": f"Refused to stage forbidden/secret file(s): {', '.join(forbidden_files)}",
         }
 
     # Gate 1: Run verification tests.

@@ -27,10 +27,16 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIRS = {
-    ".git", ".venv", "__pycache__", ".pytest_cache", "node_modules",
-    "state", "eye_Databa", "user_data", "archive", "authority", "Plan",
-    "lbe_system",  # embedded LBE has its own gate
+sys.path.insert(0, str(ROOT))
+import verify as _verify_manifest  # noqa: E402
+
+# Derive local/runtime directory exclusions from verify.py (single authoritative manifest)
+# and add only legitimate gate-specific scopes (Python bytecode, Node deps, Plan, embedded LBE).
+SKIP_DIRS = set(_verify_manifest.authoritative_local_dir_names()) | {
+    "__pycache__",
+    "node_modules",
+    "Plan",
+    "lbe_system",  # embedded LBE has its own pyproject.toml / MANIFEST.in gate
 }
 STRAY_NAME_RE = re.compile(r"(\.bak$|\.tmp$|_old(\.|$)|\s\(\d+\)\.[^/\\]+$|~$)", re.IGNORECASE)
 STALE_PATH_PATTERNS = (
@@ -231,6 +237,8 @@ def check_windows_runtime(root: Path) -> dict[str, Any]:
     issues: list[str] = []
     desk_dir = root / "tools" / "windows-runtime" / "BirdEyeDesktop"
     exe = desk_dir / "Desktop.exe"
+    build_ps1 = desk_dir / "build.ps1"
+    build_text = build_ps1.read_text(encoding="utf-8", errors="replace") if build_ps1.is_file() else ""
     if not exe.is_file():
         issues.append("BirdEyeDesktop/Desktop.exe missing")
     else:
@@ -238,6 +246,8 @@ def check_windows_runtime(root: Path) -> dict[str, Any]:
         for cs in sorted(desk_dir.glob("*.cs")):
             if cs.stat().st_mtime > exe_mtime + 2.0:
                 issues.append(f"{cs.name} is newer than Desktop.exe (rebuild needed)")
+            if build_text and cs.name not in build_text:
+                issues.append(f"{cs.name} is not compiled by BirdEyeDesktop/build.ps1")
     mjs = root / "tools" / "windows-runtime" / "Windows-Puppeteer-Command-Bridge" / "src" / "browser.mjs"
     if not mjs.is_file():
         issues.append("browser.mjs missing")
@@ -253,6 +263,39 @@ def check_manifest_and_live(root: Path, live: bool) -> dict[str, Any]:
     manifest_ok = v.returncode == 0
     if not manifest_ok:
         issues.append(f"verify.py --installed failed: {(v.stdout + v.stderr).strip()[:200]}")
+
+    # Packaging consistency: verify embedded LBE MANIFEST.in covers all pyproject.toml package-data
+    lbe_src = root / "lbe_system" / "source"
+    lbe_manifest_in = lbe_src / "MANIFEST.in"
+    lbe_pyproject = lbe_src / "pyproject.toml"
+    if lbe_manifest_in.is_file() and lbe_pyproject.is_file():
+        min_text = lbe_manifest_in.read_text(encoding="utf-8", errors="replace")
+        pyp_text = lbe_pyproject.read_text(encoding="utf-8", errors="replace")
+        for expected_dir, expected_ext in (
+            ("lbe_guard_inspector/memory", "*.sql"),
+            ("lbe_guard_inspector/runtime/cline_worker", "*.mjs"),
+            ("lbe_guard_inspector/runtime/cline_worker", "*.json"),
+            ("schemas", "*.json"),
+        ):
+            if expected_ext.replace("*", "") in pyp_text and (
+                expected_dir not in min_text or expected_ext not in min_text
+            ):
+                issues.append(
+                    f"lbe_system/source/MANIFEST.in missing package-data rule for {expected_dir} {expected_ext}"
+                )
+
+    # Verify every tracked top-level product directory/file in git is owned by verify.py
+    git_ls = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True)
+    if git_ls.returncode == 0:
+        known_top = set(_verify_manifest.TOP) | {a.split("/")[0] for a in _verify_manifest.AREAS} | set(_verify_manifest.LOCAL)
+        for rel in git_ls.stdout.splitlines():
+            rel = rel.strip()
+            if not rel:
+                continue
+            top = rel.split("/", 1)[0]
+            if top not in known_top:
+                issues.append(f"tracked path '{rel}' has unowned top-level '{top}' missing from verify.py")
+                break
 
     live_info: dict[str, Any] = {}
     if live:
