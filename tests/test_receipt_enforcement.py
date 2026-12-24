@@ -315,3 +315,70 @@ def test_concurrent_change_attribution_warning(tmp_path: Path):
     assert rec["concurrent_dirty_state_detected"] is True
     assert rec["mutation_attribution"] == "observed_unattributed"
     assert "preexisting dirty path(s)" in rec["concurrent_change_warning"]
+
+
+def test_unverified_and_partially_verified_dodge_words_rejected(tmp_path: Path):
+    from source.mcp import mcp_server
+
+    assert "Final verdicts must be WORKING or NOT WORKING" in mcp_server.BIRDEYE_MCP_INSTRUCTIONS
+
+    ledger = ProjectLedger(tmp_path)
+    ledger.record_task(task_id="job-dodge", title="Check verdict discipline", workspace="main", intent="verify")
+    owed = ledger.owe(task_id="job-dodge", area="documentation", description="Check doc")
+    for dodge in ("partially verified", "untested", "not verified", "incomplete"):
+        r = ledger.resolve_owed(owed_id=owed["owed_id"], evidence={"status": dodge})
+        assert r["ok"] is False and r["error"] == "vague_receipt_evidence" and r["status"] == "OPEN"
+
+ 
+# Real subprocess coverage: synchronization uses a ready marker and release marker
+# outside the observed repository, rather than timing-dependent sleeps.
+import pytest
+
+@pytest.mark.parametrize("dirty", [False, True])
+@pytest.mark.parametrize("command_change,external_change", [(False,False),(True,False),(False,True),(True,True)])
+def test_real_process_receipt_attribution(tmp_path, dirty, command_change, external_change):
+    import subprocess
+    import sys
+    from source.evidence.execution_evidence import capture_diff_state, build_execution_receipt
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git","init","-q",str(root)], check=True)
+    (root / "tracked").write_text("base")
+    subprocess.run(["git","-C",str(root),"add","."], check=True)
+    subprocess.run(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","base"], check=True)
+    if dirty:
+        (root / "tracked").write_text("dirty")
+    before = capture_diff_state(root)
+    child = """import sys
+from pathlib import Path
+if sys.argv[1] == 'True':
+    Path('command').write_text('command')
+Path(sys.argv[2]).touch(); print('ready', flush=True)
+assert sys.stdin.readline().strip() == 'release'
+"""
+    argv = [sys.executable, "-c", child, str(command_change), str(tmp_path / "ready")]
+    # The command remains alive until the independent external process finishes.
+    with subprocess.Popen(argv, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            # External process waits for command readiness using a pipe handshake.
+            import time
+            deadline = time.monotonic() + 10
+            while not (tmp_path / "ready").exists():
+                assert proc.poll() is None, "command exited before handshake"
+                assert time.monotonic() < deadline, "command readiness timed out"
+                time.sleep(.01)
+            subprocess.run([sys.executable,"-c","from pathlib import Path; import sys; Path('external').write_text('external') if sys.argv[1]=='True' else None",str(external_change)],cwd=root,check=True,timeout=10)
+            out, err = proc.communicate("release\n", timeout=10)
+            assert proc.returncode == 0, err
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+    after = capture_diff_state(root)
+    receipt = build_execution_receipt(root=root,argv=argv,exit_code=0,timed_out=False,stdout="ready\n"+out,stderr=err,started_at="2026-12-24T00:00:00+00:00",completed_at="2026-12-24T00:00:01+00:00",elapsed_seconds=1,before=before,after=after)
+    changed = command_change or external_change
+    assert receipt["receipt_semantics_version"] == 2
+    assert receipt["workspace_changed_during_execution"] is changed
+    assert receipt["workspace_changed_by_command"] is (None if changed else False)
+    assert receipt["mutation_attribution"] == ("observed_unattributed" if changed else "none_observed")
+    assert set(receipt["observed_introduced_paths"]) == ({"command"} if command_change else set()) | ({"external"} if external_change else set())

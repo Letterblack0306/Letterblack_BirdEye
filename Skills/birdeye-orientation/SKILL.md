@@ -32,6 +32,7 @@ BirdEye is an evidence, indexing, and governed execution gateway—not a workflo
 - **Dynamic skill selection:** Retrieve only the skill relevant to the *current* step. Switch skills mid-task when the problem changes (e.g., debugging → `sqlite-wal-safe-operations` → `testing-validation`).
 - **Revision parity before writes:** Compare `birdeye_status` (loaded runtime revision) against `revision_status` (canonical Git HEAD) before editing so evidence binds to a known revision.
 - **No false completion:** Exit code `0` or a passing command does not close a task. Keep tasks `OPEN` with explicit `needs` until verified receipts and required `consumer.acceptance` are recorded.
+- **Final verdicts are `WORKING` or `NOT WORKING` only:** Never leave a checked item as `UNVERIFIED` or `PARTIALLY VERIFIED` as a final answer. If an issue is fixable, fix and retest it; if genuinely unfixable or externally blocked, mark it `NOT WORKING` only with runner receipts proving the actions taken, options tried (minimum 2 distinct routes), and exact cause. A verified receipt can close independently while separate unfixed features remain `NOT WORKING`.
 - **Repair in place:** Fix the authoritative owner directly. Do not create `_old`, `.bak`, `copy`, or parallel controllers/ledgers.
 
 ## 5. Known Connector Fallback

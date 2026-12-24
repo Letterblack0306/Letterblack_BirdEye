@@ -14,7 +14,9 @@ from typing import Any
 
 _VAGUE_PLACEHOLDER_VALUES = frozenset({
     "unknown", "n/a", "na", "none", "null", "tbd", "todo", "pending",
-    "unverified", "blocked", "unable", "can't proceed", "cannot proceed",
+    "unverified", "not verified", "partially verified", "partial", "partially working",
+    "untested", "incomplete", "needs verification",
+    "blocked", "unable", "can't proceed", "cannot proceed",
     "stuck", "failed", "denied", "timeout", "error", "looks fine",
 })
 
@@ -2390,6 +2392,7 @@ class ProjectLedger:
             now = utc_now()
             payload = {
                 "task_id": cleaned,
+                "verdict": "NOT WORKING",
                 "quoted_reason": q_reason,
                 "needed_from_owner": needed,
                 "routes_tried": len(distinct_routes),
@@ -2415,6 +2418,7 @@ class ProjectLedger:
             "ok": True,
             "task_id": cleaned,
             "status": "blocked",
+            "verdict": "NOT WORKING",
             "routes_tried": len(distinct_routes),
             "runner_receipts": receipts,
             "quoted_reason": q_reason,
